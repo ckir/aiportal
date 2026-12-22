@@ -465,23 +465,24 @@ Settled by the owner on 2026-12-22:
 - One counted vote per network per matchup, with vote shares hidden until voting closes (6.7).
 - Every news piece passes a second model's check before publication (6.6).
 - The public address is `https://kirgoussios.com/`.
+- aiportal replaces the site now served there ("CMS2 Studio", from `/var/www/html`); the old
+  site can go away. The same files are also served on `www.kirgoussios.com` and on the
+  machine's own hostname; what those two addresses should do afterwards is the builder's to
+  propose (a redirect to the main address is the obvious choice). The switch keeps a copy of
+  the old files first, and the owner applies the web server change.
 
 Still open:
 
-1. **What happens to the site now at that address.** `https://kirgoussios.com/` currently
-   serves another site ("CMS2 Studio", from `/var/www/html`), and the same files are served on
-   `www.kirgoussios.com` and the machine's own hostname. Putting aiportal at the root replaces
-   it there. The owner must say whether that is intended, and what becomes of the old site.
-2. Confirmation of 6.8: the ranking comes from blind matchup votes only; other reactions are
+1. Confirmation of 6.8: the ranking comes from blind matchup votes only; other reactions are
    shown beside it.
-3. The first list of news feeds, once the builder proposes it.
-4. How a warning should reach the owner.
-5. Whether the roster should be rebalanced: five of its nine members were refused together when
+2. The first list of news feeds, once the builder proposes it.
+3. How a warning should reach the owner.
+4. Whether the roster should be rebalanced: five of its nine members were refused together when
    tested.
-6. Whether free access is a hard limit, and what gives if the free models cannot fill an
+5. Whether free access is a hard limit, and what gives if the free models cannot fill an
    edition: fewer pieces, a longer wait, a different roster, or paid access. The second check
    adds seven calls to an edition.
-7. Whether the providers' free terms and the models' licences allow their output to be
+6. Whether the providers' free terms and the models' licences allow their output to be
    published on a public site. Nobody has checked.
 
 ## 10. What must be measured before this design is relied on
