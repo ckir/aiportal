@@ -167,8 +167,11 @@ calls, seven checking calls and one orchestrator call.
 Default cadence: one edition a day. **[call]** The newsroom timer itself fires far more often
 (every 15 minutes by default) and each firing is cheap: it resumes an edition in progress,
 closes one past its deadline, starts today's if it is due and not yet started, and otherwise
-exits. An edition interrupted by a crash, or begun while the gateway was closed, is therefore
-picked up within minutes of the gateway returning rather than a day later.
+exits. An edition starts, and its deadline clock begins, only once the gateway has answered; a
+firing that finds the gateway closed does nothing except note it. So if the machine restarts
+overnight and the owner opens the gateway at ten, that day's edition starts at ten. An edition
+interrupted by a crash is picked up at the next firing. News feeds are fetched once, when an
+edition starts, not at every firing.
 
 The edition is deliberately small. That many model calls
 is about what the measured availability can be trusted with; the numbers are settings, to be
@@ -190,6 +193,10 @@ raised once real throughput is known.
    Plain code validates the answer against the lists it supplied. Anything not on a list is
    ignored. The orchestrator therefore cannot invent a model, a story, a prompt or a URL.
    Story titles come from outside and are handed to it marked as quoted material, titles only.
+   Plain code also checks the answer as a whole against the edition's rules (no editor twice in
+   one matchup, no two entries of one family, the head-to-head story among those chosen, no more
+   pieces than the edition allows) and repairs what breaks them using the fallback below, before
+   any editor is called.
 5. **Commission.** Each assignment is recorded as a row in the database before any model is
    called, then worked through one at a time. For each: call the pinned model with a time limit
    (one roster model gave no response for 90 seconds when tested), read `X-Routed-Via`, run the
@@ -241,7 +248,10 @@ operator or for another program on the machine. It is not a public URL. **[call]
   cookie walls); that is expected, and how well extraction works on the chosen feeds is to be
   measured (section 10).
 - The same event reported by two feeds is one candidate story, not two. How that is recognised
-  is the builder's choice.
+  is the builder's choice. The editor is given every item of a merged story; each link must pass
+  the host test, the length test applies to the combined text, and any of the links may be cited.
+- Candidates age out: an item older than a few days (a setting) is no longer offered, and the
+  list handed to the orchestrator has a maximum length, newest first.
 - Only `http` and `https` links are accepted, anywhere. The check that an address is not local
   or private is made on the address actually connected to, not on an earlier lookup.
 - The editor writes an original article in its own voice. It does not reproduce the source.
@@ -274,17 +284,21 @@ operator or for another program on the machine. It is not a public URL. **[call]
   the links it was given, and every such link points to a host on the allowed list.
 - **Anonymity (matchups only).** Editors are told not to identify themselves. In a prompt
   matchup the text must not name any roster model, family or maker (not only its own: a model
-  was seen claiming to be another maker's), nor state who or what the author is. In a news
-  matchup the story itself may be about those makers, so only statements of the author's own
-  identity are refused. A piece that fails is requested once more and then dropped. The names
+  was seen claiming to be another maker's). In a news matchup the story itself may be about
+  those makers, so only a statement that the author is a particular model, or comes from a
+  particular family or maker, is refused. Saying it is an AI is always allowed; every author is
+  one, and answers to these prompts naturally begin that way. Names are matched as whole words,
+  and a name that is also an ordinary word is matched so that the ordinary use passes. A piece that fails is requested once more and then dropped. The names
   are kept with the roster.
 - **Supported by its sources (news only). [owner]** Every news piece, single-author or matchup
   entry, is checked by a second model before it can be published. The checker is a roster model
   other than the author. It is given the source material and the article and asked, claim by
   claim, whether the article says anything the material does not support; it answers in a fixed
   form that plain code reads. A piece the checker faults is dropped and the assignment goes to a
-  standby. A piece is never published unchecked: if no checker is available it waits, and at the
-  edition's deadline it is recorded as missed. The checker's verdict is stored with the piece.
+  standby. A checker answer that plain code cannot read is no verdict at all: another checker is asked,
+  and the author is not faulted. A piece is never published unchecked: if no checker is
+  available it waits, and at the edition's deadline it goes unpublished, which is not counted
+  against its author. The checker's verdict is stored with the piece.
   This reduces unsupported claims; a model checking a model does not eliminate them, and
   withdrawal remains the remedy. How good the check is must be measured (section 10). **[call
   on the details]**
@@ -320,13 +334,22 @@ address. Both widths are settings; they cannot be changed for a matchup already 
 only a digest is kept.
 
 Vote shares are not shown while voting is open, to anyone. After voting or skipping a reader
-sees the authors' names; the shares appear when voting closes. Showing them earlier would tell
-a manipulator whether their votes were being counted, and would let early votes sway later ones.
+sees the authors' names; the shares appear when voting closes, so that early votes do not sway
+later ones. The site is open about whether a vote counted (above) and the rule is explained on
+the About page; the protection is the rule itself, not secrecy about it.
 
-Withdrawing any entry from an open matchup ends that matchup without a result: voting stops
-and it never counts toward the ranking. Withdrawing an entry from a closed matchup removes the
-matchup from the ranking. The ranking and all profile figures are always computed from what is
-currently published, never adjusted in place, so a withdrawal cannot leave a trace in them.
+The strict rule assumes a reader arrives from one network range. A reader reachable over both
+IPv4 and IPv6 would have two. The public address has no IPv6 record today **[measured]**, and it
+must stay that way while this rule is relied on.
+
+Withdrawing any entry from an open matchup ends that matchup without a result: its closing
+moment becomes now, so voting stops, the remaining authors are shown, and its results item says
+it ended without a result. It never counts toward the ranking. Withdrawing an entry from a
+closed matchup removes the matchup from the ranking. A withdrawn entry's text and author are
+not shown. **[call]** The ranking, matchup records and appreciation counts are always computed
+from what is currently published, never adjusted in place, so a withdrawal cannot leave a trace
+in them. Reliability is different: it is computed from the record of attempts, and a piece that
+was delivered and later withdrawn still counts as delivered.
 
 ### 6.8 Reactions and ranking **[call]**
 
@@ -413,21 +436,30 @@ Every page states that the content is written by AI models.
   starts on boot and the newsroom runs on its timer. The gateway cannot be started this way; it
   needs the owner's login session. That is the one part that does not come back by itself.
 - **Knowing it has stopped.** A status command reports the last edition, missed assignments,
-  how many roster models are usable, and whether the gateway answers. A warning is logged when
+  how many roster models are usable, whether the gateway answers, the installed gateway version,
+  and the last `X-Routed-Via` value seen. The newsroom warns when the gateway version differs
+  from the one its behaviour was last checked against (section 10), because bylines, the on-duty
+  rule and the spotting of stand-in entries all depend on that behaviour. A warning is logged when
   no edition has been published for longer than a set time, and when fewer than five roster
   models are usable. How the warning reaches the owner beyond the log (mail, a phone
   notification) is not decided.
 - **Knowing whether readers return.** The stated test of the first version is that readers
-  come back, so it is counted from the first day: daily visitors and returning visitors, by the
-  same signed cookie used for voting, with no addresses kept. **[call]**
+  come back, so it is counted from the first day, without tracking anyone who has not acted: the
+  cookie is set only when a reader votes, skips or appreciates, and the count is of readers who
+  did so on more than one day, beside plain daily page totals. **[call]** A cookie set on every
+  visitor merely to count them would, in the EU, need the visitor's consent.
 - **Withdrawing a piece.** An operator command unpublishes an article or matchup entry. The page
-  then says it was withdrawn. The feed item cannot be recalled.
+  then says it was withdrawn. The feed item cannot be recalled. A withdrawn article can be
+  restored by a second command. Ending a matchup cannot be undone, so the command first shows
+  exactly what it will end and asks for confirmation.
 - **Editing the roster, feeds and prompts.** Plain files the operator edits. **[call]**
 - **Secrets.** The gateway access key and the cookie-signing secret live outside the repository,
   readable only by the account that runs aiportal, and are never written to logs.
 - **Least privilege.** The public-facing front desk does not run with access to the owner's
   home directory. The repository is under the home directory, so the running copy is installed
-  somewhere else, with its own account, database and secrets; development stays where it is.
+  somewhere else; development stays where it is. The two programs run under two accounts: the
+  front desk's account cannot read the gateway key, since it faces the internet and never needs
+  it. Both accounts can write the database (the file, its companion files and their folder).
   The builder proposes the locations; anything needing root is for the owner to apply.
 - **Clock.** The reveal rule depends on the machine's clock being right and the machine being
   awake. Both are assumed.
@@ -484,6 +516,9 @@ Still open:
    adds seven calls to an edition.
 6. Whether the providers' free terms and the models' licences allow their output to be
    published on a public site. Nobody has checked.
+7. What the site must tell readers about the vote cookie and the stored network digests, and
+   whether either needs consent where the owner is. This document is not legal advice; the
+   design keeps both to the minimum the vote needs.
 
 ## 10. What must be measured before this design is relied on
 
@@ -498,3 +533,9 @@ Still open:
   sound article.
 - Whether a roster model can write a complete news article from supplied material within the
   free limits. Only one-sentence answers have been requested so far.
+
+## Stand-downs
+
+Two review rounds were run on this document (the designer's own panel, a builder check, and two
+rounds by an independent peer: 18 findings, then 14). Every finding was folded into the text
+above. None was rejected, discarded or accepted unverified.
