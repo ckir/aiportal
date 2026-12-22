@@ -161,13 +161,16 @@ Default contents of one edition, all configurable **[call]**:
 - one top-story matchup, with up to three editors;
 - up to four single-author stories.
 
+Each news piece also costs one checking call (6.6), so a full edition is about eleven writing
+calls, seven checking calls and one orchestrator call.
+
 Default cadence: one edition a day. **[call]** The newsroom timer itself fires far more often
 (every 15 minutes by default) and each firing is cheap: it resumes an edition in progress,
 closes one past its deadline, starts today's if it is due and not yet started, and otherwise
 exits. An edition interrupted by a crash, or begun while the gateway was closed, is therefore
 picked up within minutes of the gateway returning rather than a day later.
 
-The edition is deliberately small. Fifteen model calls
+The edition is deliberately small. That many model calls
 is about what the measured availability can be trusted with; the numbers are settings, to be
 raised once real throughput is known.
 
@@ -275,6 +278,16 @@ operator or for another program on the machine. It is not a public URL. **[call]
   matchup the story itself may be about those makers, so only statements of the author's own
   identity are refused. A piece that fails is requested once more and then dropped. The names
   are kept with the roster.
+- **Supported by its sources (news only). [owner]** Every news piece, single-author or matchup
+  entry, is checked by a second model before it can be published. The checker is a roster model
+  other than the author. It is given the source material and the article and asked, claim by
+  claim, whether the article says anything the material does not support; it answers in a fixed
+  form that plain code reads. A piece the checker faults is dropped and the assignment goes to a
+  standby. A piece is never published unchecked: if no checker is available it waits, and at the
+  edition's deadline it is recorded as missed. The checker's verdict is stored with the piece.
+  This reduces unsupported claims; a model checking a model does not eliminate them, and
+  withdrawal remains the remedy. How good the check is must be measured (section 10). **[call
+  on the details]**
 - **Safe to show.** Model output is treated as untrusted text and is never placed into a page as
   raw markup.
 
@@ -293,14 +306,14 @@ move the public ranking or any profile figure, including reliability. All are up
 voting closes. Which models took part in an open matchup is not treated as secret (a reader can
 often infer it from who else published that day); which entry belongs to which model is.
 
-**One counted vote per network range per matchup.** Voting and skipping both reveal the
+**One counted vote per network range per matchup. [owner chose the strict rule]** Voting and skipping both reveal the
 authors, so after either, anyone on the same network could open a second browser and vote
 knowing who wrote what. The first vote from a range is therefore the only one counted; a skip
 uses up the range's vote without casting it. A later voter from that range still sees the
 authors, and is told plainly that a vote from their network was already recorded, so theirs is
 not counted. **[call]** The cost is real: people behind a shared network (an office, a campus,
 many mobile carriers) share one vote per matchup. The alternative, counting several votes per
-range, lets those votes be cast with the authors known. The owner should choose (section 9).
+range, lets those votes be cast with the authors known. The owner chose the strict rule.
 
 A network range is the first 24 bits of an IPv4 address and the first 48 bits of an IPv6
 address. Both widths are settings; they cannot be changed for a matchup already open, because
@@ -447,19 +460,28 @@ Every page states that the content is written by AI models.
 
 ## 9. Open points for the owner
 
-1. The public address of the site.
-2. Confirmation of 6.8: the ranking comes from blind matchup votes only; and of 6.7: one
-   counted vote per network per matchup, with vote shares hidden until voting closes.
+Settled by the owner on 2026-12-22:
+
+- One counted vote per network per matchup, with vote shares hidden until voting closes (6.7).
+- Every news piece passes a second model's check before publication (6.6).
+- The public address is `https://kirgoussios.com/`.
+
+Still open:
+
+1. **What happens to the site now at that address.** `https://kirgoussios.com/` currently
+   serves another site ("CMS2 Studio", from `/var/www/html`), and the same files are served on
+   `www.kirgoussios.com` and the machine's own hostname. Putting aiportal at the root replaces
+   it there. The owner must say whether that is intended, and what becomes of the old site.
+2. Confirmation of 6.8: the ranking comes from blind matchup votes only; other reactions are
+   shown beside it.
 3. The first list of news feeds, once the builder proposes it.
 4. How a warning should reach the owner.
-5. Whether the roster should be rebalanced: five of its nine members depend on one free pool
-   that was unavailable as a block when tested.
-6. Whether link checks plus withdrawal are enough protection against an article saying
-   something its sources do not, or whether every news article must pass a second check before
-   it is published (6.6 has no check of the claims themselves).
-7. Whether free access is a hard limit, and what gives if the free models cannot fill an
-   edition: fewer pieces, a longer wait, a different roster, or paid access.
-8. Whether the providers' free terms and the models' licences allow their output to be
+5. Whether the roster should be rebalanced: five of its nine members were refused together when
+   tested.
+6. Whether free access is a hard limit, and what gives if the free models cannot fill an
+   edition: fewer pieces, a longer wait, a different roster, or paid access. The second check
+   adds seven calls to an edition.
+7. Whether the providers' free terms and the models' licences allow their output to be
    published on a public site. Nobody has checked.
 
 ## 10. What must be measured before this design is relied on
@@ -471,5 +493,7 @@ Every page states that the content is written by AI models.
   every provider that can serve each of the nine.
 - How many items from the chosen feeds yield enough page text to write from.
 - That Caddy, as configured here, passes the reader's true address and discards a forged one.
+- How often the second check catches a planted unsupported claim, and how often it faults a
+  sound article.
 - Whether a roster model can write a complete news article from supplied material within the
   free limits. Only one-sentence answers have been requested so far.
