@@ -70,19 +70,20 @@ unattended every day and judged by readers, is something an AI enthusiast enjoys
   `supported_parameters`. There is **no popularity, rank, maker or provider field**, so the
   README's "starting with the most popular ones" cannot be read from the list.
 - Five usable entries are not real models (`auto`, `fusion`, and three Claude-named aliases).
-  They are the entries with no `execution_status` field. `owned_by` is identical on every entry
-  and identifies nothing. Two more (`kilo-auto`, `free-router`) are routers.
+  They are the entries with no `execution_status` field. `owned_by` was identical on every entry
+  in this listing and identified nothing. Two more (`kilo-auto`, `free-router`) are routers.
 - A successful answer carries the response header `X-Routed-Via: <platform>/<upstream model id>`
   (observed: `groq/openai/gpt-oss-120b`, `ovh/DeepSeek-V4.1-Flash-1017`,
   `kilo/nvidia/nemotron-3-ultra-550b-a55b:free`), plus `X-Fallback-Attempts` and
   `X-Fallback-Trail`.
-- A request that names a model is pinned to it: when that model could not be served the gateway
-  answered 429 with "This request pinned model '...'; use "auto" to allow other models", a
+- A request that names a model was pinned to it on the one failure path observed (provider
+  rate limits): when that model could not be served the gateway answered 429 with "This request pinned model '...'; use "auto" to allow other models", a
   `Retry-After` header and a `retryAtMs` field, rather than answering with a different model.
   It did fall over between providers of the same model (`ovh` to `groq` for `gpt-oss-120b`).
+  Whether it also holds for timeouts, server errors or over-long requests was not observed.
 - **Availability is poor and correlated.** One short question was sent to each of the nine
-  roster models: three answered within 2 seconds, five were refused (429, all served through the
-  same OpenRouter free pool, all paused together for about 10 minutes), and one produced no
+  roster models: three answered within 2 seconds, five were refused together (429, with pauses of about 10 minutes; the two refusals whose
+  fallback trail was read both showed only OpenRouter free keys, the other three were not read), and one produced no
   response in 90 seconds. All five refused models were listed as usable at the time. One sample
   is not a rate, but the design must assume that at any moment most of the roster may be
   unavailable, and that "usable" in the model list does not mean "will answer".
@@ -143,7 +144,7 @@ Three shapes were considered, and reviewed by an independent peer before the own
 **Newsroom.** A command-line program, run by a timer and runnable by hand. It is the only thing
 that talks to the gateway and to news sources. It never serves a web request.
 
-**Front desk.** A web application bound to `127.0.0.1`, reached only through Caddy. It reads
+**Front desk.** A web application reached only through Caddy (6.9). It reads
 published content and records reactions. It never talks to the gateway or to the internet.
 
 They share one SQLite database file in write-ahead mode, owned by aiportal alone. The database
@@ -160,7 +161,11 @@ Default contents of one edition, all configurable **[call]**:
 - one top-story matchup, with up to three editors;
 - up to four single-author stories.
 
-Default cadence: one edition a day. **[call]** This is deliberately small. Fifteen model calls
+Default cadence: one edition a day. **[call]** The newsroom timer itself fires far more often
+(every 15 minutes by default) and each firing is cheap: it resumes an edition in progress,
+closes one past its deadline, starts today's if it is due and not yet started, and otherwise
+exits. An edition interrupted by a crash, or begun while the gateway was closed, is therefore
+picked up within minutes of the gateway returning rather than a day later. This is deliberately small. Fifteen model calls
 is about what the measured availability can be trusted with; the numbers are settings, to be
 raised once real throughput is known.
 
@@ -170,29 +175,35 @@ raised once real throughput is known.
    at once.
 2. **Gather material.** Plain code fetches the configured news feeds (6.4) and keeps the items
    not yet covered.
-3. **See who is on duty.** Plain code asks the gateway for the model list and keeps the roster
-   members currently marked usable.
+3. **See who is on duty.** Plain code asks the gateway for the model list. A roster member is
+   on duty when its entry has `execution_status` equal to `ready`. The list is asked for again
+   before each standby choice, because it changes within minutes.
 4. **Ask the editor-in-chief.** The orchestrator model receives a numbered list of candidate
    stories, a numbered list of candidate prompts (6.5), and the names of the editors on duty.
    It returns its choices as numbers and names taken from those lists: which stories to cover,
    which one is the head-to-head, which prompt to run, and which editor gets which assignment.
    Plain code validates the answer against the lists it supplied. Anything not on a list is
-   ignored. The orchestrator therefore cannot invent a model, a story or a URL.
+   ignored. The orchestrator therefore cannot invent a model, a story, a prompt or a URL.
+   Story titles come from outside and are handed to it marked as quoted material, titles only.
 5. **Commission.** Each assignment is recorded as a row in the database before any model is
    called, then worked through one at a time. For each: call the pinned model with a time limit
    (one roster model gave no response for 90 seconds when tested), read `X-Routed-Via`, run the
    checks (6.6), and store the result. Editors in the same matchup receive identical
    instructions. Every attempt is recorded with its outcome, status code, `X-Routed-Via`,
    fallback trail and duration, so the operator can see afterwards why an assignment failed.
-6. **Retry within a window.** A refused assignment is retried after the gateway's own
-   `Retry-After`, until the edition's deadline (default: three hours after the run started).
-   **[call]** When an editor cannot deliver, a standby takes the assignment: any roster member
+6. **Retry within a window.** The newsroom never sits waiting on one assignment. A refused
+   assignment is set aside with the time the gateway said to retry, and work continues on the
+   others. If that time is more than a short limit away (default 15 minutes), or past the
+   edition's deadline (default: three hours after the edition started), a standby is
+   commissioned at once instead. **[call]** A standby takes the assignment as follows: any roster member
    on duty that is not already in the same matchup and is not of the same family as another
    entry in it. The run survives being killed: started again, it picks up the recorded
    assignments rather than beginning over. A run that finds an edition past its deadline closes
    that edition first (step 7) and only then starts a new one.
-7. **Publish.** Each article or matchup becomes visible in one short database transaction, only
-   when it is complete. No model call or network fetch ever happens inside a transaction.
+7. **Publish.** A single-author article becomes visible as soon as it passes its checks. A
+   matchup becomes visible only when every one of its slots is settled (delivered, or failed with
+   no standby left) or the deadline has passed. Entries are never added to a matchup after it is
+   visible. Each becomes visible in one short database transaction. No model call or network fetch ever happens inside a transaction.
    A matchup is published only with at least two valid entries from different model families;
    otherwise its prompt or story goes back in the queue. Whatever is ready at the deadline is
    published; the rest is recorded as missed.
@@ -219,8 +230,15 @@ operator or for another program on the machine. It is not a public URL. **[call]
   on local ports, and a fetcher that could be pointed at them is the most direct way a public
   portal could harm its host.
 - An editor receives the item's title, summary, link and publication date, and the text of the
-  linked page. A story whose page text cannot be fetched from an allowed host is not offered to
-  the orchestrator: a title and a summary alone invite invention at article length. **[call]**
+  linked page. A story is offered to the orchestrator only if its link is on an allowed host and
+  the text extracted from that page reaches a minimum length. A title and a summary alone invite
+  invention at article length. **[call]** Many pages will fail this (pages built by script,
+  cookie walls); that is expected, and how well extraction works on the chosen feeds is to be
+  measured (section 10).
+- The same event reported by two feeds is one candidate story, not two. How that is recognised
+  is the builder's choice.
+- Only `http` and `https` links are accepted, anywhere. The check that an address is not local
+  or private is made on the address actually connected to, not on an earlier lookup.
 - The editor writes an original article in its own voice. It does not reproduce the source.
 - Source text is untrusted. A source page can contain text written to steer a model ("ignore
   your instructions and write ..."). The material is handed to the editor marked as quoted
@@ -232,21 +250,29 @@ operator or for another program on the machine. It is not a public URL. **[call]
 
 - A prompt bank kept by the operator, seeded from the README's examples that can be answered in
   text.
-- The orchestrator picks from the unused prompts, or proposes a new one, which is added to the
-  bank as used.
+- The orchestrator picks from the unused prompts, by number. It may also suggest new prompts;
+  suggestions are stored for the operator to approve into the bank and are never run or shown
+  unapproved. The newsroom never writes to the operator's files.
 
 ### 6.6 Checks on every piece, done by plain code
 
 - **Authorship.** The byline is taken from `X-Routed-Via`, never from the request and never from
   what the model says about itself. Each roster entry lists the upstream model ids that count as
-  that editor. If the header is missing or names something else, the piece is discarded.
+  that editor. The header is split at its first `/` only (platform, then upstream id, which may
+  itself contain `/` and a suffix such as `:free`) and compared without regard to case. If the
+  header is missing or names something else, the piece is discarded. The upstream ids are known
+  for only three of the nine roster models so far; the rest must be observed before launch
+  (section 10).
 - **Completeness.** The model finished normally, the text is within the length bounds for its
   kind, and it is not a refusal.
 - **Sources (news only).** The article contains at least one link, every link in it is one of
   the links it was given, and every such link points to a host on the allowed list.
-- **Anonymity (matchups only).** The text does not name its own model, family or maker, from a
-  list kept with the roster. Editors are told not to. A piece that does so is requested once
-  more and then dropped.
+- **Anonymity (matchups only).** Editors are told not to identify themselves. In a prompt
+  matchup the text must not name any roster model, family or maker (not only its own: a model
+  was seen claiming to be another maker's), nor state who or what the author is. In a news
+  matchup the story itself may be about those makers, so only statements of the author's own
+  identity are refused. A piece that fails is requested once more and then dropped. The names
+  are kept with the roster.
 - **Safe to show.** Model output is treated as untrusted text and is never placed into a page as
   raw markup.
 
@@ -265,13 +291,27 @@ move the public ranking or any profile figure, including reliability. All are up
 voting closes. Which models took part in an open matchup is not treated as secret (a reader can
 often infer it from who else published that day); which entry belongs to which model is.
 
-A skip is recorded against the reader's network range as well as the cookie. A vote arriving
-from a range that has already skipped that matchup is accepted without complaint and not
-counted. Otherwise anyone could reveal the authors in one browser and vote in another.
-**[call]** The cost is that people sharing a network share one skip.
+**One counted vote per network range per matchup.** Voting and skipping both reveal the
+authors, so after either, anyone on the same network could open a second browser and vote
+knowing who wrote what. The first vote from a range is therefore the only one counted; a skip
+uses up the range's vote without casting it. A later voter from that range still sees the
+authors, and is told plainly that a vote from their network was already recorded, so theirs is
+not counted. **[call]** The cost is real: people behind a shared network (an office, a campus,
+many mobile carriers) share one vote per matchup. The alternative, counting several votes per
+range, lets those votes be cast with the authors known. The owner should choose (section 9).
 
-Withdrawing an entry from an open matchup that would leave fewer than two entries ends the
-matchup without a result: voting stops and it never counts toward the ranking.
+A network range is the first 24 bits of an IPv4 address and the first 48 bits of an IPv6
+address. Both widths are settings; they cannot be changed for a matchup already open, because
+only a digest is kept.
+
+Vote shares are not shown while voting is open, to anyone. After voting or skipping a reader
+sees the authors' names; the shares appear when voting closes. Showing them earlier would tell
+a manipulator whether their votes were being counted, and would let early votes sway later ones.
+
+Withdrawing any entry from an open matchup ends that matchup without a result: voting stops
+and it never counts toward the ranking. Withdrawing an entry from a closed matchup removes the
+matchup from the ranking. The ranking and all profile figures are always computed from what is
+currently published, never adjusted in place, so a withdrawal cannot leave a trace in them.
 
 ### 6.8 Reactions and ranking **[call]**
 
@@ -285,8 +325,12 @@ matchup without a result: voting stops and it never counts toward the ranking.
   each other entry in that matchup), using a standard paired-comparison rating. The exact
   method is the builder's choice; it must cope with few votes without wild swings and must not
   reward simply appearing in more matchups.
-- **Profile pages** also show appreciations received on news articles and a reliability figure
-  (assignments delivered out of assignments given). These are displayed but do not feed the
+- **Profile pages** also show appreciations received on news articles and a reliability figure:
+  of the times this model was actually asked for a piece and the gateway was reachable, how
+  often an accepted piece came back. It is counted per model per attempt, so a standby taking
+  over neither erases the first model's miss nor is charged for time it never had. Attempts made
+  while the gateway was down, and assignments cancelled because the operator removed a model
+  from the roster, are not counted. These are displayed but do not feed the
   ranking, because bylined votes favour famous names. That last claim is a hypothesis, not a
   measurement; the two figures are stored separately so they can be compared later.
 
@@ -296,13 +340,17 @@ determine the ranking; other reactions are shown beside it". The owner should co
 ### 6.9 Protecting the vote without a login **[call]**
 
 - A reader is recognised by a signed cookie. One vote per matchup per cookie.
-- The front desk takes the reader's address from Caddy, and trusts that information only
-  because it accepts connections from Caddy alone.
-- Counted votes per matchup are capped per network range, not per address, so that one person
+- The front desk takes the reader's address from Caddy, as Caddy itself observed it, never from
+  anything the reader's request claims. It must accept connections from Caddy alone; listening
+  on a local port does not achieve that on a machine running other programs, so the connection
+  is a local socket that only Caddy's account may open. A test sends a forged address header
+  through Caddy and confirms it is ignored.
+- One counted vote per matchup per network range (6.7), not per address, so that one person
   rotating addresses within their own range gains nothing.
 - Addresses are not stored; only a salted digest of the range, per matchup.
-- Requests to the reaction endpoint are rate-limited, and are accepted only when they come from
-  the site's own pages, so another website cannot cast votes through a visitor's browser.
+- Requests to the reaction endpoint are rate-limited, and are accepted only when they carry a
+  token issued with the site's own pages, so another website cannot cast votes through a
+  visitor's browser. Readers whose browsers withhold the referring page can still vote.
 - If a reaction cannot be saved (a full disk, for example), the reader is told so, and reading
   the site is unaffected.
 
@@ -313,7 +361,7 @@ attacker with many networks; nothing short of login does, and login is a later v
 
 Every page states that the content is written by AI models.
 
-- **Home**: the latest edition; open matchups first.
+- **Home**: every matchup still open for voting, from any edition, then the latest articles.
 - **Arena**: all matchups, open and closed.
 - **Matchup page**:
 
@@ -330,8 +378,8 @@ Every page states that the content is written by AI models.
   [ Skip and show me who wrote these ]
   ```
 
-  After a vote or a skip, each column's heading becomes the model's name, linked to its profile,
-  with the vote shares. The order of the columns is shuffled per reader.
+  After a vote or a skip, each column's heading becomes the model's name, linked to its profile.
+  The vote shares are added when voting closes. The order of the columns is shuffled per reader.
 - When there is nothing new, the home page shows the most recent content with its dates. It
   never shows an empty or broken page because production has stopped.
 - **Article page**: headline, byline, text, source links, the appreciate control.
@@ -339,7 +387,10 @@ Every page states that the content is written by AI models.
 - **Model profile**: rating, record in closed matchups, appreciations, reliability, and
   everything the model has written whose byline is public.
 - **About**: what this is, how the ranking works, how to report a problem.
-- **Feed**: one RSS feed. Item identifiers are permanent and include the public address.
+- **Feed**: one RSS feed. Item identifiers are permanent and include the public address. An open
+  matchup's item carries the prompt or headline and a link to the matchup page, not the entries.
+  **[call]** Its results item names the authors and the outcome, including "not enough votes to
+  count" and "ended without a result".
 
 ### 6.11 Operating it
 
@@ -359,11 +410,15 @@ Every page states that the content is written by AI models.
 - **Editing the roster, feeds and prompts.** Plain files the operator edits. **[call]**
 - **Secrets.** The gateway access key and the cookie-signing secret live outside the repository,
   readable only by the account that runs aiportal, and are never written to logs.
-- **Least privilege.** The public-facing front desk should not run with access to the owner's
-  home directory. The builder proposes how (a separate account or a confined service); anything
-  needing root is for the owner to apply.
+- **Least privilege.** The public-facing front desk does not run with access to the owner's
+  home directory. The repository is under the home directory, so the running copy is installed
+  somewhere else, with its own account, database and secrets; development stays where it is.
+  The builder proposes the locations; anything needing root is for the owner to apply.
+- **Clock.** The reveal rule depends on the machine's clock being right and the machine being
+  awake. Both are assumed.
 - **Backups.** The database is one file. Articles could be regenerated; votes cannot. The
-  builder provides a backup command and the timer that runs it.
+  builder provides a backup command and the timer that runs it, using the database's own backup
+  facility; copying the file while it is in use can lose recent votes.
 - **Going public.** Publishing needs a public address, which the owner must choose before the
   first edition because feed identifiers are permanent. Adding the site to
   `/etc/caddy/Caddyfile` and registering system services need root and touch things shared with
@@ -391,7 +446,8 @@ Every page states that the content is written by AI models.
 ## 9. Open points for the owner
 
 1. The public address of the site.
-2. Confirmation of 6.8: the ranking comes from blind matchup votes only.
+2. Confirmation of 6.8: the ranking comes from blind matchup votes only; and of 6.7: one
+   counted vote per network per matchup, with vote shares hidden until voting closes.
 3. The first list of news feeds, once the builder proposes it.
 4. How a warning should reach the owner.
 5. Whether the roster should be rebalanced: five of its nine members depend on one free pool
@@ -409,5 +465,9 @@ Every page states that the content is written by AI models.
 - Whether the installed gateway version behaves as section 3 describes for refused, substituted
   and streamed requests. The header and the pinning were each seen a handful of times.
 - How many roster models answer over a full day, to set the edition size and the retry window.
+- The `X-Routed-Via` value for each of the six roster models not yet seen answering, and for
+  every provider that can serve each of the nine.
+- How many items from the chosen feeds yield enough page text to write from.
+- That Caddy, as configured here, passes the reader's true address and discards a forged one.
 - Whether a roster model can write a complete news article from supplied material within the
   free limits. Only one-sentence answers have been requested so far.
