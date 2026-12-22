@@ -165,7 +165,9 @@ Default cadence: one edition a day. **[call]** The newsroom timer itself fires f
 (every 15 minutes by default) and each firing is cheap: it resumes an edition in progress,
 closes one past its deadline, starts today's if it is due and not yet started, and otherwise
 exits. An edition interrupted by a crash, or begun while the gateway was closed, is therefore
-picked up within minutes of the gateway returning rather than a day later. This is deliberately small. Fifteen model calls
+picked up within minutes of the gateway returning rather than a day later.
+
+The edition is deliberately small. Fifteen model calls
 is about what the measured availability can be trusted with; the numbers are settings, to be
 raised once real throughput is known.
 
