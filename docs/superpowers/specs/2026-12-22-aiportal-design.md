@@ -1,7 +1,7 @@
 # aiportal - design for the first version
 
 Date: 2026-12-22
-Status: draft, awaiting owner approval
+Status: approved by the owner on 2026-12-23
 Briefing: `README.md`
 
 Every statement below is marked by where it comes from: **[owner]** for what the owner said or
