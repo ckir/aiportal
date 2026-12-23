@@ -44,3 +44,11 @@ def test_parse_nothing_but_the_object(text):
     'The article says {"verdict":"supported","unsupported_claims":[]} but {"verdict":"unsupported","unsupported_claims":["X"]}'])
 def test_parse_no_verdict(t):
     assert parse_verdict(t) is None
+
+
+@pytest.mark.parametrize("text", [
+    '{"verdict": "unsupported", "unsupported_claims": ["x"], "verdict": "supported", "unsupported_claims": []}',
+    '{"verdict": "supported", "unsupported_claims": ["x"], "unsupported_claims": []}',
+])
+def test_parse_refuses_a_repeated_key(text):
+    assert parse_verdict(text) is None

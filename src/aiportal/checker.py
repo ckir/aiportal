@@ -21,13 +21,21 @@ class Verdict:
     unsupported_claims: tuple[str, ...]
 
 
+def _no_repeated_key(pairs: list[tuple[str, object]]) -> dict:
+    # Left alone, the last value wins and can overturn an earlier one.
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("repeated key")
+    return found
+
+
 def parse_verdict(text: str | None) -> Verdict | None:
     """The verdict when the answer is nothing but a well-formed one, else None."""
     answer = (text or "").strip()
     if fenced := _FENCE.fullmatch(answer):
         answer = fenced[1]
     try:
-        found = json.loads(answer)
+        found = json.loads(answer, object_pairs_hook=_no_repeated_key)
     except (ValueError, RecursionError):
         return None
     if not isinstance(found, dict) or found.keys() != {"verdict", "unsupported_claims"}:
