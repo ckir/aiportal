@@ -1,6 +1,8 @@
+import configparser
 import fcntl
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from conftest import KEY
@@ -351,3 +353,22 @@ def test_report_without_a_file(tmp_path, capsys):
     assert poll_report(tmp_path / "availability.jsonl") == "no poll data yet"
     assert cli.main(["poll-report"]) == 0
     assert capsys.readouterr().out == "no poll data yet\n"
+
+
+def test_unit_files_are_well_formed():
+    def read(name):
+        parser = configparser.ConfigParser(strict=False, interpolation=None)
+        parser.read_string((Path(__file__).parents[1] / "ops" / "dev" / name).read_text(encoding="utf-8"))
+        return parser
+
+    service = read("aiportal-poll.service")["Service"]
+    assert service["Type"] == "oneshot"
+    assert service["ExecStart"].endswith("aiportal poll-once")
+    assert service["WorkingDirectory"]
+    name, _, until = service["Environment"].partition("=")
+    assert name == "AIPORTAL_POLL_UNTIL"
+    assert datetime.fromisoformat(until).utcoffset() is not None
+
+    timer = read("aiportal-poll.timer")
+    assert timer["Timer"]["OnCalendar"] == "*:0/30"
+    assert timer["Install"]["WantedBy"] == "timers.target"

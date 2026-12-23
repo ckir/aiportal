@@ -1,0 +1,10 @@
+# Development file: it drives the service for this machine's checkout path.
+[Unit]
+Description=aiportal availability poll every 30 minutes
+
+[Timer]
+OnCalendar=*:0/30
+Unit=aiportal-poll.service
+
+[Install]
+WantedBy=timers.target
