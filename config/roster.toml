@@ -37,7 +37,8 @@ id = "nemotron-3-ultra-550b"
 display_name = "Nemotron 3 Ultra 550B"
 family = "Nemotron"
 maker = "NVIDIA"
-upstream_ids = ["nvidia/nemotron-3-ultra-550b-a55b:free"]
+# first seen in an answer via kilo (2026-12-22), second in an answer via nvidia (2026-12-23)
+upstream_ids = ["nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/nemotron-3-ultra-550b-a55b"]
 
 [[editor]]
 id = "gemma-4-31b"
