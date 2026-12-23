@@ -1,3 +1,5 @@
+import pytest
+
 from aiportal.checks import check_article, links_in, longest_shared_run
 
 
@@ -54,3 +56,23 @@ def test_links_in_drops_markdown_decoration():
     text = "**https://a.example/x** and <https://b.example/y> and `https://c.example/z`"
     assert links_in(text) == ["https://a.example/x", "https://b.example/y", "https://c.example/z"]
     assert links_in('[it](https://a.example/x)s and "https://b.example/y"s') == ["https://a.example/x", "https://b.example/y"]
+
+
+@pytest.mark.parametrize("text", [
+    "\u201chttps://a.example/x\u201d",
+    "https://a.example/x\u2026",
+    "(https://a.example/x)\u2014",
+    "https://a.example/x\u2019s",
+])
+def test_links_in_stops_at_typographic_punctuation(text):
+    assert links_in(text) == ["https://a.example/x"]
+
+
+def test_as_an_ai_safety_company_is_not_a_refusal():
+    text = "Anthropic, as an AI safety company, has announced " + words(500) + " https://a.example/x"
+    assert check_article(text, "stop", ["https://a.example/x"]) == []
+
+
+def test_as_an_ai_language_model_is_a_refusal():
+    text = "As an AI language model, I cannot " + words(500) + " https://a.example/x"
+    assert "refusal" in check_article(text, "stop", ["https://a.example/x"])

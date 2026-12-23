@@ -6,13 +6,19 @@ from difflib import SequenceMatcher
 
 # A markdown target `](...)` also ends at `)`. Elsewhere a link stops before `](`, so
 # one used as its own markdown text reads as two addresses.
+# Curly quotes, ellipsis, dashes and the closing guillemet follow a link in prose.
+_TYPOGRAPHIC = "\u201d\u201c\u2019\u2018\u2026\u2014\u2013\u00bb"
 _LINK = re.compile(
-    r'(?<=\]\()https?://[^\s<>"`)]+|https?://(?:(?!\]\()[^\s<>"`])+',
+    rf'(?<=\]\()https?://[^\s<>"`){_TYPOGRAPHIC}]+|https?://(?:(?!\]\()[^\s<>"`{_TYPOGRAPHIC}])+',
     re.IGNORECASE,
 )
-_TRAILING = ".,;:)]!?\"'*_>}|`"
+_TRAILING = ".,;:)]!?\"'*_>}|`" + _TYPOGRAPHIC
 # Whole words only: "has an AI" is not "as an AI".
-_REFUSAL = re.compile(r"(?<!\w)(?:i can't|i cannot|i'm sorry|i am sorry|i'm unable|i am unable|as an ai)(?!\w)")
+# "as an AI safety company" is news copy, so "as an ai" counts only as self-description.
+_REFUSAL = re.compile(
+    r"(?<!\w)(?:i can't|i cannot|i'm sorry|i am sorry|i'm unable|i am unable"
+    r"|as an ai language model|as an ai assistant|as an ai model|as an ai, i)(?!\w)"
+)
 _OPENING = 200
 
 

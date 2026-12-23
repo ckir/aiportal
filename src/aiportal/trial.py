@@ -156,7 +156,11 @@ def _clean(text: str) -> str:
 
 def _handed_over(text: str) -> str:
     """Untrusted text in the form a model receives it: unable to close its own markers."""
-    return _clean(text).replace("<<<", "< < <")
+    text = _clean(text)
+    # Repeated: one pass over "<<<<<" leaves three together.
+    while "<<<" in text:
+        text = text.replace("<<<", "< < <")
+    return text
 
 
 def _quoted(label: str, text: str) -> str:
