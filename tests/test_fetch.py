@@ -316,3 +316,10 @@ def test_one_deadline_covers_every_redirect(server):
 
     server.reply = reply
     assert refusal(server, timeout_s=1) == "timeout"
+
+
+def test_identity_encoding_is_no_encoding(server):
+    server.reply = lambda h: send(h, headers={**HTML, "Content-Encoding": "identity"}, body=b"<p>plain</p>")
+    assert fetch(server).html == "<p>plain</p>"
+    server.reply = lambda h: send(h, headers={**HTML, "Content-Encoding": "br"}, body=b"x")
+    assert refusal(server) == "not_html"

@@ -238,7 +238,7 @@ def _exchange(sock: socket.socket, target: _Target, max_bytes: int, deadline: fl
         if content_type.split(";")[0].strip().lower() not in _HTML_TYPES:
             raise FetchRefused("not_html", "the answer is not an HTML page")
         encoding = response.getheader("Content-Encoding", "").strip().lower()
-        if encoding not in ("", "gzip"):
+        if encoding not in ("", "identity", "gzip"):
             raise FetchRefused("not_html", "the content encoding is not supported")
         body = _read_body(response, encoding == "gzip", max_bytes, deadline)
         return None, _decode(body, content_type)

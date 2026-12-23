@@ -45,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 check_max_tokens=args.check_max_tokens,
                 check_timeout_s=args.check_timeout,
             )
-    except (SettingsError, RosterError, GatewayUnreachable) as error:
+    except (SettingsError, RosterError, GatewayUnreachable, ValueError, OSError) as error:
         print(error, file=sys.stderr)
         return 1
     print(" ".join(f"{name}={'none' if value is None else value}" for name, value in summary.items()))

@@ -560,11 +560,21 @@ def load_script(monkeypatch, tmp_path, name, run_name):
     [([], 2500, 120), (["--check-max-tokens", "8000", "--check-timeout", "240"], 8000, 240)],
     ids=["defaults", "given"],
 )
-def test_trial_script_passes_the_check_limits(monkeypatch, tmp_path, argv, allowance, timeout):
+def test_trial_script_passes_the_check_limits(monkeypatch, tmp_path, capsys, argv, allowance, timeout):
     script, passed = load_script(monkeypatch, tmp_path, "s0_trial", "run_trial")
     assert script.main(argv) == 0
     [kwargs] = passed
     assert (kwargs["check_max_tokens"], kwargs["check_timeout_s"]) == (allowance, timeout)
+
+    for error in (OSError("disk"), ValueError("disk")):
+
+        def fail(**kwargs):
+            raise error
+
+        monkeypatch.setattr(script, "run_trial", fail)
+        capsys.readouterr()
+        assert script.main(argv) == 1
+        assert capsys.readouterr().err == "disk\n"
 
 
 def test_recheck_script_passes_each_option_to_its_own_parameter(monkeypatch, tmp_path):
@@ -664,3 +674,21 @@ def test_record_lines_carry_token_use(g, client, roster, tmp_path, usage, expect
     g.answer(C, SUPPORTED, routed_via=f"standin/{roster.get(C).upstream_ids[0]}", usage=usage, reasoning=None)
     summary = recheck(client, roster, tmp_path, two_articles(tmp_path))
     assert [token_use(line) for line in recheck_lines(summary)] == [expected] * 6
+
+
+@pytest.mark.parametrize("ids, probes", [([A], 0), ([A, B], 1)], ids=["one-candidate", "first-of-two-refused"])
+def test_run_trial_sends_no_probe_that_cannot_help(g, client, roster, tmp_path, ids, probes):
+    serve(g, roster, ids)
+    g.refuse(A)
+    summary = run(client, roster, tmp_path)
+    assert (summary["stopped"], summary["calls_used"]) == ("too_few_writers", probes)
+    assert [body["model"] for body in posts(g)] == ids[:probes]
+
+
+def test_run_trial_goes_on_when_the_first_of_three_is_refused(g, client, roster, tmp_path):
+    serve(g, roster, [A, B, C])
+    g.refuse(A)
+    summary = run(client, roster, tmp_path)
+    assert [body["model"] for body in posts(g)][:3] == [A, B, C]
+    assert (summary["stopped"], summary["calls_used"], summary["articles_written"]) == (None, 27, 6)
+    assert {line["writer"] for line in lines(tmp_path) if line["kind"] == "write"} == {B, C}

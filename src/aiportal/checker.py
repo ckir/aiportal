@@ -42,7 +42,7 @@ def parse_verdict(text: str | None) -> Verdict | None:
         return None
     verdict = found["verdict"]
     claims = found["unsupported_claims"]
-    if not isinstance(claims, list) or not all(isinstance(claim, str) for claim in claims):
+    if not isinstance(claims, list) or not all(isinstance(claim, str) and claim.strip() for claim in claims):
         return None
     if verdict == "supported" and not claims:
         return Verdict(True, ())

@@ -52,3 +52,13 @@ def test_parse_no_verdict(t):
 ])
 def test_parse_refuses_a_repeated_key(text):
     assert parse_verdict(text) is None
+
+
+@pytest.mark.parametrize("claims", ['[""]', '["  "]', '["a real claim", ""]'])
+def test_parse_refuses_a_blank_claim(claims):
+    assert parse_verdict('{"verdict": "unsupported", "unsupported_claims": ' + claims + "}") is None
+
+
+def test_parse_reads_a_real_claim():
+    text = '{"verdict": "unsupported", "unsupported_claims": ["a real claim"]}'
+    assert parse_verdict(text) == Verdict(False, ("a real claim",))

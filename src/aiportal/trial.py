@@ -246,8 +246,9 @@ def _read_sources(sources: Sequence[Mapping[str, str]], fetch: Callable[[str], s
 def _probe(calls: _Calls, candidates: list[Editor]) -> list[Editor]:
     """Probe in order until two writers and one further checker have answered."""
     able: list[Editor] = []
-    for editor in candidates:
-        if len(able) == 3:
+    for index, editor in enumerate(candidates):
+        # Two writers are the least the trial can use; `len(candidates) - index` are still unprobed.
+        if len(able) == 3 or len(able) + len(candidates) - index < 2:
             break
         attempt = calls.send(
             editor.id,
