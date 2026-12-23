@@ -1,9 +1,11 @@
-# Development file: it names this machine's checkout path and is not for deployment.
+# Development unit for this machine. It runs a frozen checkout at the path below, created with
+# `git worktree add` and `uv sync`, so edits in the working repository do not affect a running poll.
 [Unit]
 Description=aiportal availability poll (one tick)
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/Development/Python/aiportal
+TimeoutStartSec=5min
+WorkingDirectory=%h/.local/share/aiportal-runtime/poll
 Environment=AIPORTAL_POLL_UNTIL=2026-12-30T04:00:00+00:00
-ExecStart=%h/Development/Python/aiportal/.venv/bin/aiportal poll-once
+ExecStart=%h/.local/share/aiportal-runtime/poll/.venv/bin/aiportal poll-once

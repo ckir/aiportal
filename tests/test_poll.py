@@ -403,11 +403,67 @@ def test_unit_files_are_well_formed():
     service = read("aiportal-poll.service")["Service"]
     assert service["Type"] == "oneshot"
     assert service["ExecStart"].endswith("aiportal poll-once")
-    assert service["WorkingDirectory"]
+    assert service["ExecStart"].startswith("%h/.local/share/aiportal-runtime/poll")
+    assert service["WorkingDirectory"].startswith("%h/.local/share/aiportal-runtime/poll")
+    assert service["TimeoutStartSec"] == "5min"
     name, _, until = service["Environment"].partition("=")
     assert name == "AIPORTAL_POLL_UNTIL"
+    assert until == "2026-12-30T04:00:00+00:00"
     assert datetime.fromisoformat(until).utcoffset() is not None
 
     timer = read("aiportal-poll.timer")
+    assert timer["Timer"]["Unit"] == "aiportal-poll.service"
     assert timer["Timer"]["OnCalendar"] == "*:0/30"
     assert timer["Install"]["WantedBy"] == "timers.target"
+
+
+@pytest.mark.parametrize(
+    ("content", "position"),
+    [("", 0), ("-1", 0), ("999", 0), ('{"next": -1}', 8), ('{"next": 999}', 0), ('{"next": 1000}', 1)],
+)
+def test_odd_state_still_probes_a_roster_editor(g, client, roster, tmp_path, content, position):
+    g.set_models(ready(roster))
+    answer_all(g, roster)
+    state = tmp_path / "data" / "poll-state.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(content)
+
+    assert tick(client, roster, tmp_path)["probed"] == roster.editors[position].id
+    assert [body["model"] for body in completions(g)] == [roster.editors[position].id]
+
+
+def test_command_records_a_gateway_that_is_down(g, made_clients, tmp_path):
+    g.down()
+
+    assert cli.main(["poll-once"]) == 0
+
+    [line] = lines(tmp_path)
+    assert line["gateway"] == "connect"
+    assert completions(g) == []
+
+
+def test_report_counts_timeouts_errors_and_unreachable(g, client, roster, tmp_path, monkeypatch):
+    first, second, third = (editor.id for editor in roster.editors[:3])
+    g.set_models(ready(roster))
+    g.hang(first)
+    g.server_error(second)
+    tick(client, roster, tmp_path)
+    tick(client, roster, tmp_path)
+    list_models = client.list_models
+
+    def list_then_go_down():
+        models = list_models()
+        g.down()
+        return models
+
+    monkeypatch.setattr(client, "list_models", list_then_go_down)
+    tick(client, roster, tmp_path)
+
+    report = poll_report(tmp_path / "data" / "availability.jsonl").splitlines()
+
+    for id, counts in (
+        (first, "timeouts=1 errors=0 unreachable=0"),
+        (second, "timeouts=0 errors=1 unreachable=0"),
+        (third, "timeouts=0 errors=0 unreachable=1"),
+    ):
+        assert f"{id}: on-duty=3 probes=1 answered=0 usable=0 authorship-ok=0 refused=0 {counts}" in report
