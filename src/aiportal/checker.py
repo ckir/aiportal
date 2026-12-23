@@ -1,6 +1,7 @@
 """The checker's fixed answer form and its parser."""
 
 import json
+import re
 from dataclasses import dataclass
 
 CHECKER_FORM = (
@@ -10,6 +11,9 @@ CHECKER_FORM = (
     'Otherwise use "unsupported" and list each unsupported claim as one string.'
 )
 
+# One code fence around the whole answer.
+_FENCE = re.compile(r"```(?:json)?(.*)```", re.DOTALL)
+
 
 @dataclass(frozen=True)
 class Verdict:
@@ -17,37 +21,19 @@ class Verdict:
     unsupported_claims: tuple[str, ...]
 
 
-def _verdict_objects(text: str) -> list[dict]:
-    """Every JSON object in the text, nested ones included, that has a `verdict` key."""
-    decoder = json.JSONDecoder()
-    found: list[dict] = []
-    start = text.find("{")
-    while start != -1:
-        try:
-            value, end = decoder.raw_decode(text, start)
-        except (ValueError, RecursionError):
-            end = start + 1
-        else:
-            pending = [value]
-            while pending:
-                item = pending.pop()
-                if isinstance(item, dict):
-                    if "verdict" in item:
-                        found.append(item)
-                    pending.extend(item.values())
-                elif isinstance(item, list):
-                    pending.extend(item)
-        start = text.find("{", end)
-    return found
-
-
 def parse_verdict(text: str | None) -> Verdict | None:
-    """The one well-formed verdict in the text, or None for no verdict."""
-    found = _verdict_objects(text or "")
-    if len(found) != 1:
+    """The verdict when the answer is nothing but a well-formed one, else None."""
+    answer = (text or "").strip()
+    if fenced := _FENCE.fullmatch(answer):
+        answer = fenced[1]
+    try:
+        found = json.loads(answer)
+    except (ValueError, RecursionError):
         return None
-    verdict = found[0]["verdict"]
-    claims = found[0].get("unsupported_claims")
+    if not isinstance(found, dict) or found.keys() != {"verdict", "unsupported_claims"}:
+        return None
+    verdict = found["verdict"]
+    claims = found["unsupported_claims"]
     if not isinstance(claims, list) or not all(isinstance(claim, str) for claim in claims):
         return None
     if verdict == "supported" and not claims:

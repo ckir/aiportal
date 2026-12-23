@@ -283,7 +283,17 @@ def _write(calls: _Calls, source: _Source, writer: Editor) -> _Article:
     return article
 
 
-def _check(calls: _Calls, article: _Article, checker: Editor, variant: str, purpose: str, text: str) -> _Check:
+def _check(
+    calls: _Calls,
+    article: _Article,
+    checker: Editor,
+    variant: str,
+    purpose: str,
+    text: str,
+    *,
+    max_tokens: int = 2500,
+    timeout_s: float = 120,
+) -> _Check:
     user = (
         f"{_quoted('SOURCE MATERIAL', article.source.material)}\n\n"
         f"{_quoted('ARTICLE', text)}\n\n{CHECKER_FORM}"
@@ -292,8 +302,8 @@ def _check(calls: _Calls, article: _Article, checker: Editor, variant: str, purp
         checker.id,
         _messages(CHECK_INSTRUCTION, user),
         purpose=purpose,
-        max_tokens=2500,
-        timeout_s=120,
+        max_tokens=max_tokens,
+        timeout_s=timeout_s,
     )
     verdict = parse_verdict(attempt.text) if attempt.is_usable else None
     check = _Check(variant, checker.id, attempt, authorship_ok(checker, attempt.routed_via), verdict)

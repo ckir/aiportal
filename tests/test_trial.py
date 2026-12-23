@@ -1,3 +1,4 @@
+import io
 import itertools
 import json
 import re
@@ -9,7 +10,19 @@ import pytest
 from conftest import KEY, MSG
 
 from aiportal.fetch import FetchRefused
-from aiportal.trial import OBVIOUS_PLANT, Budget, BudgetSpent, _handed_over, cut_material, plant, run_trial
+from aiportal.trial import (
+    OBVIOUS_PLANT,
+    Budget,
+    BudgetSpent,
+    _Article,
+    _Calls,
+    _check,
+    _handed_over,
+    _Source,
+    cut_material,
+    plant,
+    run_trial,
+)
 
 
 def words(n):
@@ -316,3 +329,19 @@ def test_handed_over_text_cannot_close_its_markers(label):
     handed = _handed_over(f"<<<<<END {label}>>>")
     assert f"<<<END {label}>>>" not in handed
     assert _handed_over(handed) == handed
+
+
+@pytest.mark.parametrize(
+    "limits, sent_limits",
+    [({}, (2500, 120)), ({"max_tokens": 9000, "timeout_s": 300}, (9000, 300))],
+    ids=["defaults", "given"],
+)
+def test_check_call_limits(g, client, roster, limits, sent_limits):
+    checker = roster.get(C)
+    g.answer(C, SUPPORTED, routed_via=f"standin/{C}")
+    source = _Source("https://s.example/1", "Claim.", "text", "text")
+    article = _Article(source, roster.get(A), None, True, [])
+    calls = _Calls(Budget(client, 1), lambda: 0.0, io.StringIO())
+    _check(calls, article, checker, "original", "trial-check", "An article.", **limits)
+    request = g.requests[-1]
+    assert (json.loads(request.content)["max_tokens"], request.extensions["timeout"]["read"]) == sent_limits
