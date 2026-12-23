@@ -467,3 +467,53 @@ def test_report_counts_timeouts_errors_and_unreachable(g, client, roster, tmp_pa
         (third, "timeouts=0 errors=0 unreachable=1"),
     ):
         assert f"{id}: on-duty=3 probes=1 answered=0 usable=0 authorship-ok=0 refused=0 {counts}" in report
+
+
+def two_editor_file(tmp_path, *ids):
+    out = tmp_path / "data" / "availability.jsonl"
+    out.parent.mkdir(parents=True)
+    ticks = [
+        dict.fromkeys(KEYS) | {"gateway": "ok", "on_duty": [id], "probed": id, "outcome": "refused"} for id in ids
+    ]
+    out.write_text("".join(json.dumps(tick) + "\n" for tick in ticks))
+    return out
+
+
+def row(id, seen):
+    return (
+        f"{id}: on-duty={seen} probes={seen} answered=0 usable=0 authorship-ok=0 refused={seen} timeouts=0 "
+        "errors=0 unreachable=0"
+    )
+
+
+TRAILER = ["gateway-not-ok=0", "unreadable-lines=0"]
+
+
+def test_report_has_a_row_for_every_roster_id_in_roster_order(roster, tmp_path):
+    ids = [editor.id for editor in roster.editors]
+    out = two_editor_file(tmp_path, ids[4], ids[1], "retired-b", "retired-a")
+
+    report = poll_report(out, roster).splitlines()
+
+    seen = {ids[1], ids[4]}
+    assert report == [row(id, int(id in seen)) for id in ids] + [row("retired-a", 1), row("retired-b", 1)] + TRAILER
+
+
+def test_report_without_a_roster_lists_only_what_the_file_holds(roster, tmp_path):
+    first, second = roster.editors[1].id, roster.editors[4].id
+    out = two_editor_file(tmp_path, second, first)
+
+    assert poll_report(out).splitlines() == [row(id, 1) for id in sorted([first, second])] + TRAILER
+
+
+def test_report_command_names_every_roster_id(roster, tmp_path, capsys):
+    two_editor_file(tmp_path, roster.editors[0].id, roster.editors[1].id)
+
+    assert cli.main(["poll-report"]) == 0
+
+    rows = capsys.readouterr().out.splitlines()
+    assert [line.split(":")[0] for line in rows[:-2]] == [editor.id for editor in roster.editors]
+
+
+def test_report_with_a_roster_and_no_file(roster, tmp_path):
+    assert poll_report(tmp_path / "availability.jsonl", roster) == "no poll data yet"

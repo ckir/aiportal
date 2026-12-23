@@ -148,8 +148,11 @@ _OUTCOME_COUNTS = {
 }
 
 
-def poll_report(out_path: Path) -> str:
-    """Counts per editor, then the ticks without a gateway and the lines not read."""
+def poll_report(out_path: Path, roster: Roster | None = None) -> str:
+    """Counts per editor, then the ticks without a gateway and the lines not read.
+
+    With a roster, every one of its editors has a row, in roster order; ids not on it follow.
+    """
     try:
         data = out_path.read_bytes()
     except FileNotFoundError:
@@ -186,9 +189,11 @@ def poll_report(out_path: Path) -> str:
         if line["routed_via"] is not None:
             routes.setdefault(id, {})[line["routed_via"]] = None
 
+    listed = [] if roster is None else [editor.id for editor in roster.editors]
     report = []
-    for id in sorted(counts):
-        report.append(f"{id}: " + " ".join(f"{name}={number}" for name, number in counts[id].items()))
+    for id in listed + sorted(counts.keys() - set(listed)):
+        row = counts.get(id) or dict.fromkeys(_COUNTS, 0)
+        report.append(f"{id}: " + " ".join(f"{name}={number}" for name, number in row.items()))
         if id in routes:
             report.append(f"  routed-via: {', '.join(routes[id])}")
     report.append(f"gateway-not-ok={not_ok}")

@@ -128,9 +128,11 @@ def _poll_once() -> int:
 
 
 def _poll_report() -> int:
-    out_path = load_settings().data_dir / "availability.jsonl"
+    settings = load_settings()
+    roster = load_roster(settings.roster_file)
+    out_path = settings.data_dir / "availability.jsonl"
     try:
-        print(poll_report(out_path))
+        print(poll_report(out_path, roster))
     except OSError as error:
         return _cannot_use(error, out_path)
     return 0
