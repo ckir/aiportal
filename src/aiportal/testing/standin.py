@@ -8,10 +8,23 @@ import httpx
 _Behaviour = Callable[[httpx.Request], httpx.Response]
 
 
-def _completion(text: str | None, finish_reason: str, headers: dict[str, str]) -> _Behaviour:
-    message = {"role": "assistant", "content": text, "reasoning": "thinking"}
+def _completion(
+    text: str | None,
+    finish_reason: str,
+    headers: dict[str, str],
+    *,
+    usage: object = None,
+    reasoning: object = "thinking",
+) -> _Behaviour:
+    message = {"role": "assistant", "content": text}
+    if reasoning is not None:
+        message["reasoning"] = reasoning
     body = {"choices": [{"index": 0, "message": message, "finish_reason": finish_reason}]}
-    return lambda request: httpx.Response(200, headers=headers, json=body)
+    if usage is not None:
+        body["usage"] = usage
+    # `json.dumps` escapes a lone surrogate, as a real server would; `json=` cannot encode one.
+    headers = {"Content-Type": "application/json", **headers}
+    return lambda request: httpx.Response(200, headers=headers, content=json.dumps(body))
 
 
 class StandInGateway:
@@ -52,11 +65,13 @@ class StandInGateway:
         routed_via: str,
         finish_reason: str = "stop",
         fallback_trail: str | None = None,
+        usage: object = None,
+        reasoning: object = "thinking",
     ) -> None:
         headers = {"X-Routed-Via": routed_via}
         if fallback_trail is not None:
             headers["X-Fallback-Trail"] = fallback_trail
-        self._behaviours[model_id] = _completion(text, finish_reason, headers)
+        self._behaviours[model_id] = _completion(text, finish_reason, headers, usage=usage, reasoning=reasoning)
 
     def refuse(
         self,

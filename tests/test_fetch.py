@@ -29,6 +29,12 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 5
 
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionResetError:
+            pass  # the client may drop a kept-alive connection while the next request is awaited
+
     def do_GET(self):
         self.server.seen.append((self.path, self.headers))
         try:
@@ -259,3 +265,9 @@ def test_extract_falls_back_to_all_paragraphs():
 
 def test_extract_drops_script_style_and_nav_without_article():
     assert extract_text("<nav><p>Menu</p></nav><p>A<script>x()</script><style>y{}</style></p><p>B</p>") == "A\n\nB"
+
+
+@pytest.mark.parametrize("charset, body", [("utf-7", b"<p>+2AA-</p>"), ("raw_unicode_escape", rb"<p>\ud800</p>")])
+def test_decoded_text_has_no_lone_surrogate(server, charset, body):
+    server.reply = lambda h: send(h, headers={"Content-Type": f"text/html; charset={charset}"}, body=body)
+    assert fetch(server).html.encode("utf-8")

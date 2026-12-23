@@ -283,9 +283,11 @@ def _decode(body: bytes, content_type: str) -> str:
         # The server picks the name, and punycode takes quadratic time.
         if codecs.lookup(charset).name == "punycode":
             charset = "utf-8"
-        return body.decode(charset, "replace")
+        text = body.decode(charset, "replace")
     except (LookupError, ValueError):
-        return body.decode("utf-8", "replace")
+        text = body.decode("utf-8", "replace")
+    # Some codecs decode to lone surrogates, which cannot be written as UTF-8.
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 class _Paragraphs(HTMLParser):

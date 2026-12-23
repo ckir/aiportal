@@ -1,9 +1,12 @@
 import json
+import traceback
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from conftest import KEY, MSG
 
+from aiportal import gateway
 from aiportal.gateway import GatewayClient, GatewayUnreachable, RoutedVia
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
@@ -126,7 +129,8 @@ def test_call_log_has_no_secrets(g, client, tmp_path):
     log = (tmp_path / "logs" / "calls.jsonl").read_text(encoding="utf-8")
     lines = [json.loads(line) for line in log.splitlines()]
     assert len(lines) == 2
-    keys = ["started_at", "purpose", "model_id", "outcome", "status_code", "routed_via", "fallback_trail", "retry_at", "duration_s"]
+    keys = ["started_at", "purpose", "model_id", "outcome", "status_code", "routed_via", "fallback_trail", "retry_at", "duration_s",
+            "prompt_tokens", "completion_tokens", "reasoning_chars"]
     assert [list(line) for line in lines] == [keys, keys]
     assert lines[0]["routed_via"] == "groq/openai/gpt-oss-120b"
     assert lines[1]["started_at"] == NOW.isoformat()
@@ -140,3 +144,115 @@ def test_client_ignores_proxy_environment(monkeypatch):
         monkeypatch.setenv(name, "http://proxy.invalid:9")
     with GatewayClient("http://standin", KEY) as client:
         assert client._http.trust_env is False
+
+
+def test_unwritable_call_log_costs_no_call(g, client, tmp_path):
+    (tmp_path / "logs" / "calls.jsonl").mkdir(parents=True)
+    g.answer("m", "hello", routed_via="standin/m")
+    with pytest.raises(OSError):
+        client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert g.requests == []
+
+
+def test_a_transport_error_quoting_the_key_is_not_repeated(tmp_path):
+    def handle(request):
+        raise httpx.LocalProtocolError(f"Illegal header value b'Bearer {KEY}'", request=request)
+
+    log = tmp_path / "calls.jsonl"
+    with GatewayClient("http://standin", KEY, transport=httpx.MockTransport(handle), call_log=log) as client:
+        with pytest.raises(GatewayUnreachable) as raised:
+            client.list_models()
+        attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert KEY not in "".join(traceback.format_exception(raised.value))
+    assert attempt.outcome == "error"
+    assert KEY not in log.read_text(encoding="utf-8")
+
+
+def test_a_non_ascii_key_is_an_error_outcome(g, tmp_path):
+    with GatewayClient("http://standin", "freellmapi-\u03ba", transport=g.transport, call_log=tmp_path / "calls.jsonl") as client:
+        attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert attempt.outcome == "error"
+
+
+def test_answer_text_has_no_lone_surrogate(g, client):
+    g.answer("m", "before \ud800 after", routed_via="standin/m")
+    attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert attempt.outcome == "answered"
+    assert attempt.text.encode("utf-8")
+
+
+class _SlowBody(httpx.SyncByteStream):
+    """Arrives in pieces; the second one comes after the patched clock has passed the limit."""
+
+    def __init__(self, now, body):
+        self._now = now
+        self._body = body
+        self.drained = False
+
+    def __iter__(self):
+        yield self._body[:5]
+        self._now[0] += 100.0
+        yield self._body[5:]
+        self.drained = True
+
+
+@pytest.fixture
+def slow(monkeypatch, tmp_path):
+    now = [0.0]
+    monkeypatch.setattr(gateway, "_monotonic", lambda: now[0])
+    bodies = []
+
+    def handle(request):
+        payload = {"data": [], "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}
+        bodies.append(_SlowBody(now, json.dumps(payload).encode()))
+        return httpx.Response(200, stream=bodies[-1])
+
+    log = tmp_path / "calls.jsonl"
+    with GatewayClient("http://standin", KEY, transport=httpx.MockTransport(handle), call_log=log) as client:
+        yield client, log, bodies
+
+
+def test_a_slow_body_is_a_timeout_logged_once(slow):
+    client, log, bodies = slow
+    attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert (attempt.outcome, attempt.text) == ("timeout", None)
+    assert [json.loads(line)["outcome"] for line in log.read_text(encoding="utf-8").splitlines()] == ["timeout"]
+    assert not bodies[0].drained  # enforced while reading, not only afterwards
+
+
+def test_a_slow_model_list_is_a_timeout(slow):
+    client, _, _ = slow
+    with pytest.raises(GatewayUnreachable) as raised:
+        client.list_models(timeout_s=5)
+    assert raised.value.reason == "timeout"
+
+
+def _used(attempt):
+    return (attempt.prompt_tokens, attempt.completion_tokens, attempt.reasoning_chars)
+
+
+def test_token_use_is_read_and_logged(g, client, tmp_path):
+    usage = {
+        "prompt_tokens": 45,
+        "completion_tokens": 107,
+        "total_tokens": 152,
+        "completion_tokens_details": {"reasoning_tokens": 94},
+        "provider_extra": "x",
+    }
+    g.answer("m", "hello", routed_via="standin/m", usage=usage, reasoning="pondering")
+    attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert _used(attempt) == (45, 107, 9)
+    line = json.loads((tmp_path / "logs" / "calls.jsonl").read_text(encoding="utf-8"))
+    assert (line["prompt_tokens"], line["completion_tokens"], line["reasoning_chars"]) == (45, 107, 9)
+    assert "pondering" not in json.dumps(line)
+
+
+@pytest.mark.parametrize(
+    "usage, reasoning",
+    [(None, None), ("lots", 7), ({"prompt_tokens": True, "completion_tokens": "107"}, ["x"])],
+)
+def test_missing_or_malformed_token_use_is_none(g, client, usage, reasoning):
+    g.answer("m", "hello", routed_via="standin/m", usage=usage, reasoning=reasoning)
+    attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert attempt.outcome == "answered"
+    assert _used(attempt) == (None, None, None)

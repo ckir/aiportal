@@ -3,17 +3,20 @@
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal, Self, TextIO
 
 import httpx
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # ValueError covers a header that cannot be encoded; its text quotes the key.
 _TRANSPORT_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValueError)
+# One name for every elapsed-time reading, so that tests can patch it.
+_monotonic = time.monotonic
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,9 @@ class Attempt:
     retry_at: datetime | None
     started_at: datetime
     duration_s: float
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    reasoning_chars: int | None = None
 
     @property
     def is_usable(self) -> bool:
@@ -82,6 +88,32 @@ def _text_or_none(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _int_or_none(value: object) -> int | None:
+    # `type`, not `isinstance`: a bool is not a count.
+    return value if type(value) is int else None
+
+
+def _check_deadline(deadline: float) -> None:
+    if _monotonic() > deadline:
+        raise httpx.ReadTimeout("the whole call took too long")
+
+
+class _DeadlineStream(httpx.SyncByteStream):
+    """A response body that stops being read once the call's time is up."""
+
+    def __init__(self, stream: httpx.SyncByteStream, deadline: float) -> None:
+        self._stream = stream
+        self._deadline = deadline
+
+    def __iter__(self) -> Iterator[bytes]:
+        for chunk in self._stream:
+            _check_deadline(self._deadline)
+            yield chunk
+
+    def close(self) -> None:
+        self._stream.close()
+
+
 def _model_entry(entry: dict) -> ModelEntry:
     context_window = entry.get("context_window")
     return ModelEntry(
@@ -102,7 +134,24 @@ def _read_answer(response: httpx.Response) -> tuple[str | None, str | None] | No
         return None
     if not isinstance(text, str | None):
         return None
+    if text is not None:
+        # JSON can carry a lone surrogate, which cannot be written as UTF-8.
+        text = text.encode("utf-8", "replace").decode("utf-8")
     return text, _text_or_none(finish_reason)
+
+
+def _read_token_use(response: httpx.Response) -> dict[str, int | None]:
+    """Token counts and reasoning length of a body `_read_answer` has accepted."""
+    body = response.json()
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
+    reasoning = body["choices"][0]["message"].get("reasoning")
+    return {
+        "prompt_tokens": _int_or_none(usage.get("prompt_tokens")),
+        "completion_tokens": _int_or_none(usage.get("completion_tokens")),
+        "reasoning_chars": len(reasoning) if isinstance(reasoning, str) else None,
+    }
 
 
 class GatewayClient:
@@ -132,14 +181,24 @@ class GatewayClient:
         self._http.close()
 
     def _send(self, method: str, path: str, *, timeout_s: float, body: dict | None = None) -> httpx.Response:
+        deadline = _monotonic() + timeout_s
         # The key goes on each request, so an unusable one fails inside the caller's `try`.
-        return self._http.request(
+        request = self._http.build_request(
             method,
             self._base_url + path,
             headers={"Authorization": f"Bearer {self._key}"},
             json=body,
             timeout=timeout_s,
         )
+        # `timeout_s` bounds each operation; the deadline bounds the whole call.
+        response = self._http.send(request, stream=True)
+        try:
+            response.stream = _DeadlineStream(response.stream, deadline)
+            response.read()
+            _check_deadline(deadline)
+        finally:
+            response.close()
+        return response
 
     def list_models(self, *, timeout_s: float = 20.0) -> list[ModelEntry]:
         # `from None` throughout: a wrapped exception's text can quote the key.
@@ -168,47 +227,57 @@ class GatewayClient:
         max_tokens: int,
         timeout_s: float,
     ) -> Attempt:
-        if self._call_log is not None:
-            self._call_log.parent.mkdir(parents=True, exist_ok=True)
-        body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, "stream": False}
-        status_code = text = finish_reason = routed_via_raw = fallback_trail = retry_at = None
-        started_at = self._clock()
-        start = time.monotonic()
-        try:
-            response = self._send("POST", "/v1/chat/completions", timeout_s=timeout_s, body=body)
-        except httpx.TimeoutException:
-            outcome = "timeout"
-        except httpx.ConnectError:
-            outcome = "unreachable"
-        except _TRANSPORT_ERRORS:
-            outcome = "error"
-        else:
-            status_code = response.status_code
-            routed_via_raw = response.headers.get("X-Routed-Via")
-            fallback_trail = response.headers.get("X-Fallback-Trail")
-            outcome = "error"
-            if status_code == 429:
-                outcome = "refused"
-                retry_at = self._retry_at(response)
-            elif status_code == 200 and (answer := _read_answer(response)) is not None:
-                outcome = "answered"
-                text, finish_reason = answer
-        attempt = Attempt(
-            model_id=model_id,
-            purpose=purpose,
-            outcome=outcome,
-            status_code=status_code,
-            text=text,
-            finish_reason=finish_reason,
-            routed_via=parse_routed_via(routed_via_raw),
-            routed_via_raw=routed_via_raw,
-            fallback_trail=fallback_trail,
-            retry_at=retry_at,
-            started_at=started_at,
-            duration_s=time.monotonic() - start,
-        )
-        self._log(attempt)
+        # Opened before the request: an unwritable log must cost no call.
+        with self._open_log() as log:
+            body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, "stream": False}
+            status_code = text = finish_reason = routed_via_raw = fallback_trail = retry_at = None
+            token_use: dict[str, int | None] = {}
+            started_at = self._clock()
+            start = _monotonic()
+            try:
+                response = self._send("POST", "/v1/chat/completions", timeout_s=timeout_s, body=body)
+            except httpx.TimeoutException:
+                outcome = "timeout"
+            except httpx.ConnectError:
+                outcome = "unreachable"
+            except _TRANSPORT_ERRORS:
+                outcome = "error"
+            else:
+                status_code = response.status_code
+                routed_via_raw = response.headers.get("X-Routed-Via")
+                fallback_trail = response.headers.get("X-Fallback-Trail")
+                outcome = "error"
+                if status_code == 429:
+                    outcome = "refused"
+                    retry_at = self._retry_at(response)
+                elif status_code == 200 and (answer := _read_answer(response)) is not None:
+                    outcome = "answered"
+                    text, finish_reason = answer
+                    token_use = _read_token_use(response)
+            attempt = Attempt(
+                model_id=model_id,
+                purpose=purpose,
+                outcome=outcome,
+                status_code=status_code,
+                text=text,
+                finish_reason=finish_reason,
+                routed_via=parse_routed_via(routed_via_raw),
+                routed_via_raw=routed_via_raw,
+                fallback_trail=fallback_trail,
+                retry_at=retry_at,
+                started_at=started_at,
+                duration_s=_monotonic() - start,
+                **token_use,
+            )
+            if log is not None:
+                self._log(log, attempt)
         return attempt
+
+    def _open_log(self):
+        if self._call_log is None:
+            return nullcontext()
+        self._call_log.parent.mkdir(parents=True, exist_ok=True)
+        return self._call_log.open("a", encoding="utf-8")
 
     def _retry_at(self, response: httpx.Response) -> datetime | None:
         try:
@@ -229,9 +298,7 @@ class GatewayClient:
                 pass
         return None
 
-    def _log(self, attempt: Attempt) -> None:
-        if self._call_log is None:
-            return
+    def _log(self, file: TextIO, attempt: Attempt) -> None:
         line = {
             "started_at": attempt.started_at.isoformat(),
             "purpose": attempt.purpose,
@@ -242,6 +309,8 @@ class GatewayClient:
             "fallback_trail": attempt.fallback_trail,
             "retry_at": attempt.retry_at.isoformat() if attempt.retry_at else None,
             "duration_s": attempt.duration_s,
+            "prompt_tokens": attempt.prompt_tokens,
+            "completion_tokens": attempt.completion_tokens,
+            "reasoning_chars": attempt.reasoning_chars,
         }
-        with self._call_log.open("a", encoding="utf-8") as file:
-            file.write(json.dumps(line) + "\n")
+        file.write(json.dumps(line) + "\n")

@@ -44,4 +44,7 @@ def read_gateway_key(path: Path) -> str:
         raise SettingsError(f"key file {path} is not UTF-8 text") from None
     if not key:
         raise SettingsError(f"key file {path} is empty")
+    # Printable ASCII without space: anything else cannot go into a header.
+    if not all("!" <= character <= "~" for character in key):
+        raise SettingsError(f"key file {path} holds whitespace, a control character or a non-ASCII character")
     return key
