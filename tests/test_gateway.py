@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conftest import KEY, MSG
 
-from aiportal.gateway import GatewayUnreachable, RoutedVia
+from aiportal.gateway import GatewayClient, GatewayUnreachable, RoutedVia
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 
@@ -133,3 +133,10 @@ def test_call_log_has_no_secrets(g, client, tmp_path):
     assert lines[1]["retry_at"] == (NOW + timedelta(seconds=600)).isoformat()
     for secret in ("Bearer", KEY, MSG[0]["content"], "private-answer-9b2e"):
         assert secret not in log
+
+
+def test_client_ignores_proxy_environment(monkeypatch):
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://proxy.invalid:9")
+    with GatewayClient("http://standin", KEY) as client:
+        assert client._http.trust_env is False

@@ -32,13 +32,18 @@ def _probe(settings: Settings, roster: Roster, model_id: str) -> int:
         print(f"{model_id} is not on the roster {settings.roster_file}", file=sys.stderr)
         return 1
     with make_client(settings) as client:
-        attempt = client.complete(
-            model_id,
-            [{"role": "user", "content": "Reply with the single word: ready"}],
-            purpose="probe",
-            max_tokens=512,
-            timeout_s=60,
-        )
+        try:
+            attempt = client.complete(
+                model_id,
+                [{"role": "user", "content": "Reply with the single word: ready"}],
+                purpose="probe",
+                max_tokens=512,
+                timeout_s=60,
+            )
+        except OSError as error:  # only the call log touches the file system here
+            path = error.filename or settings.data_dir / "calls.jsonl"
+            print(f"cannot write the call log at {path}: {error.strerror}", file=sys.stderr)
+            return 1
     items = {
         "outcome": attempt.outcome,
         "status": attempt.status_code,

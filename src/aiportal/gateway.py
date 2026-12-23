@@ -119,7 +119,8 @@ class GatewayClient:
         self._key = key
         self._call_log = call_log
         self._clock = clock
-        self._http = httpx.Client(transport=transport)
+        # The gateway is local: a proxy variable must never route the key elsewhere.
+        self._http = httpx.Client(transport=transport, trust_env=False)
 
     def __enter__(self) -> Self:
         return self

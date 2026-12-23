@@ -77,3 +77,25 @@ def test_missing_key_file_exits_1_without_traceback(tmp_path, capsys):
     assert str(tmp_path / "gateway.key") in captured.err
     assert "Traceback" not in captured.err
     assert captured.out == ""
+
+
+def test_unwritable_data_dir_exits_1_without_traceback(monkeypatch, g, tmp_path, capsys):
+    blocker = tmp_path / "a-file"
+    blocker.write_text("")
+    data_dir = blocker / "data"
+    monkeypatch.setenv("AIPORTAL_DATA_DIR", str(data_dir))
+
+    def make_client(settings):
+        return GatewayClient("http://standin", KEY, transport=g.transport, call_log=settings.data_dir / "calls.jsonl")
+
+    monkeypatch.setattr(cli, "make_client", make_client)
+
+    assert cli.main(["probe", "gpt-oss-120b"]) == 1
+
+    captured = capsys.readouterr()
+    assert str(data_dir) in captured.err
+    assert len(captured.err.splitlines()) == 1
+    assert "Traceback" not in captured.err
+    assert KEY not in captured.err
+    assert captured.out == ""
+    assert g.requests == []
