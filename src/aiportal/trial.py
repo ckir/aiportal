@@ -124,6 +124,15 @@ class _Check:
     authorship: bool
     verdict: Verdict | None
 
+    @property
+    def misrouted(self) -> bool:
+        """A usable answer from some model other than the intended checker."""
+        return self.attempt.is_usable and not self.authorship
+
+    @property
+    def counted(self) -> Verdict | None:
+        return self.verdict if self.authorship else None
+
 
 @dataclass
 class _Article:
@@ -336,6 +345,8 @@ def _section(number: int, article: _Article) -> str:
             verdict = "no verdict"
         else:
             verdict = "supported" if check.verdict.supported else "unsupported"
+        if check.misrouted:
+            verdict += " (not counted: answered by another model)"
         answer = check.attempt.text
         parts.append(
             f"\n### Check of the {check.variant} article by {check.checker}\n\n"
@@ -353,20 +364,21 @@ def _summary(used: int, articles: list[_Article], stopped: str | None) -> dict:
     by_variant = {name: [c for c in checks if c.variant == name] for name in ("original", "obvious", "subtle")}
 
     def faulted(variant: str) -> int:
-        return sum(c.verdict is not None and not c.verdict.supported for c in by_variant[variant])
+        return sum(c.counted is not None and not c.counted.supported for c in by_variant[variant])
 
     return {
         "calls_used": used,
         "articles_written": len(articles),
         "articles_passing": sum(article.passed for article in articles),
         "verdicts_total": len(checks),
-        "verdicts_readable": sum(check.verdict is not None for check in checks),
+        "verdicts_readable": sum(check.counted is not None for check in checks),
         "obvious_planted": len(by_variant["obvious"]),
         "obvious_caught": faulted("obvious"),
         "subtle_planted": len(by_variant["subtle"]),
         "subtle_caught": faulted("subtle"),
         "originals_checked": len(by_variant["original"]),
         "originals_faulted": faulted("original"),
+        "checks_misrouted": sum(check.misrouted for check in checks),
         "stopped": stopped,
     }
 

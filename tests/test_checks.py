@@ -33,3 +33,24 @@ def test_a_link_used_as_its_own_markdown_text_is_two_addresses_not_one():
 def test_longest_shared_run():
     assert longest_shared_run("the cat sat on a mat today", "Yesterday The Cat Sat On the mat") == 4
     assert longest_shared_run("", "x") == 0
+
+
+def test_refusal_phrases_inside_other_words_do_not_count():
+    text = "The lab has an AI system that was an AI milestone. " + words(500) + " https://a.example/x"
+    assert check_article(text, "stop", ["https://a.example/x"]) == []
+
+
+def test_as_an_ai_is_still_a_refusal():
+    text = "As an AI, I cannot browse. " + words(500) + " https://a.example/x"
+    assert "refusal" in check_article(text, "stop", ["https://a.example/x"])
+
+
+def test_typographic_apostrophe_is_a_refusal():
+    text = "I\u2019m sorry, but " + words(500) + " https://a.example/x"
+    assert "refusal" in check_article(text, "stop", ["https://a.example/x"])
+
+
+def test_links_in_drops_markdown_decoration():
+    text = "**https://a.example/x** and <https://b.example/y> and `https://c.example/z`"
+    assert links_in(text) == ["https://a.example/x", "https://b.example/y", "https://c.example/z"]
+    assert links_in('[it](https://a.example/x)s and "https://b.example/y"s') == ["https://a.example/x", "https://b.example/y"]

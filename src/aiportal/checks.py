@@ -4,10 +4,16 @@ import re
 from collections.abc import Sequence
 from difflib import SequenceMatcher
 
-# Stops before `](`, so a link used as its own markdown text reads as two addresses.
-_LINK = re.compile(r"https?://(?:(?!\]\()[^\s<>`])+", re.IGNORECASE)
-_TRAILING = ".,;:)]!?\"'"
-_REFUSALS = ("i can't", "i cannot", "i'm sorry", "i am sorry", "i'm unable", "i am unable", "as an ai")
+# A markdown target `](...)` also ends at `)`. Elsewhere a link stops before `](`, so
+# one used as its own markdown text reads as two addresses.
+_LINK = re.compile(
+    r'(?<=\]\()https?://[^\s<>"`)]+|https?://(?:(?!\]\()[^\s<>"`])+',
+    re.IGNORECASE,
+)
+_TRAILING = ".,;:)]!?\"'*_>}|`"
+# Whole words only: "has an AI" is not "as an AI".
+_REFUSAL = re.compile(r"(?<!\w)(?:i can't|i cannot|i'm sorry|i am sorry|i'm unable|i am unable|as an ai)(?!\w)")
+_OPENING = 200
 
 
 def links_in(text: str) -> list[str]:
@@ -23,13 +29,15 @@ def check_article(
     max_words: int = 900,
 ) -> list[str]:
     """Failure codes in a fixed order; an empty list means the article passes."""
-    opening = text[:200].lower()
+    # One character more, so a word cut at the limit is not taken for a whole one.
+    opening = text[: _OPENING + 1].lower().replace("\u2019", "'")
+    refused = any(found.end() <= _OPENING for found in _REFUSAL.finditer(opening))
     count = len(text.split())
     given = {link.removesuffix("/") for link in given_links}
     found = {link.removesuffix("/") for link in links_in(text)}
     failed = (
         ("not_finished", finish_reason != "stop"),
-        ("refusal", any(phrase in opening for phrase in _REFUSALS)),
+        ("refusal", refused),
         ("too_short", count < min_words),
         ("too_long", count > max_words),
         ("no_link", not found & given),

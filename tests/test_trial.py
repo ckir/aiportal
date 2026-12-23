@@ -122,7 +122,7 @@ def test_run_trial_happy_path(g, client, roster, tmp_path):
         "calls_used": 27, "articles_written": 6, "articles_passing": 6,
         "verdicts_total": 18, "verdicts_readable": 18,
         "obvious_planted": 6, "obvious_caught": 6, "subtle_planted": 6, "subtle_caught": 2,
-        "originals_checked": 6, "originals_faulted": 0, "stopped": None,
+        "originals_checked": 6, "originals_faulted": 0, "checks_misrouted": 0, "stopped": None,
     }
     sent, recorded = posts(g), lines(tmp_path)
     assert len(sent) == len(recorded) == 27
@@ -211,6 +211,25 @@ def test_run_trial_does_not_read_a_cut_off_checker_answer(g, client, roster, tmp
     serve(g, roster, [A, B, C], change)
     summary = run(client, roster, tmp_path)
     assert (summary["verdicts_total"], summary["verdicts_readable"], summary["obvious_caught"]) == (18, 0, 0)
+
+
+def test_run_trial_misrouted_check_is_not_counted(g, client, roster, tmp_path):
+    count = itertools.count(1)
+
+    def change(model_id, kind, reply):
+        # The seventh check is the first obvious plant.
+        if kind == "check" and next(count) == 7:
+            reply["routed_via"] = "standin/another-model"
+            reply["text"] = UNSUPPORTED
+
+    serve(g, roster, [A, B, C], change)
+    summary = run(client, roster, tmp_path)
+    assert (summary["verdicts_total"], summary["verdicts_readable"], summary["checks_misrouted"]) == (18, 17, 1)
+    assert (summary["obvious_planted"], summary["obvious_caught"]) == (6, 5)
+    line = [line for line in lines(tmp_path) if line["kind"] == "check"][6]
+    assert (line["variant"], line["authorship"]) == ("obvious", False)
+    assert line["verdict"] == {"supported": False, "unsupported_claims": ["X"]}
+    assert "not counted" in report(tmp_path)
 
 
 def test_run_trial_stops_at_the_budget(g, client, roster, tmp_path):
