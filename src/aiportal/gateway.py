@@ -177,7 +177,8 @@ class GatewayClient:
         self._call_log = call_log
         self._clock = clock
         # The gateway is local: a proxy variable must never route the key elsewhere.
-        self._http = httpx.Client(transport=transport, trust_env=False)
+        # Uncompressed, so that the bound on a body's size is a bound on what is held.
+        self._http = httpx.Client(transport=transport, trust_env=False, headers={"Accept-Encoding": "identity"})
 
     def __enter__(self) -> Self:
         return self
@@ -201,15 +202,20 @@ class GatewayClient:
         # `timeout_s` bounds each operation; the deadline bounds the whole call.
         response = self._http.send(request, stream=True)
         stream = _DeadlineStream(response.stream, deadline)
+        # Asked for or not, a compressed body can expand far past the bound: it is not read.
+        compressed = response.headers.get("Content-Encoding", "identity").strip().lower() != "identity"
         try:
-            response.stream = stream
-            response.read()
+            if not compressed:
+                response.stream = stream
+                response.read()
             _check_deadline(deadline)
         finally:
             response.close()
-        if stream.too_long:
+        if compressed or stream.too_long:
             # The body is dropped whole, so callers treat it as one they cannot parse.
-            return httpx.Response(response.status_code, headers=response.headers)
+            headers = response.headers.copy()
+            headers.pop("Content-Encoding", None)
+            return httpx.Response(response.status_code, headers=headers)
         return response
 
     def list_models(self, *, timeout_s: float = 20.0) -> list[ModelEntry]:

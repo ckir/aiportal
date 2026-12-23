@@ -1,3 +1,4 @@
+import gzip
 import json
 import traceback
 from datetime import UTC, datetime, timedelta
@@ -311,3 +312,49 @@ def test_a_body_within_the_limit_is_read(sized, size):
     serve(size)
     assert [model.id for model in client.list_models()] == ["m"]
     assert client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5).text == "hi"
+
+
+def test_no_request_asks_for_compression(g, client):
+    g.set_models([])
+    g.answer("m", "hello", routed_via="standin/m")
+    client.list_models()
+    client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert [request.headers["accept-encoding"] for request in g.requests] == ["identity", "identity"]
+
+
+def _encoded(encoding, body, log):
+    """A client whose every answer is `body`, labelled with this `Content-Encoding`."""
+    bodies = []
+
+    def handle(request):
+        bodies.append(_Pieces(body))
+        return httpx.Response(200, headers={"Content-Encoding": encoding, "X-Routed-Via": "standin/m"}, stream=bodies[-1])
+
+    return GatewayClient("http://standin", KEY, transport=httpx.MockTransport(handle), call_log=log), bodies
+
+
+ANSWER = json.dumps({"data": [{"id": "m"}], "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}).encode()
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "br", "zstd", "deflate"])
+def test_a_compressed_answer_is_refused_unread(tmp_path, encoding):
+    body = gzip.compress(ANSWER.ljust(100_000))
+    assert len(body) < 1000
+    log = tmp_path / "calls.jsonl"
+    client, bodies = _encoded(encoding, body, log)
+    with client:
+        with pytest.raises(GatewayUnreachable) as raised:
+            client.list_models()
+        attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert raised.value.reason == "malformed"
+    assert (attempt.outcome, attempt.text, attempt.status_code) == ("error", None, 200)
+    assert attempt.routed_via_raw == "standin/m"
+    assert [json.loads(line)["outcome"] for line in log.read_text(encoding="utf-8").splitlines()] == ["error"]
+    assert not any(sent.drained for sent in bodies)
+
+
+def test_an_identity_answer_is_read(tmp_path):
+    client, _ = _encoded("Identity", ANSWER, tmp_path / "calls.jsonl")
+    with client:
+        assert [model.id for model in client.list_models()] == ["m"]
+        assert client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5).text == "hi"
