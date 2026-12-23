@@ -1,9 +1,13 @@
+import importlib.util
 import io
 import itertools
 import json
 import re
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -100,7 +104,10 @@ def serve(g, roster, ids, change=None):
         return httpx.Response(
             200,
             headers={"X-Routed-Via": reply["routed_via"], "Content-Type": "application/json"},
-            content=json.dumps({"choices": [{"message": message, "finish_reason": reply["finish_reason"]}]}),
+            content=json.dumps(
+                {"choices": [{"message": message, "finish_reason": reply["finish_reason"]}]}
+                | ({"usage": reply["usage"]} if "usage" in reply else {})
+            ),
         )
 
     for model_id in ids:
@@ -394,7 +401,7 @@ def sources_file(tmp_path, material=MATERIAL):
 def write_line(url, *, text, writer=A, **changes):
     return {
         "kind": "write", "model_id": writer, "outcome": "answered", "finish_reason": "stop",
-        "text": text, "check_codes": [], "source_url": url, "writer": writer,
+        "text": text, "check_codes": [], "authorship": True, "source_url": url, "writer": writer,
     } | changes
 
 
@@ -489,17 +496,85 @@ def test_recheck_checks_each_passing_article_three_ways(g, client, roster, tmp_p
 
 
 def test_recheck_sends_the_same_messages_as_the_trial(g, client, roster, tmp_path):
-    serve(g, roster, [A, B, C])
+    def change(model_id, kind, reply):
+        if kind == "write":
+            url = reply["text"].rsplit(" ", 1)[1]
+            reply["text"] = f"{model_id} {words(60)}\n\nSecond. {words(150)}\n\nThird. {words(200)}\n\n{url}"
+
+    def by_article(recorded, sent):
+        return {
+            (line["source_url"], line["variant"]): body["messages"]
+            for line, body in zip(recorded, sent, strict=True)
+            if line["writer"] == A
+        }
+
+    serve(g, roster, [A, B, C], change)
     run(client, roster, tmp_path)
-    trial_checks = [body["messages"] for body in posts(g)[9:]]
+    trial_checks = by_article([line for line in lines(tmp_path) if line["kind"] == "check"], posts(g)[9:])
     records = tmp_path / "data" / "s0-trial-20261223T120005Z.jsonl"
     sources = tmp_path / "data" / "s0-trial-20261223T120005Z-sources.md"
     del g.requests[:]
     checker_answers(g, roster)
-    assert recheck(client, roster, tmp_path, records, sources=sources)["articles"] == 3
-    again = [body["messages"] for body in posts(g)]
-    assert len(again) == 9
-    assert all(messages in trial_checks for messages in again)
+    summary = recheck(client, roster, tmp_path, records, sources=sources)
+    again = by_article(recheck_lines(summary), posts(g))
+    assert len(posts(g)) == len(again) == len(trial_checks) == 9
+    assert again == trial_checks
+
+
+def test_recheck_skips_articles_without_verified_authorship(g, client, roster, tmp_path):
+    missing = write_line(URL_1, text=words(60))
+    del missing["authorship"]
+    records = records_file(tmp_path, write_line(URL_1, text=words(60), authorship=False), missing)
+    summary = recheck(client, roster, tmp_path, records)
+    assert (summary["stopped"], summary["articles"], summary["calls_used"]) == ("no_articles", 0, 0)
+    assert g.requests == []
+
+
+def test_recheck_refuses_a_checker_without_upstream_ids(g, client, roster, tmp_path):
+    with pytest.raises(ValueError):
+        recheck(client, roster, tmp_path, two_articles(tmp_path), checker_id="minimax-m3.1-flash")
+    assert g.requests == []
+
+
+def load_script(monkeypatch, tmp_path, name, run_name):
+    """A script loaded by path, with everything that reaches outside replaced."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[1] / "scripts" / f"{name}.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    passed = []
+
+    def fake_run(**kwargs):
+        passed.append(kwargs)
+        return {"stopped": None}
+
+    settings = SimpleNamespace(roster_file=tmp_path / "roster.toml", data_dir=tmp_path / "data")
+    monkeypatch.setattr(script, "load_settings", lambda: settings)
+    monkeypatch.setattr(script, "load_roster", lambda path: "roster")
+    monkeypatch.setattr(script, "make_client", lambda settings: nullcontext("client"))
+    monkeypatch.setattr(script, run_name, fake_run)
+    return script, passed
+
+
+@pytest.mark.parametrize(
+    "argv, allowance, timeout",
+    [([], 2500, 120), (["--check-max-tokens", "8000", "--check-timeout", "240"], 8000, 240)],
+    ids=["defaults", "given"],
+)
+def test_trial_script_passes_the_check_limits(monkeypatch, tmp_path, argv, allowance, timeout):
+    script, passed = load_script(monkeypatch, tmp_path, "s0_trial", "run_trial")
+    assert script.main(argv) == 0
+    [kwargs] = passed
+    assert (kwargs["check_max_tokens"], kwargs["check_timeout_s"]) == (allowance, timeout)
+
+
+def test_recheck_script_passes_each_option_to_its_own_parameter(monkeypatch, tmp_path):
+    script, passed = load_script(monkeypatch, tmp_path, "s0_recheck", "run_recheck")
+    argv = ["--records", "r.jsonl", "--sources", "s.md", "--writer", "w", "--checker", "c",
+            "--max-tokens", "8000", "--timeout", "240"]
+    assert script.main(argv) == 0
+    [kwargs] = passed
+    names = ("records_path", "sources_path", "writer_id", "checker_id", "max_tokens", "timeout_s")
+    assert [kwargs[name] for name in names] == [Path("r.jsonl"), Path("s.md"), "w", "c", 8000, 240]
 
 
 @pytest.mark.parametrize(
@@ -564,3 +639,28 @@ def test_recheck_does_not_count_an_answer_from_another_model(g, client, roster, 
     g.answer(C, SUPPORTED, routed_via="standin/another-model")
     summary = recheck(client, roster, tmp_path, two_articles(tmp_path))
     assert (summary["verdicts_total"], summary["verdicts_readable"], summary["checks_misrouted"]) == (6, 0, 6)
+
+
+def token_use(line):
+    return (line["prompt_tokens"], line["completion_tokens"], line["reasoning_chars"])
+
+
+@pytest.mark.parametrize(
+    "usage, expected",
+    [({"prompt_tokens": 2077, "completion_tokens": 5150}, (2077, 5150, None)), (None, (None, None, None))],
+    ids=["with-usage", "without"],
+)
+def test_record_lines_carry_token_use(g, client, roster, tmp_path, usage, expected):
+    def change(model_id, kind, reply):
+        if usage is not None:
+            reply["usage"] = usage
+
+    serve(g, roster, [A, B, C], change)
+    run(client, roster, tmp_path)
+    recorded = lines(tmp_path)
+    assert {line["kind"] for line in recorded} == {"probe", "write", "check"}
+    assert {token_use(line) for line in recorded} == {expected}
+
+    g.answer(C, SUPPORTED, routed_via=f"standin/{roster.get(C).upstream_ids[0]}", usage=usage, reasoning=None)
+    summary = recheck(client, roster, tmp_path, two_articles(tmp_path))
+    assert [token_use(line) for line in recheck_lines(summary)] == [expected] * 6

@@ -195,6 +195,9 @@ def _attempt_fields(attempt: Attempt) -> dict:
         "retry_at": attempt.retry_at.isoformat() if attempt.retry_at else None,
         "started_at": attempt.started_at.isoformat(),
         "duration_s": attempt.duration_s,
+        "prompt_tokens": attempt.prompt_tokens,
+        "completion_tokens": attempt.completion_tokens,
+        "reasoning_chars": attempt.reasoning_chars,
     }
 
 
@@ -515,7 +518,7 @@ def run_trial(
 
 
 def _passing_writes(records_path: Path, writer_id: str) -> list[dict]:
-    """The writer's usable articles that passed the plain checks, in file order."""
+    """The writer's usable articles that passed the plain checks and authorship, in file order."""
     found = []
     try:
         with records_path.open(encoding="utf-8") as file:
@@ -529,6 +532,7 @@ def _passing_writes(records_path: Path, writer_id: str) -> list[dict]:
                     and isinstance(record.get("text"), str)
                     and record["text"].strip()
                     and record.get("check_codes") == []
+                    and record.get("authorship") is True
                 ):
                     found.append(record)
     except (ValueError, RecursionError, AttributeError):
@@ -558,6 +562,8 @@ def run_recheck(
         raise ValueError(f"not on the roster: {writer_id if writer is None else checker_id}")
     if writer_id == checker_id:
         raise ValueError("the writer cannot check its own articles")
+    if not checker.upstream_ids:
+        raise ValueError(f"{checker_id} has no upstream ids, so its answers could never count")
     material = read_material(sources_path)
     # Every article is put together before the first call, so that bad input costs none.
     articles: list[tuple[_Article, str]] = []
