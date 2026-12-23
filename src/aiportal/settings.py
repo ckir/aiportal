@@ -33,15 +33,19 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
 
 
 def read_gateway_key(path: Path) -> str:
-    # `from None`: a decoding error would otherwise carry the file's bytes.
+    # Raised after the `try`: inside `except` the new error would keep the old one as its
+    # context, and a decoding error holds the file's bytes.
+    failure = None
     try:
         if path.stat().st_mode & 0o077:
             raise SettingsError(f"key file {path} is readable or writable by group or others; run chmod 600")
         key = path.read_text(encoding="utf-8").strip()
     except OSError as error:
-        raise SettingsError(f"cannot read key file {path}: {error.strerror}") from None
+        failure = f"cannot read key file {path}: {error.strerror}"
     except UnicodeDecodeError:
-        raise SettingsError(f"key file {path} is not UTF-8 text") from None
+        failure = f"key file {path} is not UTF-8 text"
+    if failure is not None:
+        raise SettingsError(failure)
     if not key:
         raise SettingsError(f"key file {path} is empty")
     # Printable ASCII without space: anything else cannot go into a header.

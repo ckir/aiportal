@@ -576,6 +576,17 @@ def test_trial_script_passes_the_check_limits(monkeypatch, tmp_path, capsys, arg
         assert script.main(argv) == 1
         assert capsys.readouterr().err == "disk\n"
 
+    monkeypatch.setattr(script, "run_trial", lambda **kwargs: {"stopped": None})
+    incomplete = tmp_path / "incomplete.toml"
+    incomplete.write_text('[[source]]\nurl = "u"\n')
+    malformed = tmp_path / "malformed.toml"
+    malformed.write_text("not toml [")
+    for path, why in ((tmp_path / "absent.toml", "absent.toml"), (incomplete, "allowed_hosts"), (malformed, "line 1")):
+        monkeypatch.setattr(script, "_SOURCES", path)
+        assert script.main(argv) == 1
+        [line] = capsys.readouterr().err.splitlines()
+        assert why in line
+
 
 def test_recheck_script_passes_each_option_to_its_own_parameter(monkeypatch, tmp_path):
     script, passed = load_script(monkeypatch, tmp_path, "s0_recheck", "run_recheck")
@@ -692,3 +703,26 @@ def test_run_trial_goes_on_when_the_first_of_three_is_refused(g, client, roster,
     assert [body["model"] for body in posts(g)][:3] == [A, B, C]
     assert (summary["stopped"], summary["calls_used"], summary["articles_written"]) == (None, 27, 6)
     assert {line["writer"] for line in lines(tmp_path) if line["kind"] == "write"} == {B, C}
+
+
+@pytest.mark.parametrize(
+    "sources, why",
+    [([], "no sources"), ([SOURCES[0], SOURCES[1], SOURCES[0] | {"subtle_claim": "Other."}], "share a url")],
+    ids=["none", "repeated-url"],
+)
+def test_run_trial_refuses_bad_sources_before_any_work(g, client, roster, tmp_path, capsys, sources, why):
+    serve(g, roster, [A, B, C])
+    fetched = []
+
+    def fetch(url):
+        fetched.append(url)
+        return fake_fetch(url)
+
+    summary = run_trial(
+        client=client, roster=roster, sources=sources, fetch=fetch, data_dir=tmp_path / "data",
+        clock=lambda: datetime(2026, 12, 23, 12, 0, 5, tzinfo=UTC), monotonic=lambda: 0.0,
+    )
+    assert (summary["stopped"], summary["calls_used"]) == ("source", 0)
+    assert (fetched, g.requests) == ([], [])
+    assert list((tmp_path / "data").glob("*-sources.md")) == []
+    assert sum(why in line for line in capsys.readouterr().err.splitlines()) == 1

@@ -256,3 +256,58 @@ def test_missing_or_malformed_token_use_is_none(g, client, usage, reasoning):
     attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
     assert attempt.outcome == "answered"
     assert _used(attempt) == (None, None, None)
+
+
+class _Pieces(httpx.SyncByteStream):
+    """A body in 100-byte pieces, as a real transport would hand it over."""
+
+    def __init__(self, body):
+        self._body = body
+        self.drained = False
+
+    def __iter__(self):
+        for start in range(0, len(self._body), 100):
+            yield self._body[start : start + 100]
+        self.drained = True
+
+
+@pytest.fixture
+def sized(monkeypatch, tmp_path):
+    """A client limited to 1000 bytes of body; `serve(size)` sets the size of each valid answer."""
+    monkeypatch.setattr(gateway, "_MAX_BODY_BYTES", 1000)
+    bodies, size = [], [0]
+
+    def handle(request):
+        payload = {"data": [{"id": "m"}], "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}
+        bodies.append(_Pieces(json.dumps(payload).encode().ljust(size[0])))
+        return httpx.Response(200, headers={"X-Routed-Via": "standin/m"}, stream=bodies[-1])
+
+    log = tmp_path / "calls.jsonl"
+    with GatewayClient("http://standin", KEY, transport=httpx.MockTransport(handle), call_log=log) as client:
+        yield client, log, bodies, lambda bytes_: size.__setitem__(0, bytes_)
+
+
+def test_an_oversized_model_list_is_malformed(sized):
+    client, _, bodies, serve = sized
+    serve(5000)
+    with pytest.raises(GatewayUnreachable) as raised:
+        client.list_models()
+    assert raised.value.reason == "malformed"
+    assert not bodies[0].drained
+
+
+def test_an_oversized_answer_is_an_error_logged_once(sized):
+    client, log, bodies, serve = sized
+    serve(5000)
+    attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert (attempt.outcome, attempt.text, attempt.status_code) == ("error", None, 200)
+    assert [json.loads(line)["outcome"] for line in log.read_text(encoding="utf-8").splitlines()] == ["error"]
+    assert not bodies[0].drained
+
+
+@pytest.mark.parametrize("size", [900, 1000])
+def test_a_body_within_the_limit_is_read(sized, size):
+    client, _, _, serve = sized
+    serve(size)
+    assert [model.id for model in client.list_models()] == ["m"]
+    assert client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5).text == "hi"

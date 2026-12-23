@@ -17,6 +17,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _TRANSPORT_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValueError)
 # One name for every elapsed-time reading, so that tests can patch it.
 _monotonic = time.monotonic
+# The real model list is about 0.4 MB.
+_MAX_BODY_BYTES = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -99,15 +101,21 @@ def _check_deadline(deadline: float) -> None:
 
 
 class _DeadlineStream(httpx.SyncByteStream):
-    """A response body that stops being read once the call's time is up."""
+    """A response body that stops being read once the call's time is up or it grows too long."""
 
     def __init__(self, stream: httpx.SyncByteStream, deadline: float) -> None:
         self._stream = stream
         self._deadline = deadline
+        self.too_long = False
 
     def __iter__(self) -> Iterator[bytes]:
+        received = 0
         for chunk in self._stream:
             _check_deadline(self._deadline)
+            received += len(chunk)
+            if received > _MAX_BODY_BYTES:
+                self.too_long = True
+                return
             yield chunk
 
     def close(self) -> None:
@@ -192,12 +200,16 @@ class GatewayClient:
         )
         # `timeout_s` bounds each operation; the deadline bounds the whole call.
         response = self._http.send(request, stream=True)
+        stream = _DeadlineStream(response.stream, deadline)
         try:
-            response.stream = _DeadlineStream(response.stream, deadline)
+            response.stream = stream
             response.read()
             _check_deadline(deadline)
         finally:
             response.close()
+        if stream.too_long:
+            # The body is dropped whole, so callers treat it as one they cannot parse.
+            return httpx.Response(response.status_code, headers=response.headers)
         return response
 
     def list_models(self, *, timeout_s: float = 20.0) -> list[ModelEntry]:

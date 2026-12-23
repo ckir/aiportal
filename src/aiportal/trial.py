@@ -225,6 +225,13 @@ class _Calls:
 
 def _read_sources(sources: Sequence[Mapping[str, str]], fetch: Callable[[str], str]) -> list[_Source] | None:
     """Every source, or None when one cannot be used. Makes no gateway call."""
+    if not sources:
+        print("there are no sources", file=sys.stderr)
+        return None
+    urls = [url for source in sources if isinstance(url := source.get("url"), str)]
+    if len(set(urls)) < len(urls):
+        print("two sources share a url", file=sys.stderr)
+        return None
     read = []
     for source in sources:
         url, claim = source.get("url"), source.get("subtle_claim")

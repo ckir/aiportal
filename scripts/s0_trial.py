@@ -23,14 +23,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--check-max-tokens", type=int, default=2500, metavar="N", help="allowance of each check")
     parser.add_argument("--check-timeout", type=float, default=120, metavar="SECONDS", help="time limit of each check")
     args = parser.parse_args(argv)
-    with _SOURCES.open("rb") as file:
-        config = tomllib.load(file)
-    hosts = frozenset(config["allowed_hosts"])
-
-    def fetch(url: str) -> str:
-        return extract_text(fetch_page(url, allowed_hosts=hosts).html)
-
     try:
+        with _SOURCES.open("rb") as file:
+            config = tomllib.load(file)
+        hosts = frozenset(config["allowed_hosts"])
+
+        def fetch(url: str) -> str:
+            return extract_text(fetch_page(url, allowed_hosts=hosts).html)
+
         settings = load_settings()
         roster = load_roster(settings.roster_file)
         with make_client(settings) as client:
@@ -45,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 check_max_tokens=args.check_max_tokens,
                 check_timeout_s=args.check_timeout,
             )
-    except (SettingsError, RosterError, GatewayUnreachable, ValueError, OSError) as error:
+    except (SettingsError, RosterError, GatewayUnreachable, ValueError, OSError, KeyError) as error:
         print(error, file=sys.stderr)
         return 1
     print(" ".join(f"{name}={'none' if value is None else value}" for name, value in summary.items()))

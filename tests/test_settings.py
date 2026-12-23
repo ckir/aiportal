@@ -1,3 +1,4 @@
+import traceback
 from pathlib import Path
 
 import pytest
@@ -45,3 +46,19 @@ def test_unusable_key_is_refused_without_quoting_it(tmp_path, content):
     message = str(e.value)
     assert str(f) in message
     assert not any(part in message for part in ("freellmapi-Zq7", "Wv9", "\\xff", "\u03ba"))
+
+
+def test_an_undecodable_key_does_not_travel_with_the_error(tmp_path):
+    f = tmp_path / "k"; f.write_bytes(b"freellmapi-Zq7\xff\xfeWv9"); f.chmod(0o600)
+    with pytest.raises(SettingsError) as e: read_gateway_key(f)
+    error = e.value
+    assert error.__context__ is None and error.__cause__ is None
+    shown = "".join(traceback.format_exception(error)) + repr(error)
+    assert "Zq7" not in shown and "Wv9" not in shown
+
+
+def test_an_unreadable_key_path_leaves_no_context(tmp_path):
+    f = tmp_path / "k"; f.mkdir(); f.chmod(0o700)
+    with pytest.raises(SettingsError) as e: read_gateway_key(f)
+    assert "cannot read" in str(e.value)
+    assert e.value.__context__ is None and e.value.__cause__ is None
