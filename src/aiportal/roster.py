@@ -2,7 +2,7 @@
 
 import tomllib
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from aiportal.gateway import ModelEntry, RoutedVia
@@ -33,21 +33,38 @@ class Roster:
         return [editor for editor in self.editors if editor.id in ready]
 
 
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and value != ""
+
+
 def load_roster(path: Path) -> Roster:
-    with path.open("rb") as file:
-        tables = tomllib.load(file).get("editor", [])
+    try:
+        with path.open("rb") as file:
+            tables = tomllib.load(file).get("editor")
+    except (OSError, ValueError) as error:  # ValueError covers bad TOML and bad UTF-8
+        raise RosterError(f"cannot load roster {path}: {error}") from error
+    if not isinstance(tables, list):
+        raise RosterError(f"roster {path}: no [[editor]] list")
     editors: list[Editor] = []
     for table in tables:
+        if not isinstance(table, dict):
+            raise RosterError(f"roster {path}: an editor is not a table")
         try:
             editor = Editor(
                 id=table["id"],
                 display_name=table["display_name"],
                 family=table["family"],
                 maker=table["maker"],
-                upstream_ids=tuple(table["upstream_ids"]),
+                upstream_ids=table["upstream_ids"],
             )
         except KeyError as error:
             raise RosterError(f"roster {path}: an editor lacks the field {error}") from None
+        for field in ("id", "display_name", "family", "maker"):
+            if not _is_text(getattr(editor, field)):
+                raise RosterError(f"roster {path}: {field} must be a non-empty string")
+        if not isinstance(editor.upstream_ids, list) or not all(map(_is_text, editor.upstream_ids)):
+            raise RosterError(f"roster {path}: upstream_ids must be a list of non-empty strings")
+        editor = replace(editor, upstream_ids=tuple(editor.upstream_ids))
         if any(other.id == editor.id for other in editors):
             raise RosterError(f"roster {path}: duplicate id {editor.id}")
         if any(other.family == editor.family for other in editors):

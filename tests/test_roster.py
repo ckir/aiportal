@@ -63,3 +63,32 @@ def test_bad_roster_file_is_refused(tmp_path, fault):
     )
     with pytest.raises(RosterError):
         load_roster(path)
+
+
+_GOOD_EDITOR = {"id": '"a"', "display_name": '"A"', "family": '"FA"', "maker": '"MA"', "upstream_ids": '["x"]'}
+
+
+@pytest.mark.parametrize(
+    ("key", "toml_value"),
+    [("upstream_ids", '"abc"'), ("upstream_ids", "[1]"), ("upstream_ids", '[""]'), ("id", '""'), ("family", "3"), (None, None)],
+)
+def test_malformed_roster_values_are_refused(tmp_path, key, toml_value):
+    path = tmp_path / "roster.toml"
+    if key is None:  # no [[editor]] at all
+        text = 'title = "no editors"\n'
+    else:
+        editor = _GOOD_EDITOR | {key: toml_value}
+        text = "[[editor]]\n" + "".join(f"{name} = {value}\n" for name, value in editor.items())
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(RosterError):
+        load_roster(path)
+
+
+@pytest.mark.parametrize("content", [None, "not = [valid toml"], ids=["missing", "invalid_toml"])
+def test_missing_or_invalid_roster_file_is_roster_error(tmp_path, content):
+    path = tmp_path / "roster.toml"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    with pytest.raises(RosterError) as raised:
+        load_roster(path)
+    assert str(path) in str(raised.value)
