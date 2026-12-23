@@ -358,3 +358,28 @@ def test_an_identity_answer_is_read(tmp_path):
     with client:
         assert [model.id for model in client.list_models()] == ["m"]
         assert client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5).text == "hi"
+
+
+@pytest.mark.parametrize(
+    "failure, reason", [(httpx.LocalProtocolError, "connect"), (httpx.ReadTimeout, "timeout")], ids=["protocol", "timeout"]
+)
+def test_nothing_that_quotes_the_key_travels_with_the_error(failure, reason):
+    def handle(request):
+        raise failure(f"Illegal header value b'Bearer {KEY}'", request=request)
+
+    with GatewayClient("http://standin", KEY, transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(GatewayUnreachable) as raised:
+            client.list_models()
+        attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert raised.value.reason == reason
+    assert raised.value.__context__ is None and raised.value.__cause__ is None
+    assert not any(isinstance(value, BaseException) for value in vars(attempt).values())
+    assert KEY not in repr(attempt)
+
+
+@pytest.mark.parametrize("encoding", ["", "  "], ids=["empty", "blank"])
+def test_an_empty_content_encoding_is_no_encoding(tmp_path, encoding):
+    client, _ = _encoded(encoding, ANSWER, tmp_path / "calls.jsonl")
+    with client:
+        assert [model.id for model in client.list_models()] == ["m"]
+        assert client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5).text == "hi"

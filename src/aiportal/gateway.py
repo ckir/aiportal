@@ -203,7 +203,7 @@ class GatewayClient:
         response = self._http.send(request, stream=True)
         stream = _DeadlineStream(response.stream, deadline)
         # Asked for or not, a compressed body can expand far past the bound: it is not read.
-        compressed = response.headers.get("Content-Encoding", "identity").strip().lower() != "identity"
+        compressed = response.headers.get("Content-Encoding", "").strip().lower() not in ("", "identity")
         try:
             if not compressed:
                 response.stream = stream
@@ -219,13 +219,17 @@ class GatewayClient:
         return response
 
     def list_models(self, *, timeout_s: float = 20.0) -> list[ModelEntry]:
-        # `from None` throughout: a wrapped exception's text can quote the key.
+        # Raised after the `try`: inside `except` the new error would keep the transport's
+        # one as its context, and that one's text can quote the key.
+        failure = None
         try:
             response = self._send("GET", "/v1/models", timeout_s=timeout_s)
         except httpx.TimeoutException:
-            raise GatewayUnreachable("timeout", "the gateway did not list its models in time") from None
+            failure = ("timeout", "the gateway did not list its models in time")
         except _TRANSPORT_ERRORS:
-            raise GatewayUnreachable("connect", "cannot get the model list from the gateway") from None
+            failure = ("connect", "cannot get the model list from the gateway")
+        if failure is not None:
+            raise GatewayUnreachable(*failure)
         if response.status_code != 200:
             raise GatewayUnreachable("status", f"the gateway answered the model list with status {response.status_code}")
         try:

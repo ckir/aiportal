@@ -588,7 +588,7 @@ def test_trial_script_passes_the_check_limits(monkeypatch, tmp_path, capsys, arg
         assert why in line
 
 
-def test_recheck_script_passes_each_option_to_its_own_parameter(monkeypatch, tmp_path):
+def test_recheck_script_passes_each_option_to_its_own_parameter(monkeypatch, tmp_path, capsys):
     script, passed = load_script(monkeypatch, tmp_path, "s0_recheck", "run_recheck")
     argv = ["--records", "r.jsonl", "--sources", "s.md", "--writer", "w", "--checker", "c",
             "--max-tokens", "8000", "--timeout", "240"]
@@ -596,6 +596,15 @@ def test_recheck_script_passes_each_option_to_its_own_parameter(monkeypatch, tmp
     [kwargs] = passed
     names = ("records_path", "sources_path", "writer_id", "checker_id", "max_tokens", "timeout_s")
     assert [kwargs[name] for name in names] == [Path("r.jsonl"), Path("s.md"), "w", "c", 8000, 240]
+
+    config = tmp_path / "trial_sources.toml"
+    monkeypatch.setattr(script, "_SOURCES", config)
+    for content, why in (('[[source]]\nurl = "u"\n', "subtle_claim"), ("allowed_hosts = []\n", "source")):
+        config.write_text(content)
+        capsys.readouterr()
+        assert script.main(argv) == 1
+        [line] = capsys.readouterr().err.splitlines()
+        assert why in line
 
 
 @pytest.mark.parametrize(

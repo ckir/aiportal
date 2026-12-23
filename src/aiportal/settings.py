@@ -21,6 +21,9 @@ class Settings:
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
+    # An empty variable is unset: an empty path would mean the current directory.
+    env = {name: value for name, value in env.items() if value.strip()}
+
     def path(name: str, default: str | Path) -> Path:
         return Path(env.get(name, default)).expanduser()
 
