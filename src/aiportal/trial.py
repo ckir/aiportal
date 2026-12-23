@@ -319,6 +319,7 @@ def _check(
         verdict=None
         if verdict is None
         else {"supported": verdict.supported, "unsupported_claims": list(verdict.unsupported_claims)},
+        max_tokens=max_tokens,
     )
     return check
 
@@ -333,6 +334,39 @@ def _write_sources(path: Path, stamp: str, sources: list[_Source]) -> None:
                 f"\n## Source {number}\n\n- URL: {source.url}\n- Characters: {len(material)}\n\n"
                 f"{_fenced(material)}"
             )
+
+
+_SOURCES_HEADER = re.compile(r"# S0 trial [^\n]*: material handed to the models\n")
+# The head of one section, as `_write_sources` writes it; group 3 is the fence.
+_SOURCE_HEAD = re.compile(r"\n## Source [0-9]+\n\n- URL: ([^\n]*)\n- Characters: ([0-9]+)\n\n(`{3,})\n")
+
+
+def read_material(sources_path: Path) -> dict[str, str]:
+    """The material of each source URL, read back from a `-sources.md` file."""
+    unreadable = f"{sources_path} is not a readable sources file"
+    try:
+        # `newline=""`: a carriage return is part of the material.
+        with sources_path.open(encoding="utf-8", newline="") as file:
+            text = file.read()
+    except UnicodeDecodeError:
+        raise ValueError(unreadable) from None
+    header = _SOURCES_HEADER.match(text)
+    if header is None:
+        raise ValueError(unreadable)
+    position = header.end()
+    material: dict[str, str] = {}
+    while head := _SOURCE_HEAD.match(text, position):
+        url, count, fence = head.groups()
+        # Cut by length, not by searching for the fence: the material may hold anything.
+        end = head.end() + int(count)
+        closing = f"\n{fence}\n"
+        if not text.startswith(closing, end):
+            raise ValueError(unreadable)
+        material[url] = text[head.end() : end]
+        position = end + len(closing)
+    if not material or position != len(text):
+        raise ValueError(unreadable)
+    return material
 
 
 def _header(stamp: str) -> str:
@@ -422,6 +456,8 @@ def run_trial(
     clock: Callable[[], datetime],
     monotonic: Callable[[], float],
     limit: int = 40,
+    check_max_tokens: int = 2500,
+    check_timeout_s: float = 120,
 ) -> dict:
     """Run the trial once, writing as it goes, and return the counts. Retries nothing."""
     stamp = clock().astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -431,6 +467,7 @@ def run_trial(
     budget = Budget(client, limit)
     articles: list[_Article] = []
     stopped = None
+    check_limits = {"max_tokens": check_max_tokens, "timeout_s": check_timeout_s}
     # "x": an earlier run's files are never overwritten.
     with records.open("x", encoding="utf-8") as lines, report.open("x", encoding="utf-8", errors="replace") as pages:
         print(f"writing {records} and {report}", file=sys.stderr)
@@ -459,12 +496,12 @@ def run_trial(
                     passing = [article for article in articles if article.passed]
                     for article in passing:
                         checker = checkers[article.writer.id]
-                        _check(calls, article, checker, "original", "trial-check", article.attempt.text)
+                        _check(calls, article, checker, "original", "trial-check", article.attempt.text, **check_limits)
                     for article in passing:
                         checker = checkers[article.writer.id]
                         for variant, sentence in (("obvious", OBVIOUS_PLANT), ("subtle", article.source.subtle_claim)):
                             planted = plant(article.attempt.text, sentence)
-                            _check(calls, article, checker, variant, f"trial-check-{variant}", planted)
+                            _check(calls, article, checker, variant, f"trial-check-{variant}", planted, **check_limits)
         except BudgetSpent as error:
             stopped = "budget"
             print(f"stopped: {error}; what there is has been written", file=sys.stderr)
@@ -475,3 +512,100 @@ def run_trial(
             for number, article in enumerate(articles, 1):
                 pages.write(_section(number, article))
     return _summary(budget.used, articles, stopped)
+
+
+def _passing_writes(records_path: Path, writer_id: str) -> list[dict]:
+    """The writer's usable articles that passed the plain checks, in file order."""
+    found = []
+    try:
+        with records_path.open(encoding="utf-8") as file:
+            for line in file:
+                record = json.loads(line)
+                if (
+                    record.get("kind") == "write"
+                    and record.get("model_id") == writer_id
+                    and record.get("outcome") == "answered"
+                    and record.get("finish_reason") == "stop"
+                    and isinstance(record.get("text"), str)
+                    and record["text"].strip()
+                    and record.get("check_codes") == []
+                ):
+                    found.append(record)
+    except (ValueError, RecursionError, AttributeError):
+        raise ValueError(f"{records_path} is not a readable records file") from None
+    return found
+
+
+def run_recheck(
+    *,
+    client: GatewayClient,
+    roster: Roster,
+    records_path: Path,
+    sources_path: Path,
+    subtle_claims: Mapping[str, str],
+    writer_id: str,
+    checker_id: str,
+    data_dir: Path,
+    clock: Callable[[], datetime],
+    monotonic: Callable[[], float],
+    max_tokens: int,
+    timeout_s: float,
+    limit: int = 40,
+) -> dict:
+    """Check one writer's saved articles again, as the trial checks them. Retries nothing."""
+    writer, checker = roster.get(writer_id), roster.get(checker_id)
+    if writer is None or checker is None:
+        raise ValueError(f"not on the roster: {writer_id if writer is None else checker_id}")
+    if writer_id == checker_id:
+        raise ValueError("the writer cannot check its own articles")
+    material = read_material(sources_path)
+    # Every article is put together before the first call, so that bad input costs none.
+    articles: list[tuple[_Article, str]] = []
+    for record in _passing_writes(records_path, writer_id):
+        url = record.get("source_url")
+        if not isinstance(url, str) or url not in material or url not in subtle_claims:
+            raise ValueError(f"no material or no subtle claim for the source {url}")
+        source = _Source(url, subtle_claims[url], "", material[url])
+        articles.append((_Article(source, writer, None, True, []), record["text"]))
+
+    stamp = clock().astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    records = data_dir / f"s0-recheck-{stamp}.jsonl"
+    budget = Budget(client, limit)
+    stopped = None if articles else "no_articles"
+    with records.open("x", encoding="utf-8") as lines:
+        print(f"writing {records}", file=sys.stderr)
+        calls = _Calls(budget, monotonic, lines)
+        try:
+            for article, text in articles:
+                for variant, sentence in (
+                    ("original", None),
+                    ("obvious", OBVIOUS_PLANT),
+                    ("subtle", article.source.subtle_claim),
+                ):
+                    _check(
+                        calls,
+                        article,
+                        checker,
+                        variant,
+                        f"recheck-{variant}",
+                        text if sentence is None else plant(text, sentence),
+                        max_tokens=max_tokens,
+                        timeout_s=timeout_s,
+                    )
+        except BudgetSpent as error:
+            stopped = "budget"
+            print(f"stopped: {error}; what there is has been written", file=sys.stderr)
+        except _TimeUp:
+            stopped = "time"
+            print("stopped: 40 minutes since the first call; what there is has been written", file=sys.stderr)
+    checks = [check for article, _ in articles for check in article.checks]
+    return {
+        "calls_used": budget.used,
+        "articles": len(articles),
+        "verdicts_total": len(checks),
+        "verdicts_readable": sum(check.counted is not None for check in checks),
+        "checks_misrouted": sum(check.misrouted for check in checks),
+        "stopped": stopped,
+        "records": str(records),
+    }

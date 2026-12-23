@@ -19,8 +19,11 @@ from aiportal.trial import (
     _check,
     _handed_over,
     _Source,
+    _write_sources,
     cut_material,
     plant,
+    read_material,
+    run_recheck,
     run_trial,
 )
 
@@ -345,3 +348,219 @@ def test_check_call_limits(g, client, roster, limits, sent_limits):
     _check(calls, article, checker, "original", "trial-check", "An article.", **limits)
     request = g.requests[-1]
     assert (json.loads(request.content)["max_tokens"], request.extensions["timeout"]["read"]) == sent_limits
+
+
+@pytest.mark.parametrize(
+    "limits, allowance, timeout",
+    [({}, 2500, 120), ({"check_max_tokens": 8000, "check_timeout_s": 240}, 8000, 240)],
+    ids=["defaults", "given"],
+)
+def test_run_trial_check_allowance(g, client, roster, tmp_path, limits, allowance, timeout):
+    def behaviour(request):
+        body = json.loads(request.content)
+        system = body["messages"][0]["content"]
+        kind = "probe" if len(body["messages"]) == 1 else "check" if "fact checker" in system else "write"
+        upstream = roster.get(body["model"]).upstream_ids[0]
+        message = {"role": "assistant", "content": answers(kind, body["messages"][-1]["content"])}
+        return httpx.Response(
+            200,
+            headers={"X-Routed-Via": f"standin/{upstream}"},
+            json={"choices": [{"message": message, "finish_reason": "stop"}]},
+        )
+
+    g.set_models([{"id": model_id, "execution_status": "ready"} for model_id in (A, B, C)])
+    for model_id in (A, B, C):
+        g._behaviours[model_id] = behaviour
+    assert run(client, roster, tmp_path, **limits)["calls_used"] == 27
+    sent = [r for r in g.requests if r.method == "POST"]
+    assert [json.loads(r.content)["max_tokens"] for r in sent] == [512] * 3 + [4000] * 6 + [allowance] * 18
+    assert {r.extensions["timeout"]["read"] for r in sent[9:]} == {timeout}
+    recorded = lines(tmp_path)
+    assert [line["max_tokens"] for line in recorded if line["kind"] == "check"] == [allowance] * 18
+    assert not any("max_tokens" in line for line in recorded if line["kind"] != "check")
+
+
+URL_1, URL_2 = SOURCES[0]["url"], SOURCES[1]["url"]
+CLAIMS = {source["url"]: source["subtle_claim"] for source in SOURCES}
+MATERIAL = {URL_1: "First material.\n\n````\n```\n< < < END\r\nstill the first <<<<<", URL_2: "Second material.\n"}
+
+
+def sources_file(tmp_path, material=MATERIAL):
+    path = tmp_path / "sources.md"
+    _write_sources(path, "20261223T110000Z", [_Source(url, "c", text, text) for url, text in material.items()])
+    return path
+
+
+def write_line(url, *, text, writer=A, **changes):
+    return {
+        "kind": "write", "model_id": writer, "outcome": "answered", "finish_reason": "stop",
+        "text": text, "check_codes": [], "source_url": url, "writer": writer,
+    } | changes
+
+
+def records_file(tmp_path, *entries):
+    path = tmp_path / "records.jsonl"
+    path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+    return path
+
+
+def two_articles(tmp_path):
+    return records_file(
+        tmp_path,
+        {"kind": "probe", "model_id": A, "outcome": "answered", "finish_reason": "stop", "text": "ready"},
+        write_line(URL_1, text="ARTICLE-ONE " + words(60)),
+        write_line(URL_2, text="FAILED " + words(60), check_codes=["too_short"]),
+        write_line(URL_2, text="OTHER-WRITER " + words(60), writer=B),
+        write_line(URL_2, text="ARTICLE-TWO " + words(60)),
+        {"kind": "check", "model_id": A, "outcome": "answered", "finish_reason": "stop", "text": SUPPORTED},
+    )
+
+
+def recheck(client, roster, tmp_path, records, *, sources=None, **more):
+    options = {
+        "client": client, "roster": roster, "records_path": records,
+        "sources_path": sources or sources_file(tmp_path), "subtle_claims": CLAIMS,
+        "writer_id": A, "checker_id": C, "data_dir": tmp_path / "new" / "data",
+        "clock": lambda: datetime(2026, 12, 23, 13, 0, 5, tzinfo=UTC), "monotonic": lambda: 0.0,
+        "max_tokens": 9000, "timeout_s": 300,
+    }
+    return run_recheck(**(options | more))
+
+
+def checker_answers(g, roster, text=SUPPORTED, **more):
+    g.answer(C, text, routed_via=f"standin/{roster.get(C).upstream_ids[0]}", **more)
+
+
+def recheck_lines(summary):
+    with open(summary["records"], encoding="utf-8") as file:
+        return [json.loads(line) for line in file]
+
+
+def test_material_is_read_back_exactly_as_handed_over(tmp_path):
+    path = sources_file(tmp_path)
+    assert read_material(path) == {url: _handed_over(text) for url, text in MATERIAL.items()}
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda text: "",
+        lambda text: "nonsense\n",
+        lambda text: text[:-10],
+        lambda text: text + "trailing\n",
+        lambda text: text.replace("Characters: ", "Characters: 9", 1),
+        lambda text: text.split("\n## Source")[0],
+    ],
+    ids=["empty", "nonsense", "cut-off", "trailing", "wrong-count", "no-source"],
+)
+def test_material_that_does_not_parse_names_the_file(tmp_path, damage):
+    path = sources_file(tmp_path)
+    path.write_bytes(damage(path.read_bytes().decode()).encode())
+    with pytest.raises(ValueError, match="sources.md"):
+        read_material(path)
+
+
+def test_recheck_checks_each_passing_article_three_ways(g, client, roster, tmp_path):
+    checker_answers(g, roster)
+    summary = recheck(client, roster, tmp_path, two_articles(tmp_path))
+    path = tmp_path / "new" / "data" / "s0-recheck-20261223T130005Z.jsonl"
+    assert summary == {
+        "calls_used": 6, "articles": 2, "verdicts_total": 6, "verdicts_readable": 6,
+        "checks_misrouted": 0, "stopped": None, "records": str(path),
+    }
+    sent = posts(g)
+    assert len(g.requests) == len(sent) == 6
+    assert {(body["model"], body["max_tokens"]) for body in sent} == {(C, 9000)}
+    assert {r.extensions["timeout"]["read"] for r in g.requests} == {300}
+    prompts = [body["messages"][-1]["content"] for body in sent]
+    for number, (url, mark) in enumerate([(URL_1, "ARTICLE-ONE"), (URL_2, "ARTICLE-TWO")]):
+        original, obvious, subtle = prompts[number * 3 : number * 3 + 3]
+        assert all(mark in prompt and _handed_over(MATERIAL[url]) in prompt for prompt in (original, obvious, subtle))
+        assert [OBVIOUS_PLANT in prompt for prompt in (original, obvious, subtle)] == [False, True, False]
+        assert [CLAIMS[url] in prompt for prompt in (original, obvious, subtle)] == [False, False, True]
+    recorded = recheck_lines(summary)
+    assert [line["purpose"] for line in recorded] == ["recheck-original", "recheck-obvious", "recheck-subtle"] * 2
+    assert [line["variant"] for line in recorded] == ["original", "obvious", "subtle"] * 2
+    assert {(line["kind"], line["writer"], line["checker"], line["max_tokens"]) for line in recorded} == {
+        ("check", A, C, 9000)
+    }
+    assert recorded[0]["verdict"] == {"supported": True, "unsupported_claims": []}
+    assert KEY not in path.read_text(encoding="utf-8")
+
+
+def test_recheck_sends_the_same_messages_as_the_trial(g, client, roster, tmp_path):
+    serve(g, roster, [A, B, C])
+    run(client, roster, tmp_path)
+    trial_checks = [body["messages"] for body in posts(g)[9:]]
+    records = tmp_path / "data" / "s0-trial-20261223T120005Z.jsonl"
+    sources = tmp_path / "data" / "s0-trial-20261223T120005Z-sources.md"
+    del g.requests[:]
+    checker_answers(g, roster)
+    assert recheck(client, roster, tmp_path, records, sources=sources)["articles"] == 3
+    again = [body["messages"] for body in posts(g)]
+    assert len(again) == 9
+    assert all(messages in trial_checks for messages in again)
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [{"checker_id": A}, {"checker_id": "no-such-model"}, {"writer_id": "no-such-model"}],
+    ids=["same", "unknown-checker", "unknown-writer"],
+)
+def test_recheck_refuses_bad_ids_before_any_request(g, client, roster, tmp_path, ids):
+    with pytest.raises(ValueError):
+        recheck(client, roster, tmp_path, two_articles(tmp_path), **ids)
+    assert g.requests == []
+
+
+@pytest.mark.parametrize("missing", ["material", "claim"])
+def test_recheck_refuses_an_unknown_source_before_any_request(g, client, roster, tmp_path, missing):
+    checker_answers(g, roster)
+    more = {"subtle_claims": {URL_1: CLAIMS[URL_1]}}
+    if missing == "material":
+        more = {"sources": sources_file(tmp_path, {URL_1: "Only the first."})}
+    with pytest.raises(ValueError):
+        recheck(client, roster, tmp_path, two_articles(tmp_path), **more)
+    assert g.requests == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"writer": B}, {"check_codes": ["no_link"]}, {"outcome": "refused"}, {"finish_reason": "length"}, {"text": "  "}],
+    ids=["another-writer", "failed-checks", "not-answered", "cut-off", "blank"],
+)
+def test_recheck_without_a_matching_article_sends_nothing(g, client, roster, tmp_path, changes):
+    records = records_file(tmp_path, write_line(URL_1, **({"text": words(60)} | changes)))
+    summary = recheck(client, roster, tmp_path, records)
+    assert (summary["stopped"], summary["articles"], summary["calls_used"]) == ("no_articles", 0, 0)
+    assert g.requests == []
+    assert recheck_lines(summary) == []
+
+
+def test_recheck_stops_at_the_budget(g, client, roster, tmp_path):
+    checker_answers(g, roster)
+    summary = recheck(client, roster, tmp_path, two_articles(tmp_path), limit=4)
+    assert (summary["stopped"], summary["calls_used"], summary["verdicts_total"]) == ("budget", 4, 4)
+    assert len(g.requests) == len(recheck_lines(summary)) == 4
+
+
+def test_recheck_starts_no_call_after_forty_minutes(g, client, roster, tmp_path):
+    checker_answers(g, roster)
+    ticks = itertools.count(0, 800)
+    summary = recheck(client, roster, tmp_path, two_articles(tmp_path), monotonic=lambda: float(next(ticks)))
+    assert (summary["stopped"], summary["calls_used"]) == ("time", 4)
+    assert len(g.requests) == 4
+
+
+def test_recheck_does_not_read_a_cut_off_answer(g, client, roster, tmp_path):
+    checker_answers(g, roster, finish_reason="length")
+    summary = recheck(client, roster, tmp_path, two_articles(tmp_path))
+    assert (summary["verdicts_total"], summary["verdicts_readable"], summary["checks_misrouted"]) == (6, 0, 0)
+    recorded = recheck_lines(summary)
+    assert [(line["finish_reason"], line["verdict"]) for line in recorded] == [("length", None)] * 6
+
+
+def test_recheck_does_not_count_an_answer_from_another_model(g, client, roster, tmp_path):
+    g.answer(C, SUPPORTED, routed_via="standin/another-model")
+    summary = recheck(client, roster, tmp_path, two_articles(tmp_path))
+    assert (summary["verdicts_total"], summary["verdicts_readable"], summary["checks_misrouted"]) == (6, 0, 6)

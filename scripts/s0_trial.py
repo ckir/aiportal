@@ -1,8 +1,10 @@
 """Run the S0 article/checker trial once against the real gateway."""
 
+import argparse
 import sys
 import time
 import tomllib
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,7 +18,11 @@ from aiportal.trial import run_trial
 _SOURCES = Path(__file__).resolve().parents[1] / "config" / "trial_sources.toml"
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-max-tokens", type=int, default=2500, metavar="N", help="allowance of each check")
+    parser.add_argument("--check-timeout", type=float, default=120, metavar="SECONDS", help="time limit of each check")
+    args = parser.parse_args(argv)
     with _SOURCES.open("rb") as file:
         config = tomllib.load(file)
     hosts = frozenset(config["allowed_hosts"])
@@ -36,6 +42,8 @@ def main() -> int:
                 data_dir=settings.data_dir,
                 clock=lambda: datetime.now(UTC),
                 monotonic=time.monotonic,
+                check_max_tokens=args.check_max_tokens,
+                check_timeout_s=args.check_timeout,
             )
     except (SettingsError, RosterError, GatewayUnreachable) as error:
         print(error, file=sys.stderr)
