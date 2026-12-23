@@ -273,23 +273,28 @@ def test_too_many_redirects(server):                     # a loop -> "too_many_r
 def test_status(server):                                 # 404 -> "status"
 def test_too_large(server):                              # body over max_bytes=1000, sent chunked without Content-Length -> "too_large"
 def test_gzip_body_is_inflated_and_bounded(server):      # small gzip page -> fetched; gzip of 1 MB of zeros with max_bytes=1000 -> "too_large"
-def test_not_html(server):                               # Content-Type application/pdf -> "not_html"
+def test_not_html(server):                               # Content-Type application/pdf -> "not_html"; text/html with Content-Encoding: br -> "not_html"
 def test_content_type_with_charset(server):              # "text/html; charset=iso-8859-1", body b"caf\xe9" -> html contains "café"
 def test_slow_body_hits_the_overall_deadline(server):    # server sends a byte every 0.2 s; timeout_s=1 -> "timeout" within 3 s
 def test_connection_refused_is_network(server):          # a closed port (in allowed_ports) -> "network"
 def test_tls_is_checked_against_the_host_name(server, monkeypatch):
     # allowed {"localhost"}, url f"https://localhost:{port}/", ssl.SSLContext.wrap_socket replaced by a recorder that raises ssl.SSLError:
     # the recorded server_hostname == "localhost" (never the resolved address) and the fetch is refused as "network"
+def test_connects_to_the_address_it_tested(server, monkeypatch):
+    # socket.getaddrinfo replaced: for "pinned.example" the FIRST call answers 127.0.0.1 and every later call answers 127.0.0.2 (nothing listens there);
+    # allowed {"pinned.example"} -> the page is fetched, address_ok saw "127.0.0.1", and the server received Host "pinned.example:<port>"
 def test_fetches_allowed_page(server):                   # returns Page with the served html; request carried User-Agent "aiportal/0.1"
 def test_extract_prefers_article_and_drops_script():
     html = "<nav><p>Menu</p></nav><article><p>First.</p><script>x()</script><p> Second\n line. </p><p></p></article>"
     assert extract_text(html) == "First.\n\nSecond line."
 def test_extract_falls_back_to_all_paragraphs():
     assert extract_text("<div><p>A</p><p>B</p></div>") == "A\n\nB"
+def test_extract_drops_script_style_and_nav_without_article():
+    assert extract_text("<nav><p>Menu</p></nav><p>A<script>x()</script><style>y{}</style></p><p>B</p>") == "A\n\nB"
 ```
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_fetch.py -q`. Expected: FAIL on import.
-- [ ] **Step 3: Implement** to the interfaces above, standard library only.
+- [ ] **Step 3: Implement** to the interfaces above, standard library only. Two rules no test here can fully pin, so the reviewer checks them in the code: the gzip body is inflated incrementally (`zlib.decompressobj` with a `max_length`), never with a whole-body `gzip.decompress`; and an `https` to `http` redirect is refused.
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 5: Commit** with message "Add safe page fetch and text extraction".
 
@@ -418,7 +423,7 @@ The database, the orchestrator, commissioning and standbys, matchups, the anonym
 
 ## Stand-downs
 
-Panel round 1 (agy, 35 findings): 33 folded above. Panel round 2 (agy, 15 findings): all 15 folded. Panel round 3 (agy, 2 findings): both folded. Not folded:
+Panel round 1 (agy, 35 findings): 33 folded above. Panel round 2 (agy, 15 findings): all 15 folded. Panel round 3 (agy, 2 findings): both folded. Panel round 4 (agy, 3 findings, all about tests in Task 4 that a wrong implementation could pass): all folded. The panel was stopped there by the planner without a strictly clean round. Not folded:
 
 - REJECTED: "run the trial across all available roster models". Six writers times three sources with three checks each is 72 calls against a 40-call budget and a free tier that refused five of nine models at once (measured 2026-12-22). Which models answer at all is Task 6's measurement.
 - REJECTED: "do not commit the trial's articles". The owner decides sections 6.4 and 6.6 by reading them, and the data directory is not durable. They are committed as quoted measurement text, never executed or rendered.
