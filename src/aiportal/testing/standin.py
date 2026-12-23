@@ -1,0 +1,102 @@
+"""A stand-in for the gateway that reproduces its measured wire shapes."""
+
+import json
+from collections.abc import Callable
+
+import httpx
+
+_Behaviour = Callable[[httpx.Request], httpx.Response]
+
+
+def _completion(text: str | None, finish_reason: str, headers: dict[str, str]) -> _Behaviour:
+    message = {"role": "assistant", "content": text, "reasoning": "thinking"}
+    body = {"choices": [{"index": 0, "message": message, "finish_reason": finish_reason}]}
+    return lambda request: httpx.Response(200, headers=headers, json=body)
+
+
+class StandInGateway:
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.transport = httpx.MockTransport(self._handle)
+        self._behaviours: dict[str, _Behaviour] = {}
+        self._down = False
+        self.set_models([])
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self._down:
+            raise httpx.ConnectError("stand-in is down", request=request)
+        if request.method == "GET" and request.url.path == "/v1/models":
+            return self._models(request)
+        if request.method == "POST" and request.url.path == "/v1/chat/completions":
+            behaviour = self._behaviours.get(json.loads(request.content)["model"])
+            if behaviour is not None:
+                return behaviour(request)
+        return httpx.Response(404)
+
+    def set_models(self, models: list[dict]) -> None:
+        envelope = {"object": "list", "data": models}
+        self._models: _Behaviour = lambda request: httpx.Response(200, json=envelope)
+
+    def models_raw(self, status_code: int, body: str) -> None:
+        self._models = lambda request: httpx.Response(status_code, text=body)
+
+    def models_hang(self) -> None:
+        self._models = self._time_out
+
+    def answer(
+        self,
+        model_id: str,
+        text: str | None,
+        *,
+        routed_via: str,
+        finish_reason: str = "stop",
+        fallback_trail: str | None = None,
+    ) -> None:
+        headers = {"X-Routed-Via": routed_via}
+        if fallback_trail is not None:
+            headers["X-Fallback-Trail"] = fallback_trail
+        self._behaviours[model_id] = _completion(text, finish_reason, headers)
+
+    def refuse(
+        self,
+        model_id: str,
+        *,
+        retry_after_s: object = None,
+        retry_at_ms: object = None,
+        fallback_trail: str | None = None,
+    ) -> None:
+        body = {
+            "error": {
+                "message": "All providers are rate limited",
+                "type": "rate_limit_error",
+                "code": "rate_limit_exceeded",
+                "retryAtMs": retry_at_ms,
+                "pausedKeyCount": 1,
+                "allReturnSameMinute": False,
+                "cause": "rate_limited",
+            },
+            "execution_id": "stand-in-execution",
+        }
+        headers = {"X-Fallback-Attempts": "1"}
+        if fallback_trail is not None:
+            headers["X-Fallback-Trail"] = fallback_trail
+        if retry_after_s is not None:
+            headers["Retry-After"] = str(retry_after_s)
+        self._behaviours[model_id] = lambda request: httpx.Response(429, headers=headers, json=body)
+
+    def hang(self, model_id: str) -> None:
+        self._behaviours[model_id] = self._time_out
+
+    def omit_header(self, model_id: str, text: str) -> None:
+        self._behaviours[model_id] = _completion(text, "stop", {})
+
+    def server_error(self, model_id: str) -> None:
+        self._behaviours[model_id] = lambda request: httpx.Response(500, text="internal error")
+
+    def down(self) -> None:
+        self._down = True
+
+    @staticmethod
+    def _time_out(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("stand-in hangs", request=request)
