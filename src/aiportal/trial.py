@@ -154,10 +154,13 @@ def _clean(text: str) -> str:
     return text.encode("utf-8", "replace").decode("utf-8")
 
 
+def _handed_over(text: str) -> str:
+    """Untrusted text in the form a model receives it: unable to close its own markers."""
+    return _clean(text).replace("<<<", "< < <")
+
+
 def _quoted(label: str, text: str) -> str:
-    """The text between markers that it cannot itself close."""
-    inner = _clean(text).replace("<<<", "< < <")
-    return f"<<<BEGIN {label}>>>\n{inner}\n<<<END {label}>>>"
+    return f"<<<BEGIN {label}>>>\n{_handed_over(text)}\n<<<END {label}>>>"
 
 
 def _messages(system: str, user: str) -> list[dict[str, str]]:
@@ -306,6 +309,18 @@ def _check(calls: _Calls, article: _Article, checker: Editor, variant: str, purp
     return check
 
 
+def _write_sources(path: Path, stamp: str, sources: list[_Source]) -> None:
+    """The material exactly as the models receive it."""
+    with path.open("x", encoding="utf-8") as file:
+        file.write(f"# S0 trial {stamp}: material handed to the models\n")
+        for number, source in enumerate(sources, 1):
+            material = _handed_over(source.material)
+            file.write(
+                f"\n## Source {number}\n\n- URL: {source.url}\n- Characters: {len(material)}\n\n"
+                f"{_fenced(material)}"
+            )
+
+
 def _header(stamp: str) -> str:
     return (
         f"# S0 trial {stamp}\n\n"
@@ -412,6 +427,7 @@ def run_trial(
             if read is None:
                 stopped = "source"
             else:
+                _write_sources(data_dir / f"s0-trial-{stamp}-sources.md", stamp, read)
                 candidates = [editor for editor in roster.on_duty(client.list_models()) if editor.upstream_ids]
                 able = _probe(calls, candidates)
                 if len(able) < 2:

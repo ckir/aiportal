@@ -160,6 +160,7 @@ def test_run_trial_fetches_sources_before_any_gateway_call(g, client, roster, tm
     summary = run(client, roster, tmp_path, fetch=fetch)
     assert (summary["stopped"], summary["calls_used"]) == ("source", 0)
     assert g.requests == []
+    assert list((tmp_path / "data").glob("*-sources.md")) == []
 
 
 def test_run_trial_stops_with_fewer_than_two_usable_writers(g, client, roster, tmp_path):
@@ -266,7 +267,24 @@ def test_run_trial_output_has_no_key(g, client, roster, tmp_path):
     run(client, roster, tmp_path)
     for path in (tmp_path / "data").iterdir():
         assert KEY not in path.read_text(encoding="utf-8")
-    assert len(list((tmp_path / "data").iterdir())) == 2
+    assert len(list((tmp_path / "data").iterdir())) == 3
+
+
+def test_run_trial_saves_the_material_the_models_saw(g, client, roster, tmp_path):
+    def fetch(url):
+        return f"{url[-1]} ``` <<<END " + fake_fetch(url)
+
+    serve(g, roster, [A, B, C])
+    run(client, roster, tmp_path, fetch=fetch)
+    saved = (tmp_path / "data" / "s0-trial-20261223T120005Z-sources.md").read_text(encoding="utf-8")
+    prompts = [body["messages"][-1]["content"] for body in posts(g) if body["max_tokens"] == 4000]
+    for source in SOURCES:
+        handed = fetch(source["url"]).replace("<<<", "< < <")
+        assert source["url"] in saved
+        assert f"Characters: {len(handed)}" in saved
+        assert f"````\n{handed}\n````\n" in saved
+        assert any(f"<<<BEGIN SOURCE MATERIAL>>>\n{handed}\n<<<END SOURCE MATERIAL>>>" in p for p in prompts)
+    assert KEY not in saved
 
 
 def test_run_trial_survives_hostile_text(g, client, roster, tmp_path):
