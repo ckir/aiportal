@@ -213,11 +213,50 @@ def test_every_line_has_every_key_and_no_secrets(g, client, roster, tmp_path):
     assert answered["duration_s"] >= 0
     assert refused["outcome"] == "refused"
     assert refused["usable"] is False
-    assert refused["authorship"] is False
+    assert refused["authorship"] is None
     assert refused["status_code"] == 429
     assert refused["retry_at"] == "2026-12-23T12:00:30+00:00"
     assert not_ready["outcome"] == "not_ready"
+    assert not_ready["authorship"] is None
     assert down["gateway"] == "connect"
+    assert down["authorship"] is None
+
+
+@pytest.mark.parametrize("routed_via", ["host/some-other-model", None], ids=["another-model", "no-header"])
+def test_answer_not_from_the_editor_fails_authorship(g, client, roster, tmp_path, routed_via):
+    g.set_models(ready(roster))
+    if routed_via is None:
+        g.omit_header(roster.editors[0].id, "ready")
+    else:
+        g.answer(roster.editors[0].id, "ready", routed_via=routed_via)
+
+    line = tick(client, roster, tmp_path)
+
+    assert line["outcome"] == "answered"
+    assert line["authorship"] is False
+
+
+@pytest.mark.parametrize("outcome", ["timeout", "error", "unreachable"])
+def test_probe_without_an_answer_has_no_authorship(g, client, roster, tmp_path, monkeypatch, outcome):
+    g.set_models(ready(roster))
+    if outcome == "timeout":
+        g.hang(roster.editors[0].id)
+    elif outcome == "error":
+        g.server_error(roster.editors[0].id)
+    else:  # the gateway goes away between the model list and the probe
+        list_models = client.list_models
+
+        def list_then_go_down():
+            models = list_models()
+            g.down()
+            return models
+
+        monkeypatch.setattr(client, "list_models", list_then_go_down)
+
+    line = tick(client, roster, tmp_path)
+
+    assert line["outcome"] == outcome
+    assert line["authorship"] is None
 
 
 def test_report_lists_distinct_routed_via_and_survives_bad_lines(g, client, roster, tmp_path):

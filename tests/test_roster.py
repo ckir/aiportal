@@ -84,6 +84,14 @@ def test_malformed_roster_values_are_refused(tmp_path, key, toml_value):
         load_roster(path)
 
 
+def test_empty_editor_list_is_refused(tmp_path):
+    path = tmp_path / "roster.toml"
+    path.write_text("editor = []\n", encoding="utf-8")
+    with pytest.raises(RosterError) as raised:
+        load_roster(path)
+    assert str(path) in str(raised.value)
+
+
 @pytest.mark.parametrize("content", [None, "not = [valid toml"], ids=["missing", "invalid_toml"])
 def test_missing_or_invalid_roster_file_is_roster_error(tmp_path, content):
     path = tmp_path / "roster.toml"

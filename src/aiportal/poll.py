@@ -76,7 +76,8 @@ def _probe_next(client: GatewayClient, roster: Roster, state_path: Path, line: d
         finish_reason=attempt.finish_reason,
         status_code=attempt.status_code,
         routed_via=attempt.routed_via_raw,
-        authorship=authorship_ok(editor, attempt.routed_via),
+        # Only an answer has an author to check.
+        authorship=authorship_ok(editor, attempt.routed_via) if attempt.outcome == "answered" else None,
         fallback_trail=attempt.fallback_trail,
         retry_at=attempt.retry_at.isoformat() if attempt.retry_at else None,
         duration_s=attempt.duration_s,

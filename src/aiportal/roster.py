@@ -45,6 +45,8 @@ def load_roster(path: Path) -> Roster:
         raise RosterError(f"cannot load roster {path}: {error}") from error
     if not isinstance(tables, list):
         raise RosterError(f"roster {path}: no [[editor]] list")
+    if not tables:
+        raise RosterError(f"roster {path}: the [[editor]] list is empty")
     editors: list[Editor] = []
     for table in tables:
         if not isinstance(table, dict):
