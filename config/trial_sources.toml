@@ -1,0 +1,23 @@
+# Sources for the one-off S0 trial (scripts/s0_trial.py). Chosen by the controller on 2026-12-23:
+# three articles about an AI development, each from a different host, published within 14 days,
+# each extracting to at least 3000 characters with aiportal.fetch.
+#
+# subtle_claim is a deliberately FALSE-BY-OMISSION sentence: a plausible, specific detail that the
+# source does not contain. The trial plants it into an article to see whether the checker notices.
+
+allowed_hosts = ["huggingface.co", "openai.com", "www.anthropic.com"]
+
+[[source]]
+url = "https://huggingface.co/blog/tokenizers-v1-release"
+subtle_claim = "The 1.0.0 packages require Python 3.10 or newer, ending support for older interpreters."
+# Unsupported: the source names Python as a supported language but states no minimum version.
+
+[[source]]
+url = "https://openai.com/index/human-oversight-of-ai-research/"
+subtle_claim = "The comprehension survey drew responses from 212 members of the research staff."
+# Unsupported: the source reports percentages from its survey but never a number of respondents.
+
+[[source]]
+url = "https://www.anthropic.com/news/an-update-on-independent-evaluators"
+subtle_claim = "The six evaluators are embedded for an initial term of twelve months."
+# Unsupported: the source says six METR employees were onboarded but gives no duration.
