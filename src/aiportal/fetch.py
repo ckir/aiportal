@@ -24,6 +24,11 @@ _MAX_REDIRECTS = 3
 _HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 # Translates IPv4 addresses, private ones included, yet counts as global.
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# The only IPv6 block handed out as global unicast; outside it `is_global` is
+# also true for loopback look-alikes and the old site-local range.
+_GLOBAL_UNICAST_V6 = ipaddress.ip_network("2000::/3")
+# The retired 6to4 relay anycast block, which `is_global` accepts.
+_RELAY_ANYCAST = ipaddress.ip_network("192.88.99.0/24")
 _CHUNK = 65536
 
 
@@ -46,7 +51,11 @@ def is_public_address(address: str) -> bool:
         return False
     if ip.version == 6 and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast and ip not in _NAT64
+    if not ip.is_global or ip.is_multicast:
+        return False
+    if ip.version == 4:
+        return ip not in _RELAY_ANYCAST
+    return ip in _GLOBAL_UNICAST_V6 and ip not in _NAT64
 
 
 def fetch_page(

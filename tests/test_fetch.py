@@ -74,7 +74,9 @@ def refusal(server, url=None, **overrides):
 
 
 @pytest.mark.parametrize("addr", ["127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "240.0.0.1",
-                                  "0.0.0.0", "::1", "fc00::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1", "not-an-address"])
+                                  "0.0.0.0", "::1", "fc00::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1", "not-an-address",
+                                  "::127.0.0.1", "::ffff:0:127.0.0.1", "fec0::1", "192.88.99.1", "2002:7f00:1::1",
+                                  "2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001:db8::1", "ff02::1"])
 def test_non_global_addresses_are_not_public(addr): assert not is_public_address(addr)
 
 
@@ -160,8 +162,10 @@ def test_gzip_body_is_inflated_and_bounded(server):
     headers = {**HTML, "Content-Encoding": "gzip"}
     server.reply = lambda h: send(h, headers=headers, body=gzip.compress(b"<p>small</p>"))
     assert fetch(server).html == "<p>small</p>"
-    server.reply = lambda h: send(h, headers=headers, body=gzip.compress(bytes(1_000_000)))
-    assert refusal(server, max_bytes=1000) == "too_large"
+    bomb = gzip.compress(bytes(1_000_000))
+    assert len(bomb) < 5000  # only the inflate bound can refuse it
+    server.reply = lambda h: send(h, headers=headers, body=bomb)
+    assert refusal(server, max_bytes=5000) == "too_large"
 
 
 def test_not_html(server):
