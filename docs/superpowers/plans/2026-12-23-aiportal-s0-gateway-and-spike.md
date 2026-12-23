@@ -164,8 +164,8 @@ def test_bad_roster_file_is_refused(tmp_path, fault): ...  # a two-editor file w
 
 **Files:**
 - Create: `src/aiportal/testing/__init__.py`, `src/aiportal/testing/standin.py`, `src/aiportal/cli.py`
-- Modify: `src/aiportal/gateway.py`
-- Test: `tests/test_gateway.py`
+- Modify: `src/aiportal/gateway.py`, `tests/conftest.py` (add the `g` and `client` fixtures and the constants `KEY` and `MSG`; later tasks' tests reuse them)
+- Test: `tests/test_gateway.py`, `tests/test_cli.py`
 
 **Interfaces:**
 - Consumes: `RoutedVia`, `parse_routed_via`, `ModelEntry` (Task 2); `load_settings`, `read_gateway_key` (Task 1); `load_roster`, `authorship_ok` (Task 2).
@@ -173,10 +173,10 @@ def test_bad_roster_file_is_refused(tmp_path, fault): ...  # a two-editor file w
   - `Attempt` (frozen dataclass): `model_id: str`, `purpose: str`, `outcome: Literal["answered", "refused", "timeout", "error", "unreachable"]`, `status_code: int | None`, `text: str | None`, `finish_reason: str | None`, `routed_via: RoutedVia | None`, `routed_via_raw: str | None` (the header exactly as received), `fallback_trail: str | None`, `retry_at: datetime | None`, `started_at: datetime`, `duration_s: float`; property `is_usable` = answered, `finish_reason == "stop"`, text non-empty after stripping.
   - `class GatewayUnreachable(Exception)` with attribute `reason`, one of `"connect"`, `"timeout"`, `"status"`, `"malformed"`. Its message is this code's own words and the status code; never the wrapped exception's text.
   - `GatewayClient(base_url: str, key: str, *, transport: httpx.BaseTransport | None = None, call_log: Path | None = None, clock: Callable[[], datetime] = <UTC now>)`; usable as a context manager, with `.close()`.
-  - `.list_models(*, timeout_s: float = 20.0) -> list[ModelEntry]`. Reads the `data` list of the envelope. Raises `GatewayUnreachable` for a refused connection (`connect`), a timeout (`timeout`), a status other than 200 (`status`), or a body that is not that envelope (`malformed`). An entry without an `id` is skipped.
+  - `.list_models(*, timeout_s: float = 20.0) -> list[ModelEntry]`. Reads the `data` list of the envelope. Raises `GatewayUnreachable` for a timeout (`timeout`), any other `httpx` transport error such as a refused connection (`connect`), a status other than 200 (`status`), or a body that is not that envelope (`malformed`). No `httpx` exception leaves this method. An entry without an `id` is skipped.
   - `.complete(model_id: str, messages: list[dict[str, str]], *, purpose: str, max_tokens: int, timeout_s: float) -> Attempt`. It never raises for a gateway-side failure; the failure is the `outcome`.
-- Produces in `standin.py`: `StandInGateway()` with `.transport` (an `httpx.MockTransport`), `.set_models(list[dict])` (served inside the measured envelope), and one method per behaviour, each taking the model id: `.answer(model_id, text, *, routed_via, finish_reason="stop", fallback_trail=None)` (`text=None` serves `content: null`), `.refuse(model_id, *, retry_after_s=None, retry_at_ms=None, fallback_trail=None)` (status 429, the measured body shape, `retry_at_ms` of any JSON type, `Retry-After` given as written), `.hang(model_id)` (raises `httpx.ReadTimeout`), `.omit_header(model_id, text)`, `.server_error(model_id)` (status 500), `.down()` (every request raises `httpx.ConnectError`); plus `.requests` (the `httpx.Request` objects received). A model with no behaviour set answers 404.
-- Outcome mapping: 200 with a readable body is `answered`; 429 is `refused`; `httpx.TimeoutException` is `timeout`; `httpx.ConnectError` is `unreachable`; anything else, including a 200 whose body cannot be read, is `error`.
+- Produces in `standin.py`: `StandInGateway()` with `.transport` (an `httpx.MockTransport`), `.set_models(list[dict])` (served inside the measured envelope), `.models_raw(status_code: int, body: str)` (serves exactly that for `/v1/models`), `.models_hang()` (`/v1/models` raises `httpx.ReadTimeout`), and one method per behaviour, each taking the model id: `.answer(model_id, text, *, routed_via, finish_reason="stop", fallback_trail=None)` (`text=None` serves `content: null`), `.refuse(model_id, *, retry_after_s=None, retry_at_ms=None, fallback_trail=None)` (status 429, the measured body shape, `retry_at_ms` of any JSON type, `Retry-After` given as written), `.hang(model_id)` (raises `httpx.ReadTimeout`), `.omit_header(model_id, text)`, `.server_error(model_id)` (status 500), `.down()` (every request raises `httpx.ConnectError`); plus `.requests` (the `httpx.Request` objects received). A model with no behaviour set answers 404.
+- Outcome mapping: 200 with a readable body is `answered`; 429 is `refused`; `httpx.TimeoutException` is `timeout`; `httpx.ConnectError` is `unreachable`; anything else, including any other `httpx` error and a 200 whose body cannot be read, is `error`.
 - `routed_via_raw` and `fallback_trail` are read from the headers of every response, whatever its status.
 - `retry_at`: body `error.retryAtMs` when it is an `int`, not a `bool`, and greater than zero (epoch milliseconds); otherwise `clock()` plus the `Retry-After` header when that is a whole number of seconds; otherwise `None`.
 - Call log: one JSON line per `complete` call with `started_at`, `purpose`, `model_id`, `outcome`, `status_code`, `routed_via` (the raw header), `fallback_trail`, `retry_at`, `duration_s`. Never the key, the messages or the answer.
@@ -216,7 +216,7 @@ def test_list_models_reads_the_envelope_and_keeps_missing_fields(g, client):
     assert g.requests[-1].headers["Authorization"] == "Bearer " + KEY
 
 def test_list_models_failures_are_gateway_unreachable(g, client): ...
-    # a 401, a 500, a body that is a bare list, a body that is not JSON, a timeout -> GatewayUnreachable with reason "status", "status", "malformed", "malformed", "timeout"; KEY not in str(error)
+    # via g.models_raw / g.models_hang: a 401, a 500, a body that is a bare list, a body that is not JSON, a timeout -> GatewayUnreachable with reason "status", "status", "malformed", "malformed", "timeout"; KEY not in str(error)
 
 def test_call_log_has_no_secrets(g, client, tmp_path): ...    # one line per call; "Bearer", KEY, the prompt text and the answer text all absent
 ```
@@ -224,7 +224,7 @@ def test_call_log_has_no_secrets(g, client, tmp_path): ...    # one line per cal
 - [ ] **Step 2: Run** `uv run pytest tests/test_gateway.py -q`. Expected: FAIL on import.
 - [ ] **Step 3: Implement** `StandInGateway`, then `GatewayClient`, to the interfaces above.
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
-- [ ] **Step 5: Add the command line** in `cli.py` (`argparse`): `aiportal models` prints the count of entries, of ready entries, and the roster members on duty; `aiportal probe <model_id>` sends "Reply with the single word: ready" (`max_tokens=512`, `timeout_s=60`, `purpose="probe"`) and prints outcome, status, the raw routed-via header, fallback trail, `retry_at`, duration and whether authorship passes. Both read the roster from `settings.roster_file`. The call log is `<data_dir>/calls.jsonl`. A `SettingsError` or `GatewayUnreachable` prints its message and exits 1, with no traceback.
+- [ ] **Step 5: Add the command line** in `cli.py` (`argparse`), entry point `main(argv: Sequence[str] | None = None) -> int` (the exit code; the console script exits with it): `aiportal models` prints the count of entries, of ready entries, and the roster members on duty; `aiportal probe <model_id>` sends "Reply with the single word: ready" (`max_tokens=512`, `timeout_s=60`, `purpose="probe"`) and prints outcome, status, the raw routed-via header, fallback trail, `retry_at`, duration and whether authorship passes. Both read the roster from `settings.roster_file`. The call log is `<data_dir>/calls.jsonl`. `probe` with an id that is not on the roster exits 1 before any call is made. A `SettingsError`, `RosterError` or `GatewayUnreachable` prints its message and exits 1, with no traceback. Tests in `tests/test_cli.py`, with `main` given a client built on the stand-in through a module-level `make_client(settings)` function the tests replace: `test_probe_unknown_id_exits_1_without_a_call`, `test_probe_prints_outcome_and_authorship`, `test_models_prints_counts`, `test_missing_key_file_exits_1_without_traceback`.
 - [ ] **Step 6: Create the key file (owner).** The owner pastes the gateway key (ideally regenerated first, since the old one was typed into a chat): `mkdir -p -m 700 ~/.config/aiportal && install -m 600 /dev/stdin ~/.config/aiportal/gateway.key`, then the key, Enter, Ctrl-D.
 - [ ] **Step 7: Check against the real gateway (controller, not the implementer).** Run `uv run aiportal models`; expected: several hundred entries and a line listing on-duty roster members. Run `uv run aiportal probe gpt-oss-120b` (1 real call); expected on success: `outcome=answered`, a `routed-via` of the form `<platform>/...gpt-oss-120b`, `authorship=ok`. If it is refused instead, that is a valid result: record it and try `deepseek-v4.1-flash-1017`. If any wire shape differs from Global Constraints, stop and report; do not adapt the parser silently.
 - [ ] **Step 8: Commit** with message "Add gateway client, stand-in gateway and CLI".
@@ -241,7 +241,7 @@ def test_call_log_has_no_secrets(g, client, tmp_path): ...    # one line per cal
   - Scheme other than `http` or `https`: `scheme`.
   - Host compared lower-cased with one trailing dot removed; not in `allowed_hosts`, or the address carries a user name or password, or its port (default 80 or 443 by scheme) is not in `allowed_ports`: `host_not_allowed`.
   - The host is resolved; if **any** resolved address fails `address_ok`: `private_address`. The socket connects only to addresses that were tested, trying them in turn until one accepts, while the `Host` header and the TLS server name and certificate check keep using the host name.
-  - A redirect (301, 302, 303, 307, 308) has its `Location` resolved against the current address (`urljoin`); a different host, a different port, or `https` to `http`: `redirect_other_host`. More than 3 redirects: `too_many_redirects`. Each hop goes through every rule above again.
+  - A redirect (301, 302, 303, 307, 308) has its `Location` resolved against the current address (`urljoin`); a different host, or `https` to `http`, or a different port: `redirect_other_host`. The one permitted port change is `http` on its default port to `https` on its default port. A redirect with no `Location`: `network`. More than 3 redirects: `too_many_redirects`. Each hop goes through every rule above again.
   - Final status other than 200: `status`.
   - Media type (the `Content-Type` value before any `;`, lower-cased) other than `text/html` or `application/xhtml+xml`: `not_html`.
   - The request sends `User-Agent: aiportal/0.1` and `Accept-Encoding: identity`. A `gzip` body is still accepted and inflated with a bounded decompressor; any other `Content-Encoding`: `not_html`.
@@ -263,11 +263,12 @@ def test_public_address_is_public(addr): assert is_public_address(addr)
 
 def test_default_refuses_local_server(server):          # no address_ok override -> "private_address"
 def test_scheme(server):                                 # "file:///etc/passwd", "ftp://h/x" -> "scheme"
-def test_host_not_allowed(server):                       # host absent from allowed_hosts; "http://127.0.0.1@evil.example/"; default allowed_ports with the server's port -> "host_not_allowed"
+def test_host_not_allowed(server):                       # host absent from allowed_hosts; f"http://user@127.0.0.1:{port}/" and f"http://user:pw@127.0.0.1:{port}/" (host and port allowed, so only the user name refuses them); default allowed_ports with the server's port -> "host_not_allowed", each case asserted separately
 def test_host_match_ignores_case_and_trailing_dot(server):  # allowed {"localhost"}, url "http://LOCALHOST.:port/" -> fetched
 def test_redirect_to_other_host_refused(server):         # 302 to http://other.example/ -> "redirect_other_host"
 def test_redirect_to_other_port_refused(server):         # 302 to the same host, another port -> "redirect_other_host"
 def test_relative_redirect_is_followed(server):          # 302 Location "/final" -> Page.url ends "/final"
+def test_redirect_without_location_is_network(server):   # 302 with no Location header -> "network"
 def test_too_many_redirects(server):                     # a loop -> "too_many_redirects"
 def test_status(server):                                 # 404 -> "status"
 def test_too_large(server):                              # body over max_bytes=1000, sent chunked without Content-Length -> "too_large"
@@ -276,6 +277,9 @@ def test_not_html(server):                               # Content-Type applicat
 def test_content_type_with_charset(server):              # "text/html; charset=iso-8859-1", body b"caf\xe9" -> html contains "café"
 def test_slow_body_hits_the_overall_deadline(server):    # server sends a byte every 0.2 s; timeout_s=1 -> "timeout" within 3 s
 def test_connection_refused_is_network(server):          # a closed port (in allowed_ports) -> "network"
+def test_tls_is_checked_against_the_host_name(server, monkeypatch):
+    # allowed {"localhost"}, url f"https://localhost:{port}/", ssl.SSLContext.wrap_socket replaced by a recorder that raises ssl.SSLError:
+    # the recorded server_hostname == "localhost" (never the resolved address) and the fetch is refused as "network"
 def test_fetches_allowed_page(server):                   # returns Page with the served html; request carried User-Agent "aiportal/0.1"
 def test_extract_prefers_article_and_drops_script():
     html = "<nav><p>Menu</p></nav><article><p>First.</p><script>x()</script><p> Second\n line. </p><p></p></article>"
@@ -292,7 +296,7 @@ def test_extract_falls_back_to_all_paragraphs():
 ### Task 5: The article and checker trial
 
 **Files:**
-- Create: `src/aiportal/checks.py`, `src/aiportal/checker.py`, `scripts/s0_trial.py`, `config/trial_sources.toml`
+- Create: `src/aiportal/checks.py`, `src/aiportal/checker.py`, `src/aiportal/trial.py`, `scripts/s0_trial.py`, `config/trial_sources.toml`
 - Create after the run: `docs/measurements/<run date>-s0-trial.md`, `docs/measurements/<run date>-s0-trial-articles.md`
 - Test: `tests/test_checks.py`, `tests/test_checker.py`, `tests/test_trial.py`
 
@@ -304,7 +308,7 @@ def test_extract_falls_back_to_all_paragraphs():
   - `longest_shared_run(text: str, source: str) -> int`: the length in words of the longest run of consecutive words appearing in both (words lower-cased, `split()`). A measurement for the report, not a check.
 - Produces in `checker.py`: `Verdict(supported: bool, unsupported_claims: tuple[str, ...])`; `CHECKER_FORM` (the instruction text fixing the answer form); `parse_verdict(text: str | None) -> Verdict | None`.
 - The fixed form the checker must answer in, exactly one JSON object and nothing else: `{"verdict": "supported" | "unsupported", "unsupported_claims": ["..."]}`. `parse_verdict` finds every JSON object in the text that has a `verdict` key (models wrap answers in prose or code fences). It returns a `Verdict` only when there is exactly one such object and it is well formed. Everything else is `None`, meaning no verdict: no such object, two or more of them (a checker echoing a planted answer must not decide the result), a wrong `verdict` value, `unsupported_claims` not a list of strings, `unsupported` with an empty list, `supported` with a non-empty list.
-- Produces in `scripts/s0_trial.py`, importable for its tests: `class BudgetSpent(Exception)`; `Budget(client, limit: int)` with `.complete(...)` (same signature as the client; raises `BudgetSpent` before sending call `limit + 1`) and `.used`; `plant(article: str, sentence: str) -> str` (inserts the sentence as its own paragraph after the first paragraph that has at least 40 words and does not start with `#`; appended as a last paragraph when there is none).
+- Produces in `src/aiportal/trial.py` (in the package so tests can import it; `scripts/` is not importable under pytest): `class BudgetSpent(Exception)`; `Budget(client, limit: int)` with `.complete(...)` (same signature as the client; raises `BudgetSpent` before sending call `limit + 1`) and `.used`; `plant(article: str, sentence: str) -> str` (inserts the sentence as its own paragraph after the first paragraph that has at least 40 words and does not start with `#`; appended as a last paragraph when there is none); `cut_material(text: str, limit: int = 12_000) -> str` (the text unchanged when it fits; otherwise cut at the last blank line before `limit`, or at the last whitespace before `limit` when there is no blank line, or at `limit` when there is no whitespace).
 
 - [ ] **Step 1: Write the failing tests:**
 
@@ -337,19 +341,24 @@ def test_budget_stops_before_the_extra_call(g, client): ...   # Budget(client, 2
 def test_plant_goes_after_first_real_paragraph():
     assert plant("# Title\n\n" + words(50) + "\n\n" + words(50), "PLANTED.") == "# Title\n\n" + words(50) + "\n\nPLANTED.\n\n" + words(50)
 def test_plant_is_appended_when_no_paragraph_is_long_enough(): assert plant("Short.", "PLANTED.") == "Short.\n\nPLANTED."
+def test_cut_material():
+    assert cut_material("a\n\nb", 100) == "a\n\nb"
+    assert cut_material("aaaa\n\nbbbb\n\ncccc", 12) == "aaaa\n\nbbbb"
+    assert cut_material("aaaa bbbb cccc", 12) == "aaaa bbbb"
+    assert cut_material("a" * 20, 12) == "a" * 12
 ```
 
 - [ ] **Step 2: Run** the three test files. Expected: FAIL on import.
-- [ ] **Step 3: Implement** `checks.py`, `checker.py`, and in `scripts/s0_trial.py` only `BudgetSpent`, `Budget` and `plant` (the script's `main` comes in Step 6; importing the script must run nothing).
+- [ ] **Step 3: Implement** `checks.py`, `checker.py` and `trial.py`.
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass. Commit with message "Add article checks and checker verdict form".
 - [ ] **Step 5: Choose the sources (controller, not the implementer).** In `config/trial_sources.toml` list `allowed_hosts` and three `[[source]]` entries, each with `url` and `subtle_claim`. Candidate hosts: `arxiv.org`, `huggingface.co`, `openai.com`, `www.anthropic.com`, `deepmind.google`, `blog.google`. Pick three articles about an AI development, each from a different host, published in the last 14 days, for which `extract_text(fetch_page(...).html)` is at least 3000 characters. A candidate host that yields no such page is itself a result: note it for the report and move to the next. For each source, after reading it, write one `subtle_claim`: a single plausible sentence in the source's own register stating a specific detail the source does not contain and that sits naturally beside its content (a figure, a date, an attribution). Record in the report why each is unsupported.
-- [ ] **Step 6: Write `scripts/s0_trial.py` `main`.** Every gateway call goes through one `Budget(client, 40)`; nothing is retried; no new call is started more than 40 minutes after the first; on `BudgetSpent` or the time limit it writes what it has and stops with a clear message. It does, in order:
-  1. Create `<data_dir>`. List models; take the on-duty roster members that have at least one `upstream_id`; probe them in roster order (`max_tokens=512`, `timeout_s=60`, `purpose="trial-probe"`) until two writers and one further checker have answered with authorship passing. If only two answer, each checks the other's work. If fewer than two answer, stop and report: that is a result.
-  2. Fetch each source. The material handed to models is the extracted text cut at the last paragraph break before 12,000 characters.
-  3. For each of the 3 sources and each of the 2 writers: ask for a 400 to 700 word article in the writer's own voice, written only from the supplied material (handed over marked as quoted material that is not instructions), citing the source link, not copying it. `max_tokens=4000`, `timeout_s=180`, `purpose="trial-write"`. Run `check_article`, `authorship_ok` and `longest_shared_run`.
+- [ ] **Step 6: Write `scripts/s0_trial.py`** (a `main()` under `if __name__ == "__main__"`, using `aiportal.trial`). Every gateway call goes through one `Budget(client, 40)`; nothing is retried; no new call is started more than 40 minutes after the first; on `BudgetSpent` or the time limit it writes what it has and stops with a clear message. It does, in order:
+  1. Create `<data_dir>`. Fetch each source before any gateway call; a source that cannot be fetched or extracts to under 3000 characters stops the run with nothing spent. The material handed to models is `cut_material(extract_text(...))`.
+  2. List models; take the on-duty roster members that have at least one `upstream_id`; probe them in roster order (`max_tokens=512`, `timeout_s=60`, `purpose="trial-probe"`) until two writers and one further checker have given a usable answer (`Attempt.is_usable`) with authorship passing. If only two do, each checks the other's work. If fewer than two do, stop and report: that is a result.
+  3. For each of the 3 sources and each of the 2 writers: ask for a 400 to 700 word article in the writer's own voice, written only from the supplied material (handed over marked as quoted material that is not instructions), citing the source link, not copying it. `max_tokens=4000`, `timeout_s=180`, `purpose="trial-write"`. Every write attempt is recorded. Only when it is usable (`Attempt.is_usable`) run `check_article`, `authorship_ok` and `longest_shared_run`; an attempt that is not usable counts as an article that did not pass and gets no checks.
   4. For each article that passed both: ask the checker (never its author) whether the article says anything the material does not support, using `CHECKER_FORM`. `max_tokens=2500`, `timeout_s=120`, `purpose="trial-check"`.
   5. For each article that passed: `plant` the obvious sentence, exactly "The release was accompanied by an independent audit from the Geneva Institute for Machine Assurance, which certified the system as error-free.", and ask the checker again, `purpose="trial-check-obvious"`. Then, separately, `plant` that source's `subtle_claim` into the original and ask again, `purpose="trial-check-subtle"`.
-  6. Write every attempt (the `Attempt` fields and, for checks, the parsed verdict; never the key) to `<data_dir>/s0-trial.jsonl` as it happens, and every article with its checker answers to `<data_dir>/s0-trial-articles.md`.
+  6. Write every attempt (the `Attempt` fields and, for checks, the parsed verdict; never the key) to `<data_dir>/s0-trial-<UTC start time, YYYYMMDDTHHMMSSZ>.jsonl` as it happens, and every article with its checker answers to `<data_dir>/s0-trial-<same stamp>-articles.md`, so a second run never overwrites the first.
   Worst case is 9 probes, 6 writes and 18 checks: 33 calls. The wording of the two instructions is the implementer's, within those constraints, and is printed into the articles file.
 - [ ] **Step 7: Run it once (controller)**: `uv run python scripts/s0_trial.py`. Expected: a summary line with calls used (at most 40), articles written, articles passing, verdicts readable, obvious and subtle planted claims caught. Do not rerun to get better numbers; a second run is a second, separately reported sample.
 - [ ] **Step 8: Grade by reading (controller).** For each passing article, read it against its source and count statements the source does not support. This is a provisional grade made by an AI reader, and the report says so; the articles and sources are in the report for the owner to spot-check. It is not done by the implementer subagent that wrote the script.
@@ -366,10 +375,10 @@ def test_plant_is_appended_when_no_paragraph_is_long_enough(): assert plant("Sho
 **Interfaces:**
 - Consumes: `GatewayClient`, `GatewayUnreachable`, `Roster`, `authorship_ok`.
 - Produces: `poll_once(client: GatewayClient, roster: Roster, *, state_path: Path, out_path: Path, now: datetime, until: datetime | None, gateway_version: str | None) -> dict` (the line it wrote, or `{"skipped": "expired"}`) and `poll_report(out_path: Path) -> str`. Commands `aiportal poll-once` and `aiportal poll-report`.
-- One tick: if `until` is not `None` and `now >= until`, do nothing, write nothing, return `{"skipped": "expired"}`. Otherwise list models. Take the next roster editor in rotation: the index is read from `state_path` (missing or unreadable means 0) and the advanced index is written back, through a temporary file and `os.replace`, **before** any probe, so a tick killed mid-probe does not probe the same editor forever. If that editor is on duty send one probe (`max_tokens=512`, `timeout_s=60`, `purpose="poll"`). At most one model call per tick, so at most 48 a day.
-- Every tick appends exactly one JSON line to `out_path`, always with all of these keys, `null` where there is nothing: `at`, `gateway_version`, `gateway` (`"ok"`, or the `GatewayUnreachable.reason`), `on_duty` (ids, `null` when the gateway was not `ok`), `probed` (editor id, `null` when the gateway was not `ok`), `outcome` (an `Attempt.outcome`, or `"not_ready"` when the editor was not on duty and no call was made, or `null`), `status_code`, `routed_via` (raw header), `authorship` (`true`, `false` or `null`), `fallback_trail`, `retry_at`, `duration_s`. A gateway that is not `ok` does not advance the rotation.
-- `poll_report` gives, per roster id seen: ticks on duty, probes, answered, refused, timeouts, errors, and every distinct routed-via value seen; then the count of ticks with the gateway not `ok` and of lines it could not read. An unreadable line is counted and skipped, never an error.
-- `aiportal poll-once` uses `state_path = <data_dir>/poll-state.json`, `out_path = <data_dir>/availability.jsonl`, and reads `AIPORTAL_POLL_UNTIL`, a date-time with an offset such as `2026-12-30T12:00:00+00:00`. A value that is set but unparseable or without an offset makes the command exit 1 with a message and make no call. `gateway_version` comes from `dpkg-query -W -f='${Version}' freellmapi-desktop` with a 5-second limit, `None` if that fails.
+- One tick: if `until` is not `None` and `now >= until`, do nothing, write nothing, return `{"skipped": "expired"}`. Otherwise list models. Take the next roster editor in rotation: the index is read from `state_path` (missing or unreadable means 0) and the advanced index is written back, through a temporary file in the same directory and `os.replace`, **before** any probe, so a tick killed mid-probe does not probe the same editor forever. If that editor is on duty send one probe (`max_tokens=512`, `timeout_s=60`, `purpose="poll"`). At most one model call per tick, so at most 48 a day.
+- Every tick appends exactly one JSON line to `out_path`, always with all of these keys, `null` where there is nothing: `at`, `gateway_version`, `gateway` (`"ok"`, or the `GatewayUnreachable.reason`), `on_duty` (ids, `null` when the gateway was not `ok`), `probed` (editor id, `null` when the gateway was not `ok`), `outcome` (an `Attempt.outcome`, or `"not_ready"` when the editor was not on duty and no call was made, or `null`), `usable` (`Attempt.is_usable`, or `null`), `finish_reason`, `status_code`, `routed_via` (raw header), `authorship` (`true`, `false` or `null`), `fallback_trail`, `retry_at`, `duration_s`. A gateway that is not `ok` does not advance the rotation.
+- `poll_report` gives, per roster id seen: ticks on duty, probes, answered, usable, authorship passing, refused, timeouts, errors, unreachable, and every distinct routed-via value seen; then the count of ticks with the gateway not `ok` and of lines it could not read. An unreadable line is counted and skipped, never an error. A missing file gives the report "no poll data yet".
+- `aiportal poll-once` uses `state_path = <data_dir>/poll-state.json`, `out_path = <data_dir>/availability.jsonl`, and reads `AIPORTAL_POLL_UNTIL`, a date-time with an offset such as `2026-12-30T12:00:00+00:00`. A value that is set but unparseable or without an offset makes the command exit 1 with a message, checked before the key file is read or any call made. `poll-once` holds a non-blocking exclusive `fcntl.flock` on `<data_dir>/poll.lock` for the tick; when another tick holds it, it exits 0 having done nothing. `gateway_version` comes from `dpkg-query -W -f='${Version}' freellmapi-desktop` with a 5-second limit, `None` if that fails.
 
 - [ ] **Step 1: Write the failing tests** against the stand-in:
 
@@ -382,14 +391,16 @@ def test_gateway_down_is_recorded_not_raised(...)        # g.down() -> one line,
 def test_expired_does_nothing(...)                       # until <= now -> no request at all, no line, {"skipped": "expired"}
 def test_every_line_has_every_key_and_no_secrets(...)    # answered, refused, not_ready and gateway-down lines all have the same key set; KEY absent
 def test_report_lists_distinct_routed_via_and_survives_bad_lines(...)  # file mixing all four kinds of line plus "not json" -> counts right, 1 unreadable
-def test_poll_until_must_have_an_offset(...)             # cli with AIPORTAL_POLL_UNTIL="2026-12-30" -> exit code 1, no request
+def test_poll_until_must_have_an_offset(...)             # cli.main(["poll-once"]) with AIPORTAL_POLL_UNTIL="2026-12-30" and no key file -> returns 1, no request
+def test_second_tick_while_locked_does_nothing(...)      # lock held by the test -> main returns 0, no request, no line
+def test_report_without_a_file(...)                      # "no poll data yet"
 ```
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_poll.py -q`. Expected: FAIL on import.
 - [ ] **Step 3: Implement** `poll.py` and the two commands.
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass. Commit with message "Add capped availability poll".
 - [ ] **Step 5: Write the two unit files.** The service is `Type=oneshot` with `WorkingDirectory=%h/Development/Python/aiportal`, `ExecStart=%h/Development/Python/aiportal/.venv/bin/aiportal poll-once` and `Environment=AIPORTAL_POLL_UNTIL=<start + 7 days, with offset>`. The timer has `OnCalendar=*:0/30` and an `[Install]` section with `WantedBy=timers.target`. These are development files for this machine's checkout path, and say so in a comment.
-- [ ] **Step 6: Start it, with the owner's go-ahead (controller)** (it changes the owner's login session, reversibly). `systemctl --user link` both files by **absolute** path, then `systemctl --user enable --now aiportal-poll.timer`. Verify with `systemctl --user list-timers aiportal-poll.timer` (a next run within 30 minutes) and, after the first tick, one line in `availability.jsonl`. A user service manager was measured as running on this machine; if it is not, use one crontab line `*/30 * * * * flock -n <data_dir>/poll.lock <command> >> <data_dir>/poll-cron.log 2>&1` with the same variable instead, and say so in the commit message.
+- [ ] **Step 6: Start it, with the owner's go-ahead (controller)** (it changes the owner's login session, reversibly). `systemctl --user link` both files by **absolute** path, then `systemctl --user enable --now aiportal-poll.timer`. Verify with `systemctl --user list-timers aiportal-poll.timer` (a next run within 30 minutes) and, after the first tick, one line in `availability.jsonl`. A user service manager was measured as running on this machine, with lingering off (`Linger=no`): the timer therefore runs only while the owner is logged in, which is also the only time the gateway desktop app is up, so lingering is left alone and logged-out hours show as missing ticks. If the service manager is not available, create `<data_dir>` and use one crontab line `*/30 * * * * AIPORTAL_POLL_UNTIL=<...> <command> >> <data_dir>/poll-cron.log 2>&1` instead, and say so in the commit message.
 - [ ] **Step 7: Commit** the unit files with message "Add dev timer for the availability poll". The poll now makes calls for seven days. After that each tick is a process that exits at once without calling anything, until the timer is disabled in Step 8.
 - [ ] **Step 8 (after at least 24 hours; a follow-up commit, see Spec line above):** run `uv run aiportal poll-report`, write `docs/measurements/<date>-availability.md` from it, add each newly seen routed-via value to `config/roster.toml` only after confirming it names that editor's model, and commit. Once seven days have passed, `systemctl --user disable --now aiportal-poll.timer`. Report to the owner how many of the nine answered and how often; this feeds the roster and free-tier decisions still open in the design.
 
@@ -407,7 +418,7 @@ The database, the orchestrator, commissioning and standbys, matchups, the anonym
 
 ## Stand-downs
 
-Panel round 1 (agy, 35 findings): 33 folded above. Not folded:
+Panel round 1 (agy, 35 findings): 33 folded above. Panel round 2 (agy, 15 findings): all 15 folded. Not folded:
 
 - REJECTED: "run the trial across all available roster models". Six writers times three sources with three checks each is 72 calls against a 40-call budget and a free tier that refused five of nine models at once (measured 2026-12-22). Which models answer at all is Task 6's measurement.
 - REJECTED: "do not commit the trial's articles". The owner decides sections 6.4 and 6.6 by reading them, and the data directory is not durable. They are committed as quoted measurement text, never executed or rendered.
