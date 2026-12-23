@@ -99,3 +99,17 @@ def test_unwritable_data_dir_exits_1_without_traceback(monkeypatch, g, tmp_path,
     assert KEY not in captured.err
     assert captured.out == ""
     assert g.requests == []
+
+
+def test_probe_without_an_answer_prints_no_authorship(standin_cli, capsys):
+    standin_cli.refuse("gpt-oss-120b", retry_after_s=30)
+    assert cli.main(["probe", "gpt-oss-120b"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "outcome=refused" in out
+    assert out[-1] == "authorship=none"
+
+
+def test_probe_answer_without_the_header_fails_authorship(standin_cli, capsys):
+    standin_cli.omit_header("gpt-oss-120b", "ready")
+    assert cli.main(["probe", "gpt-oss-120b"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "authorship=fail"

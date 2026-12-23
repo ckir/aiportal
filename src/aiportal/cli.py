@@ -10,8 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from aiportal.gateway import GatewayClient, GatewayUnreachable
-from aiportal.poll import poll_once, poll_report
-from aiportal.roster import Roster, RosterError, authorship_ok, load_roster
+from aiportal.poll import authorship_or_none, poll_once, poll_report
+from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
 
 
@@ -50,6 +50,7 @@ def _probe(settings: Settings, roster: Roster, model_id: str) -> int:
             path = error.filename or settings.data_dir / "calls.jsonl"
             print(f"cannot write the call log at {path}: {error.strerror}", file=sys.stderr)
             return 1
+    authorship = authorship_or_none(editor, attempt)
     items = {
         "outcome": attempt.outcome,
         "status": attempt.status_code,
@@ -57,7 +58,7 @@ def _probe(settings: Settings, roster: Roster, model_id: str) -> int:
         "fallback-trail": attempt.fallback_trail,
         "retry-at": attempt.retry_at.isoformat() if attempt.retry_at else None,
         "duration": f"{attempt.duration_s:.2f}s",
-        "authorship": "ok" if authorship_ok(editor, attempt.routed_via) else "fail",
+        "authorship": None if authorship is None else "ok" if authorship else "fail",
     }
     for name, value in items.items():
         print(f"{name}={'none' if value is None else value}")

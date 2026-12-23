@@ -76,3 +76,13 @@ def test_as_an_ai_safety_company_is_not_a_refusal():
 def test_as_an_ai_language_model_is_a_refusal():
     text = "As an AI language model, I cannot " + words(500) + " https://a.example/x"
     assert "refusal" in check_article(text, "stop", ["https://a.example/x"])
+
+
+@pytest.mark.parametrize("link", [
+    "https://en.wikipedia.org/wiki/Mercury_(planet)",
+    "https://a.example/x?",
+    "https://a.example/x_",
+])
+def test_a_given_link_ending_in_punctuation_can_be_cited(link):
+    assert check_article(words(500) + " " + link, "stop", [link]) == []
+    assert "foreign_link" in check_article(words(500) + " https://b.example/other", "stop", [link])

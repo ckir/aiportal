@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from aiportal.fetch import FetchRefused, Page, extract_text, fetch_page, is_public_address
+from aiportal.fetch import FetchRefused, Page, _check_redirect, _parse, extract_text, fetch_page, is_public_address
 
 HTML = {"Content-Type": "text/html; charset=utf-8"}
 
@@ -271,3 +271,48 @@ def test_extract_drops_script_style_and_nav_without_article():
 def test_decoded_text_has_no_lone_surrogate(server, charset, body):
     server.reply = lambda h: send(h, headers={"Content-Type": f"text/html; charset={charset}"}, body=body)
     assert fetch(server).html.encode("utf-8")
+
+
+def test_one_private_answer_among_public_ones_refuses_the_host(server, monkeypatch):
+    real = socket.getaddrinfo
+
+    def fake(host, port, *args, **kwargs):
+        if host != "mixed.example":
+            return real(host, port, *args, **kwargs)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))
+                for address in ("127.0.0.1", "127.0.0.2")]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    reason = refusal(server, f"http://mixed.example:{server.port}/",
+                     allowed_hosts=frozenset({"mixed.example"}), address_ok=lambda a: a == "127.0.0.1")
+    assert reason == "private_address"
+    assert server.seen == []
+
+
+def test_https_is_never_downgraded_even_on_the_same_port():
+    with pytest.raises(FetchRefused) as caught:
+        _check_redirect(_parse("https://h.example:8443/"), _parse("http://h.example:8443/"))
+    assert caught.value.reason == "redirect_other_host"
+
+
+def test_upgrade_between_the_default_ports_is_allowed():
+    _check_redirect(_parse("http://h.example:80/"), _parse("https://h.example:443/"))
+
+
+def test_redirect_that_adds_a_user_is_refused(server):
+    server.reply = lambda h: redirect(h, f"http://user@127.0.0.1:{server.port}/final")
+    assert refusal(server) == "host_not_allowed"
+    assert [path for path, _ in server.seen] == ["/"]
+
+
+def test_one_deadline_covers_every_redirect(server):
+    def reply(h):
+        time.sleep(0.4)
+        hop = int(h.path.strip("/") or 0)
+        if hop < 3:
+            redirect(h, f"/{hop + 1}")
+        else:
+            send(h, body=b"<p>done</p>")
+
+    server.reply = reply
+    assert refusal(server, timeout_s=1) == "timeout"

@@ -6,8 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
 
-from aiportal.gateway import GatewayClient, GatewayUnreachable
-from aiportal.roster import Roster, authorship_ok
+from aiportal.gateway import Attempt, GatewayClient, GatewayUnreachable
+from aiportal.roster import Editor, Roster, authorship_ok
 
 _PROBE_MESSAGES = [{"role": "user", "content": "Reply with the single word: ready"}]
 
@@ -27,6 +27,11 @@ _KEYS = (
     "retry_at",
     "duration_s",
 )
+
+
+def authorship_or_none(editor: Editor, attempt: Attempt) -> bool | None:
+    """Whether the editor wrote the answer; None without an answer, which has no author."""
+    return authorship_ok(editor, attempt.routed_via) if attempt.outcome == "answered" else None
 
 
 def poll_once(
@@ -76,8 +81,7 @@ def _probe_next(client: GatewayClient, roster: Roster, state_path: Path, line: d
         finish_reason=attempt.finish_reason,
         status_code=attempt.status_code,
         routed_via=attempt.routed_via_raw,
-        # Only an answer has an author to check.
-        authorship=authorship_ok(editor, attempt.routed_via) if attempt.outcome == "answered" else None,
+        authorship=authorship_or_none(editor, attempt),
         fallback_trail=attempt.fallback_trail,
         retry_at=attempt.retry_at.isoformat() if attempt.retry_at else None,
         duration_s=attempt.duration_s,

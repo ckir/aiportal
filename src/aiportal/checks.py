@@ -39,7 +39,8 @@ def check_article(
     opening = text[: _OPENING + 1].lower().replace("\u2019", "'")
     refused = any(found.end() <= _OPENING for found in _REFUSAL.finditer(opening))
     count = len(text.split())
-    given = {link.removesuffix("/") for link in given_links}
+    # Stripped as found links are, or a link that ends in punctuation could never match.
+    given = {link.rstrip(_TRAILING).removesuffix("/") for link in given_links}
     found = {link.removesuffix("/") for link in links_in(text)}
     failed = (
         ("not_finished", finish_reason != "stop"),

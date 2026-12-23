@@ -1,6 +1,7 @@
 import itertools
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
@@ -116,7 +117,14 @@ def report(tmp_path):
     return (tmp_path / "data" / "s0-trial-20261223T120005Z-articles.md").read_text(encoding="utf-8")
 
 
+def with_upstream_ids(roster, upstream_ids):
+    """The loaded roster with these editors' upstream ids set by the test, not by the file."""
+    editors = (replace(e, upstream_ids=upstream_ids.get(e.id, e.upstream_ids)) for e in roster.editors)
+    return replace(roster, editors=tuple(editors))
+
+
 def test_run_trial_happy_path(g, client, roster, tmp_path):
+    roster = with_upstream_ids(roster, {model_id: (f"made-up/{model_id}",) for model_id in (A, B, C)})
     serve(g, roster, [A, B, C])
     assert run(client, roster, tmp_path) == {
         "calls_used": 27, "articles_written": 6, "articles_passing": 6,
@@ -138,7 +146,7 @@ def test_run_trial_happy_path(g, client, roster, tmp_path):
         assert (claim in prompt) == (line["variant"] == "subtle")
     write = recorded[3]
     assert (write["writer"], write["check_codes"], write["authorship"], write["word_count"]) == (A, [], True, 451)
-    assert write["routed_via"] == "standin/z-ai/glm-5.3:free"
+    assert write["routed_via"] == f"standin/{roster.get(A).upstream_ids[0]}"
     assert write["started_at"] == "2026-12-23T12:00:00+00:00"
     assert checks[0]["verdict"] == {"supported": True, "unsupported_claims": []}
     text = report(tmp_path)
@@ -256,10 +264,12 @@ def test_run_trial_skips_editors_without_upstream_ids(g, client, roster, tmp_pat
         if model_id == A:
             reply["finish_reason"] = "length"
 
-    serve(g, roster, [A, "minimax-m3.1-flash", C, "nemotron-3-ultra-550b"], change)
+    bare, last = "minimax-m3.1-flash", "nemotron-3-ultra-550b"
+    roster = with_upstream_ids(roster, {A: ("made-up/a",), bare: (), C: ("made-up/c",), last: ("made-up/last",)})
+    serve(g, roster, [A, bare, C, last], change)
     run(client, roster, tmp_path)
-    assert [body["model"] for body in posts(g)][:3] == [A, C, "nemotron-3-ultra-550b"]
-    assert "minimax-m3.1-flash" not in {body["model"] for body in posts(g)}
+    assert [body["model"] for body in posts(g)][:3] == [A, C, last]
+    assert bare not in {body["model"] for body in posts(g)}
 
 
 def test_run_trial_output_has_no_key(g, client, roster, tmp_path):
