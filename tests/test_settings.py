@@ -1,0 +1,32 @@
+from pathlib import Path
+
+import pytest
+
+from aiportal.settings import SettingsError, load_settings, read_gateway_key
+
+
+def test_defaults():
+    s = load_settings({})
+    assert s.gateway_url == "http://127.0.0.1:31415"
+    assert s.gateway_key_file == Path.home() / ".config/aiportal/gateway.key"
+    assert s.data_dir == Path.home() / ".local/share/aiportal"
+    assert s.roster_file.name == "roster.toml" and s.roster_file.parent.name == "config" and s.roster_file.is_absolute()
+
+def test_environment_overrides_and_expands_home():
+    s = load_settings({"AIPORTAL_GATEWAY_URL": "http://h:1", "AIPORTAL_GATEWAY_KEY_FILE": "~/k",
+                       "AIPORTAL_DATA_DIR": "~/d", "AIPORTAL_ROSTER_FILE": "~/r.toml"})
+    assert (s.gateway_url, s.gateway_key_file, s.data_dir, s.roster_file) == ("http://h:1", Path.home() / "k", Path.home() / "d", Path.home() / "r.toml")
+
+def test_key_newline_is_stripped(tmp_path):
+    f = tmp_path / "k"; f.write_text("freellmapi-abc\n"); f.chmod(0o600)
+    assert read_gateway_key(f) == "freellmapi-abc"
+
+@pytest.mark.parametrize("setup", ["missing", "empty", "blank", "group_readable", "other_readable"])
+def test_bad_key_file_names_path_not_content(tmp_path, setup):
+    f = tmp_path / "k"
+    if setup == "empty": f.write_text(""); f.chmod(0o600)
+    if setup == "blank": f.write_text(" \n"); f.chmod(0o600)
+    if setup == "group_readable": f.write_text("freellmapi-SECRET"); f.chmod(0o640)
+    if setup == "other_readable": f.write_text("freellmapi-SECRET"); f.chmod(0o604)
+    with pytest.raises(SettingsError) as e: read_gateway_key(f)
+    assert str(f) in str(e.value) and "SECRET" not in str(e.value)

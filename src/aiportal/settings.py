@@ -1,0 +1,47 @@
+"""Where the gateway, key file, roster file and data directory are; reading the key."""
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+
+
+class SettingsError(Exception):
+    """A setting or the key file cannot be used. Never carries key text."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    gateway_url: str
+    gateway_key_file: Path
+    data_dir: Path
+    roster_file: Path
+
+
+def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
+    def path(name: str, default: str | Path) -> Path:
+        return Path(env.get(name, default)).expanduser()
+
+    return Settings(
+        gateway_url=env.get("AIPORTAL_GATEWAY_URL", "http://127.0.0.1:31415"),
+        gateway_key_file=path("AIPORTAL_GATEWAY_KEY_FILE", "~/.config/aiportal/gateway.key"),
+        data_dir=path("AIPORTAL_DATA_DIR", "~/.local/share/aiportal"),
+        roster_file=path("AIPORTAL_ROSTER_FILE", _REPOSITORY_ROOT / "config" / "roster.toml"),
+    )
+
+
+def read_gateway_key(path: Path) -> str:
+    # `from None`: a decoding error would otherwise carry the file's bytes.
+    try:
+        if path.stat().st_mode & 0o077:
+            raise SettingsError(f"key file {path} is readable or writable by group or others; run chmod 600")
+        key = path.read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise SettingsError(f"cannot read key file {path}: {error.strerror}") from None
+    except UnicodeDecodeError:
+        raise SettingsError(f"key file {path} is not UTF-8 text") from None
+    if not key:
+        raise SettingsError(f"key file {path} is empty")
+    return key
