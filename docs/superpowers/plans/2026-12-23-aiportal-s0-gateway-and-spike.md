@@ -24,7 +24,7 @@
   - An answer is status 200 with `X-Routed-Via`, and `X-Fallback-Trail` when another provider was tried first. `choices[0].message` has `content` and usually `reasoning`.
   - Roster models think before answering: a one-sentence answer cost 37 to 107 completion tokens, most of them reasoning. A small `max_tokens` therefore yields empty content. Probes use `max_tokens=512`.
 - Roster ids, exactly: `glm-5.3`, `deepseek-v4.1-flash-1017`, `gpt-oss-120b`, `minimax-m3.1-flash`, `nemotron-3-ultra-550b`, `gemma-4-31b`, `qwen3.5-397b`, `llama-3.3-70b`, `mistral-small-3.2-24b`.
-- Page fetching: `http` and `https` only; only hosts on an allowed list; only the allowed ports; no user name in the address; redirects to another host, port or from `https` to `http` refused; any address that is not a global unicast address refused, checked on the address actually connected to; a size limit and one overall time limit on every fetch.
+- Page fetching: `http` and `https` only; only hosts on an allowed list; only the allowed ports; no user name in the address; redirects to another host or from `https` to `http` refused, and to another port refused except `http` on its default port to `https` on its default port; any address that is not a global unicast address refused, checked on the address actually connected to; a size limit and one overall time limit on every fetch.
 - Model output and fetched pages are untrusted text.
 - Real-gateway calls are scarce. Every one carries a `purpose` label and is appended to a call log. The trial may make at most 40; the poll at most one per 30 minutes.
 - Every file this code writes has its parent directory created first (`mkdir(parents=True, exist_ok=True)`), before any network call whose result it would hold.
@@ -384,7 +384,7 @@ def test_cut_material():
 
 ```python
 def test_rotation_advances_one_editor_per_tick(...)      # three ticks probe roster[0], [1], [2]; state survives between calls; after the ninth it wraps to roster[0]
-def test_state_is_advanced_before_the_probe(...)         # the probed model hangs -> the next tick probes the next editor
+def test_state_is_advanced_before_the_probe(...)         # client.complete replaced by a function that raises RuntimeError (a tick dying mid-probe): poll_once lets it propagate, and the next tick, with the real client, probes the NEXT editor
 def test_unreadable_state_starts_at_zero(...)            # state file containing "garbage" -> probes roster[0], no error
 def test_not_ready_editor_costs_no_call(...)             # no completion request in g.requests; outcome "not_ready"; rotation advanced
 def test_gateway_down_is_recorded_not_raised(...)        # g.down() -> one line, gateway "connect", probed None; rotation not advanced
@@ -418,7 +418,7 @@ The database, the orchestrator, commissioning and standbys, matchups, the anonym
 
 ## Stand-downs
 
-Panel round 1 (agy, 35 findings): 33 folded above. Panel round 2 (agy, 15 findings): all 15 folded. Not folded:
+Panel round 1 (agy, 35 findings): 33 folded above. Panel round 2 (agy, 15 findings): all 15 folded. Panel round 3 (agy, 2 findings): both folded. Not folded:
 
 - REJECTED: "run the trial across all available roster models". Six writers times three sources with three checks each is 72 calls against a 40-call budget and a free tier that refused five of nine models at once (measured 2026-12-22). Which models answer at all is Task 6's measurement.
 - REJECTED: "do not commit the trial's articles". The owner decides sections 6.4 and 6.6 by reading them, and the data directory is not durable. They are committed as quoted measurement text, never executed or rendered.
