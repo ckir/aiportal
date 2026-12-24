@@ -32,7 +32,8 @@ id = "minimax-m3.1-flash"
 display_name = "MiniMax M3.1 Flash"
 family = "MiniMax"
 maker = "MiniMax"
-ordinary_words = ["MiniMax"]
+other_names = ["Minimax", "MINIMAX"]
+ordinary_words = ["MiniMax", "Minimax", "MINIMAX"]
 # never answered or refused; filled by Task 6
 upstream_ids = []
 
@@ -49,8 +50,8 @@ id = "gemma-4-31b"
 display_name = "Gemma 4 31B"
 family = "Gemma"
 maker = "Google"
-other_names = ["Gemini"]
-ordinary_words = ["Gemma", "Google"]
+other_names = ["Gemini", "GOOGLE"]
+ordinary_words = ["Gemma", "Google", "GOOGLE"]
 # seen only in a refusal's fallback trail
 upstream_ids = ["google/gemma-4-31b-it:free"]
 

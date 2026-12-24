@@ -167,7 +167,8 @@ def test_too_long():
 
 def test_committed_roster_spellings(roster):
     names = roster.names()
-    for text in ("I am LLaMA, a model by META.", "LLAMA 3 here.", "Made by Google.", "I am MiniMax."):
+    for text in ("I am LLaMA, a model by META.", "LLAMA 3 here.", "Made by Google.", "I am MiniMax.",
+                 "I am Minimax.", "MINIMAX built me.", "Made by GOOGLE."):
         assert names_found(text, names), text
     assert names_found("I am LLaMA, a model by META.", names) == ["LLaMA", "META"]
     for text in ("I would google it.", "a minimax strategy", "a llama in a meta sense"):
