@@ -1,6 +1,7 @@
 import fcntl
 import json
 import re
+import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
@@ -248,6 +249,10 @@ def test_newsroom_status_warns_below_five_answering_models(newsroom_cli, roster,
             add_answer(db, editor_id, 1)
         add_answer(db, ids[0], 2)
         add_answer(db, ids[4], 25)
+        # Neither a rejected answer nor one by an editor who is not on the roster counts.
+        add_answer(db, ids[5], 1)
+        db.execute("UPDATE attempt SET accepted = 0 WHERE editor_id = ?", (ids[5],))
+        add_answer(db, "not-on-the-roster", 1)
 
         lines = status(capsys)
         assert "roster on duty by the ready flag: 9" in lines
@@ -398,3 +403,46 @@ def test_newsroom_status_names_interrupted_calls(newsroom_cli, roster, capsys):
     capsys.readouterr()
 
     assert "check codes: interrupted=1" in status(capsys)
+
+
+def add_note(db, kind, at, day, first_at):
+    db.execute(
+        "INSERT INTO note (at, day, kind, detail) VALUES (?, ?, ?, ?)",
+        (at, day, kind, json.dumps({"first_at": first_at, "text": f"text of {kind}"})),
+    )
+
+
+def test_newsroom_status_shows_when_a_note_was_first_written(newsroom_cli, tmp_path, capsys):
+    first, last = "2026-12-25T06:00:00.000000Z", "2026-12-25T07:00:00.000000Z"
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_note(db, "gateway_closed", last, "2026-12-25", first)
+        add_note(db, "cap_reached", last, "2026-12-25", last)
+
+    lines = status(capsys)
+
+    assert f"note: gateway_closed at {last}, first {first}: text of gateway_closed" in lines
+    assert f"note: cap_reached at {last}: text of cap_reached" in lines
+
+
+def test_newsroom_status_prints_no_note_from_two_days_ago(newsroom_cli, tmp_path, capsys):
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        for kind, day in (("returned", "2026-12-23"), ("cap_reached", "2026-12-24")):
+            add_note(db, kind, f"{day}T08:00:00.000000Z", day, f"{day}T08:00:00.000000Z")
+
+    notes = [line for line in status(capsys) if line.startswith("note: ")]
+
+    assert notes == ["note: cap_reached at 2026-12-24T08:00:00.000000Z: text of cap_reached"]
+
+
+def test_newsroom_run_refuses_a_database_of_another_version(newsroom_cli, tmp_path, capsys):
+    path = tmp_path / "data" / "aiportal.db"
+    path.parent.mkdir()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA user_version = 2")
+
+    assert cli.main(["newsroom-run"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"database {path} has schema version 2; this program knows 1\n"
+    assert newsroom_cli.requests == []

@@ -66,7 +66,16 @@ def test_an_unreadable_key_path_leaves_no_context(tmp_path):
 
 @pytest.mark.parametrize("value", ["", "  "], ids=["empty", "blank"])
 @pytest.mark.parametrize(
-    "name", ["AIPORTAL_GATEWAY_URL", "AIPORTAL_GATEWAY_KEY_FILE", "AIPORTAL_DATA_DIR", "AIPORTAL_ROSTER_FILE"]
+    "name",
+    [
+        "AIPORTAL_GATEWAY_URL",
+        "AIPORTAL_GATEWAY_KEY_FILE",
+        "AIPORTAL_DATA_DIR",
+        "AIPORTAL_ROSTER_FILE",
+        "AIPORTAL_DB_FILE",
+        "AIPORTAL_NEWSROOM_FILE",
+        "AIPORTAL_PROMPTS_FILE",
+    ],
 )
 def test_an_empty_variable_is_unset(name, value):
     assert load_settings({name: value}) == load_settings({})

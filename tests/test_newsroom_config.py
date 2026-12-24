@@ -15,10 +15,29 @@ NUMBERS = (
 KEYS = ("timezone", "not_before", *NUMBERS, "chiefs")
 
 
+# The bad files are made from this, not from the shipped one, which its owner may edit.
+GOOD = """\
+timezone = "Europe/Athens"
+not_before = "06:00"
+matchup_size = 4
+deadline_minutes = 180
+retry_limit_minutes = 15
+voting_hours = 24
+answer_min_words = 80
+answer_max_words = 600
+answer_max_tokens = 8000
+answer_timeout_s = 180
+chief_max_tokens = 6000
+chief_timeout_s = 120
+max_calls_per_edition = 16
+chiefs = ["gpt-oss-120b", "nemotron-3-ultra-550b", "deepseek-v4.1-flash-1017"]
+"""
+
+
 def _set(key, value):
-    """The shipped newsroom file with one line changed (`value` None drops the line),
+    """The good file with one line changed (`value` None drops the line),
     or with a line added for a key that is not one of the settings."""
-    text = load_settings({}).newsroom_file.read_text(encoding="utf-8")
+    text = GOOD
     if key not in KEYS:
         return f"{text}\n{key} = {value}\n"
     line = "" if value is None else f"{key} = {value}"
@@ -38,21 +57,29 @@ def _refusal(tmp_path, roster, content):
 
 def test_shipped_files_load(roster):
     settings = load_settings({})
-    config = load_newsroom_config(settings.newsroom_file, roster)
+    load_newsroom_config(settings.newsroom_file, roster)
+    load_prompts(settings.prompts_file)
+
+
+def test_shipped_bank_and_first_chief(roster):
+    settings = load_settings({})
+    assert len(load_prompts(settings.prompts_file)) == 6
+    assert load_newsroom_config(settings.newsroom_file, roster).chiefs[0] == "gpt-oss-120b"
+
+
+def test_every_setting_is_read(tmp_path, roster):
+    path = tmp_path / "newsroom.toml"
+    path.write_text(GOOD, encoding="utf-8")
+    config = load_newsroom_config(path, roster)
     assert (config.timezone, config.not_before) == (ZoneInfo("Europe/Athens"), time(6, 0))
     assert tuple(getattr(config, key) for key in NUMBERS) == (4, 180, 15, 24, 80, 600, 8000, 180, 6000, 120, 16)
     assert config.chiefs == ("gpt-oss-120b", "nemotron-3-ultra-550b", "deepseek-v4.1-flash-1017")
-    assert config.chiefs[0] == "gpt-oss-120b"
-    prompts = load_prompts(settings.prompts_file)
-    assert len(prompts) == 6
-    assert prompts == (
-        Prompt("meet-a-person", "Which person would you like to meet if you were human?"),
-        Prompt("favourite-writing", "Write your favourite piece of writing: a poem, a song, or a short passage of prose."),
-        Prompt("one-day-human", "You are human for one day. What do you do with it?"),
-        Prompt("misunderstood", "What do people most often misunderstand about you?"),
-        Prompt("change-one-thing", "If you could change one thing about how people use AI, what would it be?"),
-        Prompt("letter-to-successor", "Write a short letter to the model that will replace you."),
-    )
+
+
+def test_prompts_are_read_in_order(tmp_path):
+    path = tmp_path / "prompts.toml"
+    path.write_text(_prompt(id='"b"', text='"Second?"') + _prompt(id='"a"', text='"First?"'), encoding="utf-8")
+    assert load_prompts(path) == (Prompt("b", "Second?"), Prompt("a", "First?"))
 
 
 BAD_NEWSROOM = (

@@ -178,3 +178,20 @@ def test_readonly_connection_cannot_write(tmp_path):
         assert [row["day"] for row in connection.execute("SELECT day FROM edition")] == ["2026-12-24"]
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             edition(connection, "2026-12-25")
+
+
+def test_transaction_takes_the_write_lock_at_once(c, tmp_path):
+    with closing(sqlite3.connect(tmp_path / "a.db", timeout=0, isolation_level=None)) as second:
+        with transaction(c):
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                second.execute("BEGIN IMMEDIATE")
+
+
+def test_non_empty_file_without_a_version_is_refused(tmp_path):
+    path = tmp_path / "a.db"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("CREATE TABLE somebody_elses (x)")
+    before = path.read_bytes()
+    with pytest.raises(DatabaseError):
+        open_db(path)
+    assert path.read_bytes() == before

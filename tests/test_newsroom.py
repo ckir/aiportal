@@ -1,11 +1,12 @@
 import json
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 
 import pytest
 
+from aiportal import newsroom as newsroom_module
 from aiportal.db import from_db, open_db, to_db, transaction
 from aiportal.newsroom import (
     ANSWER_INSTRUCTIONS,
@@ -21,7 +22,8 @@ from aiportal.newsroom import (
     start_edition,
     unused_prompts,
 )
-from aiportal.newsroom_config import load_newsroom_config, load_prompts
+from aiportal.gateway import GatewayUnreachable
+from aiportal.newsroom_config import Prompt, load_newsroom_config, load_prompts
 from aiportal.roster import Roster
 from aiportal.settings import load_settings
 
@@ -230,6 +232,27 @@ def test_unusable_chief_answer_falls_back(newsroom, g):
     assert start_edition(newsroom) is not None
     assert one(newsroom, "SELECT planned_by FROM edition")["planned_by"] == "fallback"
     assert one(newsroom, "SELECT prompt_id FROM matchup")["prompt_id"] == newsroom.prompts[0].id
+    assert calls_used(newsroom) == 1
+
+
+def test_chief_is_offered_at_most_twenty_prompts(newsroom, g):
+    bank = tuple(Prompt(f"p-{number}", f"Question {number:02}?") for number in range(1, 26))
+    on_duty(g, CHIEF, *WRITERS[:2])
+    chooses(g, CHIEF, WRITERS[:2])
+    assert start_edition(replace(newsroom, prompts=bank)) is not None
+    offered = json.loads(completions(g)[0].content)["messages"][1]["content"]
+    assert [prompt.text for prompt in bank if prompt.text in offered] == [prompt.text for prompt in bank[:20]]
+
+
+@pytest.mark.parametrize(("behaviour", "outcome"), [("hang", "timeout"), ("refuse", "refused")])
+def test_chief_that_times_out_or_is_refused_falls_back(newsroom, g, behaviour, outcome):
+    on_duty(g, CHIEF, *WRITERS[:2])
+    getattr(g, behaviour)(CHIEF)
+    edition_id = start_edition(newsroom)
+    assert edition_id is not None
+    assert one(newsroom, "SELECT planned_by FROM edition")["planned_by"] == "fallback"
+    (attempt,) = attempts(newsroom, "chief")
+    assert (attempt["outcome"], attempt["edition_id"]) == (outcome, edition_id)
     assert calls_used(newsroom) == 1
 
 
@@ -565,6 +588,20 @@ def test_no_standby_is_appointed_at_the_call_cap(newsroom, g):
 def test_standby_is_never_of_a_family_already_in_the_matchup(newsroom, g):
     first = failed(two_slots(newsroom), g)
     family = newsroom.roster.get(WRITERS[1]).family  # its assignment is still pending
+    editors = tuple(
+        replace(editor, family=family) if editor.id == WRITERS[2] else editor for editor in newsroom.roster.editors
+    )
+    on_duty(g, *WRITERS[:4])
+    standby = appoint_standby(replace(newsroom, roster=Roster(editors)), first)
+    assert assignment(newsroom, standby)["editor_id"] == WRITERS[3]
+
+
+@pytest.mark.parametrize("state", ["waiting", "delivered"])
+def test_standby_family_exclusion_covers_waiting_and_delivered(newsroom, g, state):
+    first = failed(two_slots(newsroom), g)
+    second = one(newsroom, "SELECT id FROM assignment WHERE slot = 2")["id"]
+    newsroom.db.execute("UPDATE assignment SET state = ? WHERE id = ?", (state, second))
+    family = newsroom.roster.get(WRITERS[1]).family
     editors = tuple(
         replace(editor, family=family) if editor.id == WRITERS[2] else editor for editor in newsroom.roster.editors
     )
@@ -961,6 +998,97 @@ def test_unreadable_model_list_does_not_publish_past_an_untried_standby(newsroom
     second = run_once(newsroom)
     assert (second["matchup"], second["calls"]) == ("published", 1)
     assert len(rows(newsroom, "SELECT * FROM entry")) == 4
+
+
+def test_one_firing_closes_yesterdays_edition_and_starts_todays(newsroom, g):
+    yesterday = one_entry(newsroom, g)
+    assert yesterday["matchup"] == "open"
+    ready(newsroom, g, *WRITERS[:2])
+    newsroom.clock.now = START + timedelta(days=1)
+    result = run_once(newsroom)
+    assert result["edition"] != yesterday["edition"]
+    assert (result["matchup"], result["calls"]) == ("published", 2)
+    editions = rows(newsroom, "SELECT day, closed_at FROM edition ORDER BY id")
+    assert [row["day"] for row in editions] == ["2026-12-25", "2026-12-26"]
+    assert all(row["closed_at"] is not None for row in editions)
+    assert [row["state"] for row in rows(newsroom, "SELECT state FROM matchup ORDER BY id")] == [
+        "returned",
+        "published",
+    ]
+
+
+def test_deadline_passing_while_the_model_list_is_read_still_settles(newsroom, g, monkeypatch):
+    five = (*FOUR, WRITERS[4])
+    ready(newsroom, g, *five)
+    fails(g, WRITERS[3])
+    read = newsroom.client.list_models
+    unread = []
+
+    def unreadable():
+        past_deadline(newsroom)
+        unread.append(newsroom.clock.now)
+        raise GatewayUnreachable("status", "no list")
+
+    # From the failing writer's call on, the next list read is the one for a standby.
+    g.on_request(WRITERS[3], lambda request: monkeypatch.setattr(newsroom.client, "list_models", unreadable))
+    result = run_once(newsroom)
+    monkeypatch.setattr(newsroom.client, "list_models", read)
+    assert len(unread) == 1
+    assert (result["matchup"], result["calls"]) == ("published", 4)
+    assert one(newsroom, "SELECT closed_at FROM edition")["closed_at"] is not None
+    assert len(rows(newsroom, "SELECT * FROM entry")) == 3
+
+
+def test_a_kill_at_any_commit_is_recovered(newsroom, g, monkeypatch, tmp_path):
+    on_duty(g, CHIEF, *WRITERS)
+    chooses(g, CHIEF, WRITERS[:4])
+    all_answer(g, *WRITERS)
+    commits = 0
+    target = None  # (number of the commit, "before" or "after")
+
+    @contextmanager
+    def killing(db):
+        nonlocal commits
+        commits += 1
+        number = commits
+        with transaction(db):
+            yield
+            if target == (number, "before"):
+                raise KeyboardInterrupt
+        if target == (number, "after"):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(newsroom_module, "transaction", killing)
+
+    def fire_twice(name):
+        nonlocal commits
+        commits = 0
+        newsroom.clock.now = START
+        with closing(open_db(tmp_path / f"{name}.db")) as db:
+            fresh = replace(newsroom, db=db)
+            killed = False
+            try:
+                run_once(fresh)
+            except KeyboardInterrupt:
+                killed = True
+            first = commits
+            newsroom.clock.now += timedelta(minutes=15)
+            run_once(fresh)
+            assert killed == (target is not None), target
+            found = db.execute(
+                "SELECT (SELECT count(*) FROM edition), (SELECT state FROM matchup), (SELECT count(*) FROM entry)"
+            ).fetchone()
+            assert tuple(found) == (1, "published", 4), target
+            check_invariants(db)
+        return first
+
+    total = fire_twice("clean")
+    # The chief's two, the closing of interrupted calls, the waiting slots, two a writer, the settling.
+    assert total == 13
+    for number in range(1, total + 1):
+        for when in ("before", "after"):
+            target = (number, when)
+            fire_twice(f"{number}-{when}")
 
 
 def test_fixture_invariants_catch_a_bad_database(newsroom):
