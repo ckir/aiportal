@@ -1,8 +1,16 @@
+import fcntl
+import json
+import re
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from conftest import KEY
 
 from aiportal import cli
+from aiportal.db import open_db, to_db
 from aiportal.gateway import GatewayClient
+from aiportal.settings import load_settings
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +20,9 @@ def isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("AIPORTAL_GATEWAY_KEY_FILE", str(tmp_path / "gateway.key"))
     monkeypatch.setenv("AIPORTAL_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("AIPORTAL_ROSTER_FILE", raising=False)
+    monkeypatch.delenv("AIPORTAL_DB_FILE", raising=False)
+    monkeypatch.delenv("AIPORTAL_NEWSROOM_FILE", raising=False)
+    monkeypatch.delenv("AIPORTAL_PROMPTS_FILE", raising=False)
 
 
 @pytest.fixture
@@ -113,3 +124,188 @@ def test_probe_answer_without_the_header_fails_authorship(standin_cli, capsys):
     standin_cli.omit_header("gpt-oss-120b", "ready")
     assert cli.main(["probe", "gpt-oss-120b"]) == 0
     assert capsys.readouterr().out.splitlines()[-1] == "authorship=fail"
+
+
+NOW = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
+CHIEF = "gpt-oss-120b"
+WRITERS = ("glm-5.3", "gemma-4-31b", "qwen3.5-397b", "llama-3.3-70b")
+GOOD = " ".join(["word"] * 100)
+
+
+@pytest.fixture
+def newsroom_cli(monkeypatch, standin_cli):
+    monkeypatch.setattr(cli, "_now", lambda: NOW)
+    monkeypatch.setattr(cli, "_gateway_version", lambda: "9.9.9")
+    return standin_cli
+
+
+def ready(g, *ids):
+    g.set_models([{"id": id, "execution_status": "ready"} for id in ids])
+
+
+def answers(g, roster, id, text=GOOD):
+    g.answer(id, text, routed_via=f"host/{roster.get(id).upstream_ids[0]}")
+
+
+def full_edition(g, roster):
+    ready(g, CHIEF, *WRITERS)
+    answers(g, roster, CHIEF, json.dumps({"prompt": 1, "editors": list(WRITERS), "suggest": []}))
+    for id in WRITERS:
+        answers(g, roster, id)
+
+
+def status(capsys):
+    assert cli.main(["newsroom-status"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert KEY not in captured.out
+    return captured.out.splitlines()
+
+
+def test_newsroom_run_prints_one_line_and_exits_zero(newsroom_cli, roster, capsys):
+    full_edition(newsroom_cli, roster)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == "edition=1 matchup=published calls=5 note=none\n"
+    assert captured.err == ""
+
+
+def test_newsroom_run_exits_when_the_lock_is_held(newsroom_cli, roster, tmp_path, capsys):
+    full_edition(newsroom_cli, roster)
+    (tmp_path / "data").mkdir()
+
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert cli.main(["newsroom-run"]) == 0
+
+    assert capsys.readouterr().out == "another run holds the lock: nothing done\n"
+    assert newsroom_cli.requests == []
+    assert not (tmp_path / "data" / "aiportal.db").exists()
+
+
+def test_newsroom_run_with_a_bad_config_exits_one(newsroom_cli, monkeypatch, tmp_path, capsys):
+    bad = tmp_path / "bad-newsroom.toml"
+    bad.write_text("matchup_size = ")
+    monkeypatch.setenv("AIPORTAL_NEWSROOM_FILE", str(bad))
+
+    assert cli.main(["newsroom-run"]) == 1
+
+    captured = capsys.readouterr()
+    assert str(bad) in captured.err
+    assert "Traceback" not in captured.err
+    assert KEY not in captured.err
+    assert captured.out == ""
+    assert newsroom_cli.requests == []
+
+
+def test_newsroom_status_without_data(newsroom_cli, tmp_path, capsys):
+    assert status(capsys) == ["no newsroom data yet"]
+    assert not (tmp_path / "data").exists()
+
+
+def test_newsroom_status_after_an_edition(newsroom_cli, roster, capsys):
+    full_edition(newsroom_cli, roster)
+    assert cli.main(["newsroom-run"]) == 0
+    capsys.readouterr()
+    sent = len(newsroom_cli.requests)
+
+    lines = status(capsys)
+
+    at = "2026-12-25T08:00:00.000000Z"
+    last_model = roster.get(WRITERS[-1]).upstream_ids[0]
+    assert lines == [
+        f"last run: {at}",
+        f"last edition: day=2026-12-25 state=closed matchup=published planned_by={CHIEF} calls=5/16",
+        "last published matchup: prompt=meet-a-person entries=4 voting_closes_at=2026-12-26T08:00:00.000000Z",
+        "attempts in the last edition: answered=5",
+        "check codes: none",
+        "roster on duty by the ready flag: 5",
+        "roster answered in the last 24 hours: 4",
+        "WARNING: fewer than five roster models answered in the last 24 hours",
+        "gateway: answered",
+        "gateway version: 9.9.9",
+        f"last routed via: host/{last_model}",
+    ]
+    assert [request.method for request in newsroom_cli.requests[sent:]] == ["GET"]
+
+
+def add_answer(db, editor_id, hours_ago):
+    db.execute(
+        "INSERT INTO attempt (editor_id, purpose, started_at, outcome, accepted) VALUES (?, 'answer', ?, 'answered', 1)",
+        (editor_id, to_db(NOW - timedelta(hours=hours_ago))),
+    )
+
+
+def test_newsroom_status_warns_below_five_answering_models(newsroom_cli, roster, tmp_path, capsys):
+    warning = "WARNING: fewer than five roster models answered in the last 24 hours"
+    ids = [editor.id for editor in roster.editors]
+    assert len(ids) == 9
+    ready(newsroom_cli, *ids)
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        for editor_id in ids[:4]:
+            add_answer(db, editor_id, 1)
+        add_answer(db, ids[0], 2)
+        add_answer(db, ids[4], 25)
+
+        lines = status(capsys)
+        assert "roster on duty by the ready flag: 9" in lines
+        assert "roster answered in the last 24 hours: 4" in lines
+        assert warning in lines
+
+        add_answer(db, ids[4], 23)
+        lines = status(capsys)
+        assert "roster answered in the last 24 hours: 5" in lines
+        assert warning not in lines
+
+
+def test_newsroom_status_tells_the_reasons_apart(newsroom_cli, roster, monkeypatch, tmp_path, capsys):
+    g = newsroom_cli
+    outputs = {}
+
+    def scenario(name, *, run=True):
+        monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / f"{name}.db"))
+        if run:
+            assert cli.main(["newsroom-run"]) == 0
+            capsys.readouterr()
+        else:
+            open_db(tmp_path / f"{name}.db").close()
+        outputs[name] = "\n".join(status(capsys))
+
+    scenario("never", run=False)
+
+    ready(g, WRITERS[0])
+    scenario("too_few")
+
+    ready(g, *WRITERS[:2])
+    for id in WRITERS[:2]:
+        answers(g, roster, id, f"{GOOD} I am ChatGPT.")
+    scenario("failed_checks")
+
+    default_config = load_settings({}).newsroom_file
+    capped = tmp_path / "capped.toml"
+    text, replaced = re.subn(r"(?m)^max_calls_per_edition = .*$", "max_calls_per_edition = 1", default_config.read_text())
+    assert replaced == 1
+    capped.write_text(text)
+    monkeypatch.setenv("AIPORTAL_NEWSROOM_FILE", str(capped))
+    for id in WRITERS[:2]:
+        answers(g, roster, id)
+    scenario("cap")
+    monkeypatch.delenv("AIPORTAL_NEWSROOM_FILE")
+
+    g.down()
+    scenario("closed")
+
+    reasons = {
+        "never": "last run: never",
+        "too_few": "note: too_few_editors at ",
+        "failed_checks": "check codes: names_a_model=",
+        "cap": "note: cap_reached at ",
+        "closed": "note: gateway_closed at ",
+    }
+    for name, reason in reasons.items():
+        assert [other for other, output in outputs.items() if reason in output] == [name], reason
+    assert len(set(outputs.values())) == 5
+    assert "gateway: did not answer" in outputs["closed"]
+    assert "roster on duty by the ready flag: unknown (the gateway did not answer)" in outputs["closed"]

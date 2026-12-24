@@ -2,14 +2,21 @@
 
 import argparse
 import fcntl
+import json
 import os
+import sqlite3
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, to_db
 from aiportal.gateway import GatewayClient, GatewayUnreachable
+from aiportal.newsroom import Newsroom, run_once
+from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
 from aiportal.poll import authorship_or_none, poll_once, poll_report
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
@@ -21,6 +28,10 @@ def make_client(settings: Settings) -> GatewayClient:
         read_gateway_key(settings.gateway_key_file),
         call_log=settings.data_dir / "calls.jsonl",
     )
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def _models(settings: Settings, roster: Roster) -> int:
@@ -138,6 +149,139 @@ def _poll_report() -> int:
     return 0
 
 
+def _newsroom_run() -> int:
+    settings = load_settings()
+    roster = load_roster(settings.roster_file)
+    config = load_newsroom_config(settings.newsroom_file, roster)
+    prompts = load_prompts(settings.prompts_file)
+    try:
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        with (settings.data_dir / "newsroom.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("another run holds the lock: nothing done")
+                return 0
+            with closing(open_db(settings.db_file)) as db, make_client(settings) as client:
+                result = run_once(Newsroom(db, client, roster, prompts, config, clock=_now))
+    except OSError as error:
+        return _cannot_use(error, settings.data_dir)
+    print(" ".join(f"{name}={'none' if value is None else value}" for name, value in result.items()))
+    return 0
+
+
+def _counts(values: list[str]) -> str:
+    return ", ".join(f"{value}={number}" for value, number in sorted(Counter(values).items())) or "none"
+
+
+def _status_of_database(db: sqlite3.Connection, roster: Roster, config: NewsroomConfig, now: datetime) -> list[str]:
+    """The lines of `newsroom-status` up to the count of roster members on duty."""
+    last_run = db.execute("SELECT max(at) FROM note WHERE kind = 'last_run'").fetchone()[0]
+    lines = [f"last run: {last_run or 'never'}"]
+
+    today = now.astimezone(config.timezone).date()
+    for note in db.execute(
+        "SELECT at, kind, detail FROM note WHERE kind != 'last_run' AND day IN (?, ?) ORDER BY at, id",
+        (today.isoformat(), (today - timedelta(days=1)).isoformat()),
+    ):
+        detail = json.loads(note["detail"])
+        first = "" if detail["first_at"] == note["at"] else f", first {detail['first_at']}"
+        lines.append(f"note: {note['kind']} at {note['at']}{first}: {detail['text']}")
+
+    edition = db.execute(
+        "SELECT edition.*, matchup.state AS matchup_state FROM edition"
+        " JOIN matchup ON matchup.edition_id = edition.id ORDER BY edition.id DESC LIMIT 1"
+    ).fetchone()
+    lines.append(
+        "last edition: none"
+        if edition is None
+        else f"last edition: day={edition['day']} state={'open' if edition['closed_at'] is None else 'closed'}"
+        f" matchup={edition['matchup_state']} planned_by={edition['planned_by']}"
+        f" calls={edition['calls_used']}/{config.max_calls_per_edition}"
+    )
+
+    published = db.execute(
+        "SELECT prompt_id, voting_closes_at, (SELECT count(*) FROM entry WHERE matchup_id = matchup.id) AS entries"
+        " FROM matchup WHERE state = 'published' ORDER BY published_at DESC LIMIT 1"
+    ).fetchone()
+    lines.append(
+        "last published matchup: none"
+        if published is None
+        else f"last published matchup: prompt={published['prompt_id']} entries={published['entries']}"
+        f" voting_closes_at={published['voting_closes_at']}"
+    )
+
+    attempts = db.execute(
+        "SELECT outcome, check_codes FROM attempt WHERE edition_id = ?", (None if edition is None else edition["id"],)
+    ).fetchall()
+    # A null outcome is a call that has not come back.
+    lines.append(f"attempts in the last edition: {_counts([a['outcome'] or 'in progress' for a in attempts])}")
+    codes = [
+        code
+        for a in attempts
+        if a["outcome"] == "answered" and a["check_codes"] is not None
+        for code in json.loads(a["check_codes"])
+    ]
+    lines.append(f"check codes: {_counts(codes)}")
+    return lines
+
+
+def _newsroom_status() -> int:
+    settings = load_settings()
+    roster = load_roster(settings.roster_file)
+    config = load_newsroom_config(settings.newsroom_file, roster)
+    now = _now()
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet")
+        return 0
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+
+    # Not `open_db`, which writes: it lays the schema into an empty file and sets the journal mode.
+    with closing(sqlite3.connect(f"{settings.db_file.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")  # one snapshot, though a run may be writing
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0 and db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0:
+            print("no newsroom data yet")
+            return 0
+        if version != SCHEMA_VERSION:
+            raise DatabaseError(
+                f"database {settings.db_file} has schema version {version}; this program knows {SCHEMA_VERSION}"
+            )
+        lines = _status_of_database(db, roster, config, now)
+        marks = ", ".join("?" * len(roster.editors))
+        answering = db.execute(
+            "SELECT count(DISTINCT editor_id) FROM attempt WHERE purpose = 'answer' AND accepted = 1"
+            f" AND started_at >= ? AND editor_id IN ({marks})",
+            (to_db(now - timedelta(hours=24)), *(editor.id for editor in roster.editors)),
+        ).fetchone()[0]
+        routed = db.execute(
+            "SELECT routed_via FROM attempt WHERE routed_via IS NOT NULL ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+
+    try:
+        with make_client(settings) as client:
+            on_duty = len(roster.on_duty(client.list_models()))
+    except GatewayUnreachable:
+        on_duty = None
+    lines.append(
+        "roster on duty by the ready flag: "
+        + ("unknown (the gateway did not answer)" if on_duty is None else str(on_duty))
+    )
+    lines.append(f"roster answered in the last 24 hours: {answering}")
+    if answering < 5:
+        lines.append("WARNING: fewer than five roster models answered in the last 24 hours")
+    lines.append(f"gateway: {'did not answer' if on_duty is None else 'answered'}")
+    lines.append(f"gateway version: {_gateway_version() or 'unknown'}")
+    lines.append(f"last routed via: {'none' if routed is None else routed['routed_via']}")
+    print("\n".join(lines))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="aiportal")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -146,17 +290,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     probe.add_argument("model_id")
     commands.add_parser("poll-once", help="run one tick of the availability poll")
     commands.add_parser("poll-report", help="summarise what the availability poll has recorded")
+    commands.add_parser("newsroom-run", help="run one firing of the newsroom")
+    commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
     args = parser.parse_args(argv)
     try:
         if args.command == "poll-once":
             return _poll_once()
         if args.command == "poll-report":
             return _poll_report()
+        if args.command == "newsroom-run":
+            return _newsroom_run()
+        if args.command == "newsroom-status":
+            return _newsroom_status()
         settings = load_settings()
         roster = load_roster(settings.roster_file)
         if args.command == "models":
             return _models(settings, roster)
         return _probe(settings, roster, args.model_id)
-    except (SettingsError, RosterError, GatewayUnreachable) as error:
+    except (
+        SettingsError,
+        RosterError,
+        GatewayUnreachable,
+        ConfigError,
+        DatabaseError,
+        sqlite3.OperationalError,
+    ) as error:
         print(error, file=sys.stderr)
         return 1

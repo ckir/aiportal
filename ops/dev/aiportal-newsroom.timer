@@ -1,0 +1,10 @@
+# Development file: it drives the service for this machine's checkout path.
+[Unit]
+Description=aiportal newsroom every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Unit=aiportal-newsroom.service
+
+[Install]
+WantedBy=timers.target

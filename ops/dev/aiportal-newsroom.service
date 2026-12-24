@@ -1,0 +1,11 @@
+# Development unit for this machine. It runs a frozen checkout at the path below, created with
+# `git worktree add` and `uv sync`, so edits in the working repository do not affect the newsroom.
+[Unit]
+Description=aiportal newsroom (one firing)
+
+[Service]
+Type=oneshot
+# 16 calls of at most 180 seconds is 48 minutes, plus the model list before each standby
+TimeoutStartSec=60min
+WorkingDirectory=%h/.local/share/aiportal-runtime/newsroom
+ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal newsroom-run
