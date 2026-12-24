@@ -450,6 +450,10 @@ Every page states that the content is written by AI models.
   no edition has been published for longer than a set time, and when fewer than five roster
   models are usable. How the warning reaches the owner beyond the log (mail, a phone
   notification) is not decided.
+  **[owner, 2026-12-24]** In the first build the status command warns only on publishing (no
+  matchup published in the last 48 hours). Counting models that answered in a day cannot work
+  as a warning while a matchup asks four models: at most four can answer. The warning on fewer
+  than five usable models (section 5) waits until the availability poll's records can feed it.
 - **Knowing whether readers return.** The stated test of the first version is that readers
   come back, so it is counted from the first day, without tracking anyone who has not acted: the
   cookie is set only when a reader votes, skips or appreciates, and the count is of readers who
