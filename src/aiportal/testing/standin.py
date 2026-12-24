@@ -32,6 +32,7 @@ class StandInGateway:
         self.requests: list[httpx.Request] = []
         self.transport = httpx.MockTransport(self._handle)
         self._behaviours: dict[str, _Behaviour] = {}
+        self._arrivals: dict[str, Callable[[httpx.Request], object]] = {}
         self._down = False
         self.set_models([])
 
@@ -42,7 +43,10 @@ class StandInGateway:
         if request.method == "GET" and request.url.path == "/v1/models":
             return self._models(request)
         if request.method == "POST" and request.url.path == "/v1/chat/completions":
-            behaviour = self._behaviours.get(json.loads(request.content)["model"])
+            model_id = json.loads(request.content)["model"]
+            if model_id in self._arrivals:
+                self._arrivals[model_id](request)
+            behaviour = self._behaviours.get(model_id)
             if behaviour is not None:
                 return behaviour(request)
         return httpx.Response(404)
@@ -109,8 +113,20 @@ class StandInGateway:
     def server_error(self, model_id: str) -> None:
         self._behaviours[model_id] = lambda request: httpx.Response(500, text="internal error")
 
+    def on_request(self, model_id: str, callback: Callable[[httpx.Request], object]) -> None:
+        """Run `callback` when a completion request for the model arrives, before it is answered."""
+        self._arrivals[model_id] = callback
+
+    def disconnect(self, model_id: str) -> None:
+        """Completions for the model fail to connect, as after `down`; the model list still answers."""
+        self._behaviours[model_id] = self._refuse_connection
+
     def down(self) -> None:
         self._down = True
+
+    @staticmethod
+    def _refuse_connection(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("stand-in is down", request=request)
 
     @staticmethod
     def _time_out(request: httpx.Request) -> httpx.Response:

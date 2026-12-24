@@ -1,0 +1,390 @@
+"""The newsroom: starting an edition and commissioning its answers.
+
+No gateway call is made inside a transaction: each call sits between two short ones.
+"""
+
+import json
+import sqlite3
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+
+from aiportal.chief import Choice, chief_messages, fallback_choice, read_choice
+from aiportal.checks import check_answer
+from aiportal.db import from_db, to_db, transaction
+from aiportal.gateway import Attempt, GatewayClient, GatewayUnreachable
+from aiportal.newsroom_config import NewsroomConfig, Prompt
+from aiportal.roster import Editor, Roster, authorship_ok
+
+# The word range asked for is inside the accepted one, so a slight miss is not dropped.
+ANSWER_INSTRUCTIONS = (
+    "Answer the prompt in your own voice, in 150 to 450 words of plain prose. "
+    "You may say you are an AI. Do not say which model you are or who made you, "
+    "and do not name any AI model, family or company. "
+    "Use no headings, no lists and no links."
+)
+_CHIEF_PROMPT_LIMIT = 20
+_LIVE_STATES = ("pending", "waiting", "delivered")
+
+
+class GatewayClosed(Exception):
+    """The gateway could not be asked, so nothing is known about who is left."""
+
+
+@dataclass(frozen=True)
+class Newsroom:
+    db: sqlite3.Connection
+    client: GatewayClient
+    roster: Roster
+    prompts: tuple[Prompt, ...]
+    config: NewsroomConfig
+    clock: Callable[[], datetime]  # aware UTC, read afresh at each step
+
+
+def _clean(text: str) -> str:
+    """Model text with any lone surrogate replaced, so that it can be written."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _write_note(newsroom: Newsroom, kind: str, text: str) -> None:
+    """One row per day and kind: a later note moves `at`, and `detail` keeps the first time.
+
+    One statement, so it may be used inside a transaction or on its own.
+    """
+    now = newsroom.clock()
+    day = now.astimezone(newsroom.config.timezone).date().isoformat()
+    at = to_db(now)
+    newsroom.db.execute(
+        "INSERT INTO note (at, day, kind, detail) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT (day, kind) DO UPDATE SET at = excluded.at",
+        (at, day, kind, json.dumps({"first_at": at, "text": text})),
+    )
+
+
+def _on_duty(newsroom: Newsroom) -> list[Editor] | None:
+    """The editors the gateway lists as ready now; None when it cannot be asked."""
+    try:
+        models = newsroom.client.list_models()
+    except GatewayUnreachable:
+        return None
+    return newsroom.roster.on_duty(models)
+
+
+def _rank(
+    newsroom: Newsroom,
+    on_duty: list[Editor],
+    exclude_ids: Collection[str] = (),
+    exclude_families: Collection[str] = (),
+) -> list[Editor]:
+    """Those who may be commissioned: recent success first, then the untried, then the failed."""
+    latest = {
+        row["editor_id"]: (row["id"], row["accepted"])
+        for row in newsroom.db.execute(
+            "SELECT editor_id, id, accepted FROM attempt WHERE purpose = 'answer' ORDER BY id"
+        )
+    }
+
+    def standing(editor: Editor) -> tuple[int, int]:
+        if editor.id not in latest:
+            return 1, 0
+        attempt_id, accepted = latest[editor.id]
+        return (0, -attempt_id) if accepted else (2, attempt_id)
+
+    return sorted(
+        (
+            editor
+            for editor in on_duty
+            if editor.upstream_ids and editor.id not in exclude_ids and editor.family not in exclude_families
+        ),
+        key=standing,
+    )
+
+
+def eligible_editors(
+    newsroom: Newsroom, exclude_ids: Collection[str] = (), exclude_families: Collection[str] = ()
+) -> list[Editor] | None:
+    on_duty = _on_duty(newsroom)
+    if on_duty is None:
+        return None
+    return _rank(newsroom, on_duty, exclude_ids, exclude_families)
+
+
+def unused_prompts(newsroom: Newsroom) -> list[Prompt]:
+    """Prompts with no open or published matchup, in bank order; else the whole bank again."""
+    used = {
+        row["prompt_id"]: (row["is_open"], row["last_published"] or "")
+        for row in newsroom.db.execute(
+            "SELECT prompt_id, max(state = 'open') AS is_open, max(published_at) AS last_published"
+            " FROM matchup WHERE state IN ('open', 'published') GROUP BY prompt_id"
+        )
+    }
+    unused = [prompt for prompt in newsroom.prompts if prompt.id not in used]
+    # Least recently published first; one that is open now comes last.
+    return unused or sorted(newsroom.prompts, key=lambda prompt: used[prompt.id])
+
+
+def _open_attempt(
+    newsroom: Newsroom, editor_id: str, purpose: str, assignment_id: int | None = None, edition_id: int | None = None
+) -> int:
+    """The row written before a call; a null outcome marks a call that has not come back."""
+    return newsroom.db.execute(
+        "INSERT INTO attempt (assignment_id, edition_id, editor_id, purpose, started_at) VALUES (?, ?, ?, ?, ?)",
+        (assignment_id, edition_id, editor_id, purpose, to_db(newsroom.clock())),
+    ).lastrowid
+
+
+def _close_attempt(
+    newsroom: Newsroom,
+    attempt_id: int,
+    reply: Attempt,
+    codes: list[str] | None = None,
+    accepted: bool | None = None,
+) -> None:
+    newsroom.db.execute(
+        "UPDATE attempt SET outcome = ?, status_code = ?, finish_reason = ?, routed_via = ?,"
+        " fallback_trail = ?, retry_at = ?, duration_s = ?, check_codes = ?, accepted = ? WHERE id = ?",
+        (
+            reply.outcome,
+            reply.status_code,
+            None if reply.finish_reason is None else _clean(reply.finish_reason),
+            reply.routed_via_raw,
+            reply.fallback_trail,
+            None if reply.retry_at is None else to_db(reply.retry_at),
+            reply.duration_s,
+            None if codes is None else json.dumps(codes),
+            accepted,
+            attempt_id,
+        ),
+    )
+
+
+def start_edition(newsroom: Newsroom) -> int | None:
+    """A new edition with its matchup and assignments; None, with a note, when none can be."""
+    on_duty = _on_duty(newsroom)
+    if on_duty is None:
+        _write_note(newsroom, "gateway_closed", "the gateway did not list its models")
+        return None
+    eligible = _rank(newsroom, on_duty)
+    if len({editor.family for editor in eligible}) < 2:
+        _write_note(newsroom, "too_few_editors", "fewer than two families are on duty")
+        return None
+    prompts = unused_prompts(newsroom)[:_CHIEF_PROMPT_LIMIT]
+    if not prompts:
+        _write_note(newsroom, "no_prompts", "the prompt bank is empty")
+        return None
+
+    ready = {editor.id for editor in on_duty}
+    chief = next((id for id in newsroom.config.chiefs if id in ready), None)
+    attempt_id = reply = choice = None
+    if chief is not None:
+        with transaction(newsroom.db):
+            attempt_id = _open_attempt(newsroom, chief, "chief")
+        reply = newsroom.client.complete(
+            chief,
+            chief_messages(prompts, eligible, newsroom.config.matchup_size),
+            purpose="chief",
+            max_tokens=newsroom.config.chief_max_tokens,
+            timeout_s=newsroom.config.chief_timeout_s,
+        )
+        if reply.outcome == "unreachable":
+            with transaction(newsroom.db):
+                _close_attempt(newsroom, attempt_id, reply)
+                _write_note(newsroom, "gateway_closed", "the gateway closed before the editor-in-chief answered")
+            return None
+        choice = read_choice(reply.text, prompts, eligible, newsroom.config.matchup_size)
+        if choice is not None:
+            choice = replace(choice, planned_by=chief)
+    if choice is None:
+        choice = fallback_choice(prompts, eligible, newsroom.config.matchup_size)
+
+    started_at = newsroom.clock()
+    with transaction(newsroom.db):
+        edition_id = _insert_edition(newsroom, choice, started_at, calls_used=0 if chief is None else 1)
+        if chief is not None:
+            _close_attempt(newsroom, attempt_id, reply)
+            newsroom.db.execute("UPDATE attempt SET edition_id = ? WHERE id = ?", (edition_id, attempt_id))
+    return edition_id
+
+
+def _insert_edition(newsroom: Newsroom, choice: Choice, started_at: datetime, *, calls_used: int) -> int:
+    """The edition, its matchup, assignments and suggestions, inside the caller's transaction."""
+    deadline_at = started_at + timedelta(minutes=newsroom.config.deadline_minutes)
+    edition_id = newsroom.db.execute(
+        "INSERT INTO edition (day, started_at, deadline_at, planned_by, calls_used) VALUES (?, ?, ?, ?, ?)",
+        (
+            started_at.astimezone(newsroom.config.timezone).date().isoformat(),
+            to_db(started_at),
+            to_db(deadline_at),
+            choice.planned_by,
+            calls_used,
+        ),
+    ).lastrowid
+    matchup_id = newsroom.db.execute(
+        "INSERT INTO matchup (edition_id, kind, prompt_id, prompt_text, instructions, state)"
+        " VALUES (?, 'prompt', ?, ?, ?, 'open')",
+        (edition_id, choice.prompt.id, choice.prompt.text, ANSWER_INSTRUCTIONS),
+    ).lastrowid
+    for slot, editor in enumerate(choice.editors, 1):
+        _insert_assignment(newsroom, matchup_id, slot, editor)
+    # Only a chief suggests, so `planned_by` is then the chief's id.
+    for text in choice.suggestions:
+        newsroom.db.execute(
+            "INSERT INTO suggestion (edition_id, text, suggested_by, created_at) VALUES (?, ?, ?, ?)",
+            (edition_id, _clean(text), choice.planned_by, to_db(started_at)),
+        )
+    return edition_id
+
+
+def _insert_assignment(
+    newsroom: Newsroom, matchup_id: int, slot: int, editor: Editor, replaces: int | None = None
+) -> int:
+    return newsroom.db.execute(
+        "INSERT INTO assignment (matchup_id, slot, editor_id, family, state, replaces)"
+        " VALUES (?, ?, ?, ?, 'pending', ?)",
+        (matchup_id, slot, editor.id, editor.family, replaces),
+    ).lastrowid
+
+
+def _assignment(newsroom: Newsroom, assignment_id: int) -> sqlite3.Row:
+    """The assignment with what its matchup and edition say about it."""
+    return newsroom.db.execute(
+        "SELECT assignment.*, matchup.edition_id, matchup.prompt_text, matchup.instructions,"
+        " edition.calls_used, edition.deadline_at FROM assignment"
+        " JOIN matchup ON matchup.id = assignment.matchup_id"
+        " JOIN edition ON edition.id = matchup.edition_id WHERE assignment.id = ?",
+        (assignment_id,),
+    ).fetchone()
+
+
+def _set_state(
+    newsroom: Newsroom, assignment_id: int, state: str, *, retry_at: datetime | None = None, repeats: int = 0
+) -> None:
+    """`repeats` is added to the count of times asked again."""
+    newsroom.db.execute(
+        "UPDATE assignment SET state = ?, retry_at = ?, repeats = repeats + ? WHERE id = ?",
+        (state, None if retry_at is None else to_db(retry_at), repeats, assignment_id),
+    )
+
+
+def _add_calls(newsroom: Newsroom, edition_id: int, number: int) -> None:
+    newsroom.db.execute("UPDATE edition SET calls_used = calls_used + ? WHERE id = ?", (number, edition_id))
+
+
+def commission(newsroom: Newsroom, assignment_id: int) -> str:
+    """At most one call for one pending assignment; its new state, or "unreachable"."""
+    row = _assignment(newsroom, assignment_id)
+    if row["state"] != "pending":
+        return row["state"]
+    editor = newsroom.roster.get(row["editor_id"])
+    if editor is None:
+        with transaction(newsroom.db):
+            _set_state(newsroom, assignment_id, "cancelled")
+        return "cancelled"
+    if row["calls_used"] >= newsroom.config.max_calls_per_edition:
+        with transaction(newsroom.db):
+            _set_state(newsroom, assignment_id, "failed")
+            _write_note(newsroom, "cap_reached", "the edition has used all its calls")
+        return "failed"
+
+    with transaction(newsroom.db):
+        attempt_id = _open_attempt(newsroom, editor.id, "answer", assignment_id, row["edition_id"])
+        _add_calls(newsroom, row["edition_id"], 1)
+    reply = newsroom.client.complete(
+        editor.id,
+        [{"role": "system", "content": row["instructions"]}, {"role": "user", "content": row["prompt_text"]}],
+        purpose="answer",
+        max_tokens=newsroom.config.answer_max_tokens,
+        timeout_s=newsroom.config.answer_timeout_s,
+    )
+    if reply.outcome == "answered":
+        return _take_answer(newsroom, row, editor, attempt_id, reply)
+    return _take_no_answer(newsroom, row, attempt_id, reply)
+
+
+def _take_answer(newsroom: Newsroom, row: sqlite3.Row, editor: Editor, attempt_id: int, reply: Attempt) -> str:
+    text = _clean(reply.text or "")
+    if authorship_ok(editor, reply.routed_via):
+        codes = check_answer(
+            text,
+            reply.finish_reason,
+            newsroom.roster.names(),
+            min_words=newsroom.config.answer_min_words,
+            max_words=newsroom.config.answer_max_words,
+        )
+    else:
+        codes = ["wrong_author"]
+    # Design 6.6: an answer whose only fault is naming a model is asked for once more.
+    ask_again = codes == ["names_a_model"] and row["repeats"] == 0
+    state = "delivered" if not codes else "pending" if ask_again else "failed"
+    with transaction(newsroom.db):
+        _close_attempt(newsroom, attempt_id, reply, codes, not codes)
+        _set_state(newsroom, row["id"], state, repeats=int(ask_again))
+        if state == "delivered":
+            newsroom.db.execute(
+                "INSERT INTO entry (matchup_id, assignment_id, editor_id, family, text, routed_via, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    row["matchup_id"],
+                    row["id"],
+                    editor.id,
+                    row["family"],
+                    text,
+                    reply.routed_via_raw,
+                    to_db(newsroom.clock()),
+                ),
+            )
+    return state
+
+
+def _take_no_answer(newsroom: Newsroom, row: sqlite3.Row, attempt_id: int, reply: Attempt) -> str:
+    """A closed gateway, a refusal, a timeout or an error."""
+    state, retry_at = "failed", None
+    if reply.outcome == "unreachable":
+        state = "pending"
+    elif reply.outcome == "refused" and reply.retry_at is not None:
+        limit = newsroom.clock() + timedelta(minutes=newsroom.config.retry_limit_minutes)
+        if reply.retry_at <= min(limit, from_db(row["deadline_at"])):
+            state, retry_at = "waiting", reply.retry_at
+    with transaction(newsroom.db):
+        _close_attempt(newsroom, attempt_id, reply, accepted=False)
+        _set_state(newsroom, row["id"], state, retry_at=retry_at)
+        if reply.outcome == "unreachable":
+            # No model was reached: the call is not counted against the edition's cap.
+            _add_calls(newsroom, row["edition_id"], -1)
+    return "unreachable" if reply.outcome == "unreachable" else state
+
+
+def appoint_standby(newsroom: Newsroom, failed_assignment_id: int) -> int | None:
+    """A new pending assignment in a failed or cancelled one's slot; None when there is none to make."""
+    row = _assignment(newsroom, failed_assignment_id)
+    if row["calls_used"] >= newsroom.config.max_calls_per_edition:
+        return None
+    asked = newsroom.db.execute(
+        "SELECT editor_id, family, state, replaces FROM assignment WHERE matchup_id = ?", (row["matchup_id"],)
+    ).fetchall()
+    if row["state"] not in ("failed", "cancelled") or any(a["replaces"] == failed_assignment_id for a in asked):
+        return None
+    eligible = eligible_editors(
+        newsroom,
+        {a["editor_id"] for a in asked},
+        {a["family"] for a in asked if a["state"] in _LIVE_STATES},
+    )
+    if eligible is None:
+        raise GatewayClosed("the gateway did not list its models")
+    if not eligible:
+        return None
+    with transaction(newsroom.db):
+        return _insert_assignment(newsroom, row["matchup_id"], row["slot"], eligible[0], failed_assignment_id)
+
+
+def close_interrupted(newsroom: Newsroom) -> int:
+    """Close the attempts a killed run left open, and fail their pending assignments."""
+    with transaction(newsroom.db):
+        newsroom.db.execute(
+            "UPDATE assignment SET state = 'failed' WHERE state = 'pending'"
+            " AND id IN (SELECT assignment_id FROM attempt WHERE outcome IS NULL)"
+        )
+        return newsroom.db.execute(
+            "UPDATE attempt SET outcome = 'error', check_codes = ?, accepted = 0 WHERE outcome IS NULL",
+            (json.dumps(["interrupted"]),),
+        ).rowcount
