@@ -174,6 +174,43 @@ def test_gzip_body_is_inflated_and_bounded(server):
     assert refusal(server, max_bytes=5000) == "too_large"
 
 
+def test_data_after_the_gzip_body_is_refused(server):
+    headers = {**HTML, "Content-Encoding": "gzip"}
+    whole = gzip.compress(b"<p>small</p>")
+    server.reply = lambda h: send(h, headers=headers, body=whole + b"<p>smuggled</p>")
+    assert refusal(server) == "network"
+    server.reply = lambda h: send(h, headers=headers, body=whole + gzip.compress(b"<p>second</p>"))
+    assert refusal(server) == "network"
+
+
+def test_body_shorter_than_its_stated_length_is_refused(server):
+    def reply(h):
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html; charset=utf-8")
+        h.send_header("Content-Length", "100")
+        h.end_headers()
+        h.wfile.write(b"<p>cut")
+        h.close_connection = True
+
+    server.reply = reply
+    assert refusal(server) == "network"
+
+
+def test_gzip_body_that_stops_before_its_end_is_refused(server):
+    headers = {**HTML, "Content-Encoding": "gzip"}
+    whole = gzip.compress(b"<p>small</p>")
+    # The stated length is honest, so only the unfinished stream can show the cut.
+    server.reply = lambda h: send(h, headers=headers, body=whole[:-8])
+    assert refusal(server) == "network"
+
+
+@pytest.mark.parametrize("charset", ["punycode", "PUNYCODE", '"punycode"'])
+def test_punycode_charset_is_read_as_utf8(server, charset):
+    server.reply = lambda h: send(h, headers={"Content-Type": f"text/html; charset={charset}"},
+                                  body="<p>a-b caf\u00e9</p>".encode())
+    assert fetch(server).html == "<p>a-b caf\u00e9</p>"
+
+
 def test_not_html(server):
     server.reply = lambda h: send(h, headers={"Content-Type": "application/pdf"}, body=b"%PDF")
     assert refusal(server) == "not_html"

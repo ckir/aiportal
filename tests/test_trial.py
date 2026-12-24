@@ -735,3 +735,42 @@ def test_run_trial_refuses_bad_sources_before_any_work(g, client, roster, tmp_pa
     assert (fetched, g.requests) == ([], [])
     assert list((tmp_path / "data").glob("*-sources.md")) == []
     assert sum(why in line for line in capsys.readouterr().err.splitlines()) == 1
+
+
+def files_in(directory):
+    return {path.name: path.read_bytes() for path in directory.iterdir()}
+
+
+def test_run_trial_never_overwrites_an_earlier_run(g, client, roster, tmp_path):
+    roster = with_upstream_ids(roster, {model_id: (f"made-up/{model_id}",) for model_id in (A, B, C)})
+    serve(g, roster, [A, B, C])
+    assert run(client, roster, tmp_path)["stopped"] is None
+    before, sent = files_in(tmp_path / "data"), len(g.requests)
+    assert sorted(before) == [
+        "s0-trial-20261223T120005Z-articles.md", "s0-trial-20261223T120005Z-sources.md", "s0-trial-20261223T120005Z.jsonl",
+    ]
+    assert all(before.values())
+    with pytest.raises(FileExistsError):
+        run(client, roster, tmp_path)  # the same clock, so the same file names
+    assert files_in(tmp_path / "data") == before
+    assert len(g.requests) == sent
+
+
+def test_sources_file_is_never_overwritten(tmp_path):
+    path = sources_file(tmp_path)
+    before = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        _write_sources(path, "20261223T110000Z", [_Source(URL_1, "c", "other text", "other text")])
+    assert path.read_bytes() == before
+
+
+def test_recheck_never_overwrites_an_earlier_run(g, client, roster, tmp_path):
+    checker_answers(g, roster)
+    records, sources = two_articles(tmp_path), sources_file(tmp_path)
+    assert recheck(client, roster, tmp_path, records, sources=sources)["verdicts_readable"] == 6
+    before, sent = files_in(tmp_path / "new" / "data"), len(g.requests)
+    assert list(before) == ["s0-recheck-20261223T130005Z.jsonl"] and all(before.values())
+    with pytest.raises(FileExistsError):
+        recheck(client, roster, tmp_path, records, sources=sources)
+    assert files_in(tmp_path / "new" / "data") == before
+    assert len(g.requests) == sent
