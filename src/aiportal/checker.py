@@ -29,8 +29,8 @@ def _no_repeated_key(pairs: list[tuple[str, object]]) -> dict:
     return found
 
 
-def parse_verdict(text: str | None) -> Verdict | None:
-    """The verdict when the answer is nothing but a well-formed one, else None."""
+def read_one_object(text: str | None) -> dict | None:
+    """The object when the answer is nothing but one JSON object with no repeated key, else None."""
     answer = (text or "").strip()
     if fenced := _FENCE.fullmatch(answer):
         answer = fenced[1]
@@ -38,7 +38,13 @@ def parse_verdict(text: str | None) -> Verdict | None:
         found = json.loads(answer, object_pairs_hook=_no_repeated_key)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(found, dict) or found.keys() != {"verdict", "unsupported_claims"}:
+    return found if isinstance(found, dict) else None
+
+
+def parse_verdict(text: str | None) -> Verdict | None:
+    """The verdict when the answer is nothing but a well-formed one, else None."""
+    found = read_one_object(text)
+    if found is None or found.keys() != {"verdict", "unsupported_claims"}:
         return None
     verdict = found["verdict"]
     claims = found["unsupported_claims"]
