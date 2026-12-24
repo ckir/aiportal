@@ -38,8 +38,13 @@ def test_on_duty_needs_ready(roster):
               ModelEntry("auto", "x", 1, None), ModelEntry("not-on-roster", "x", 1, "ready")]
     assert [e.id for e in roster.on_duty(models)] == ["gpt-oss-120b"]
 
-def test_shipped_roster_has_the_nine_ids_one_per_family(roster):
+def test_frozen_roster_has_the_nine_ids_one_per_family(roster):
     assert [e.id for e in roster.editors] == NINE_IDS and len({e.family for e in roster.editors}) == 9
+
+def test_shipped_roster_can_staff_a_matchup(shipped_roster):
+    editors = shipped_roster.editors
+    assert len({e.family for e in editors}) == len(editors) >= 2
+    assert all(e.upstream_ids for e in editors)  # an editor with none can never be given a byline
 
 @pytest.mark.parametrize("fault", ["duplicate_id", "duplicate_family", "missing_field"])
 def test_bad_roster_file_is_refused(tmp_path, fault):

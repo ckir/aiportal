@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from conftest import KEY
+from conftest import FROZEN_ENV, KEY
 
 from aiportal import cli
 from aiportal.db import open_db, to_db
@@ -20,10 +20,9 @@ def isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("AIPORTAL_GATEWAY_URL", "http://standin")
     monkeypatch.setenv("AIPORTAL_GATEWAY_KEY_FILE", str(tmp_path / "gateway.key"))
     monkeypatch.setenv("AIPORTAL_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("AIPORTAL_ROSTER_FILE", raising=False)
     monkeypatch.delenv("AIPORTAL_DB_FILE", raising=False)
-    monkeypatch.delenv("AIPORTAL_NEWSROOM_FILE", raising=False)
-    monkeypatch.delenv("AIPORTAL_PROMPTS_FILE", raising=False)
+    for name, value in FROZEN_ENV.items():
+        monkeypatch.setenv(name, value)
 
 
 @pytest.fixture
@@ -328,7 +327,7 @@ def test_newsroom_status_tells_the_reasons_apart(newsroom_cli, roster, monkeypat
         answers(g, roster, id, f"{GOOD} I am ChatGPT.")
     scenario("failed_checks")
 
-    default_config = load_settings({}).newsroom_file
+    default_config = load_settings(FROZEN_ENV).newsroom_file
     capped = tmp_path / "capped.toml"
     text, replaced = re.subn(r"(?m)^max_calls_per_edition = .*$", "max_calls_per_edition = 1", default_config.read_text())
     assert replaced == 1
@@ -337,7 +336,7 @@ def test_newsroom_status_tells_the_reasons_apart(newsroom_cli, roster, monkeypat
     for id in WRITERS[:2]:
         answers(g, roster, id)
     scenario("cap")
-    monkeypatch.delenv("AIPORTAL_NEWSROOM_FILE")
+    monkeypatch.setenv("AIPORTAL_NEWSROOM_FILE", str(default_config))
 
     g.down()
     scenario("closed")

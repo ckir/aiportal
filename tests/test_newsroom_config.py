@@ -55,16 +55,18 @@ def _refusal(tmp_path, roster, content):
     return str(error.value).replace(str(path), "")
 
 
-def test_shipped_files_load(roster):
+def test_shipped_files_load(shipped_roster):
     settings = load_settings({})
-    load_newsroom_config(settings.newsroom_file, roster)
+    load_newsroom_config(settings.newsroom_file, shipped_roster)
     load_prompts(settings.prompts_file)
 
 
-def test_shipped_bank_and_first_chief(roster):
+def test_shipped_settings_fit_the_shipped_roster(shipped_roster):
     settings = load_settings({})
-    assert len(load_prompts(settings.prompts_file)) == 6
-    assert load_newsroom_config(settings.newsroom_file, roster).chiefs[0] == "gpt-oss-120b"
+    assert len(load_prompts(settings.prompts_file)) >= 2
+    config = load_newsroom_config(settings.newsroom_file, shipped_roster)
+    assert 2 <= config.matchup_size <= len(shipped_roster.editors)
+    assert config.chiefs and set(config.chiefs) <= {e.id for e in shipped_roster.editors}
 
 
 def test_every_setting_is_read(tmp_path, roster):

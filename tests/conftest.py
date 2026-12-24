@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -8,8 +9,24 @@ from aiportal.settings import load_settings
 from aiportal.testing.standin import StandInGateway
 
 
+# Frozen copies of the three shipped files, so that their owner may edit those freely.
+_DATA = Path(__file__).parent / "data"
+FROZEN_ENV = {
+    "AIPORTAL_ROSTER_FILE": str(_DATA / "roster.toml"),
+    "AIPORTAL_NEWSROOM_FILE": str(_DATA / "newsroom.toml"),
+    "AIPORTAL_PROMPTS_FILE": str(_DATA / "prompts.toml"),
+}
+
+
 @pytest.fixture
 def roster():
+    """The frozen nine-editor roster the tests are written against."""
+    return load_roster(load_settings(FROZEN_ENV).roster_file)
+
+
+@pytest.fixture
+def shipped_roster():
+    """The roster in config/, which its owner re-picks: assert little about it."""
     return load_roster(load_settings({}).roster_file)
 
 

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import KEY
+from conftest import FROZEN_ENV, KEY
 
 from aiportal import cli
 from aiportal.gateway import GatewayClient
@@ -37,7 +37,7 @@ def isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("AIPORTAL_GATEWAY_URL", "http://standin")
     monkeypatch.setenv("AIPORTAL_GATEWAY_KEY_FILE", str(tmp_path / "gateway.key"))
     monkeypatch.setenv("AIPORTAL_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("AIPORTAL_ROSTER_FILE", raising=False)
+    monkeypatch.setenv("AIPORTAL_ROSTER_FILE", FROZEN_ENV["AIPORTAL_ROSTER_FILE"])
     monkeypatch.delenv("AIPORTAL_POLL_UNTIL", raising=False)
     monkeypatch.setattr(cli, "_gateway_version", lambda: "9.9.9")
 

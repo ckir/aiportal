@@ -5,7 +5,7 @@
 timezone = "Europe/Athens"
 not_before = "06:00"
 
-matchup_size = 4
+matchup_size = 3
 deadline_minutes = 180
 retry_limit_minutes = 15
 voting_hours = 24
@@ -24,4 +24,4 @@ chief_timeout_s = 120
 max_calls_per_edition = 16
 
 # editor-in-chief candidates (roster ids), most reliable first
-chiefs = ["gpt-oss-120b", "nemotron-3-ultra-550b", "deepseek-v4.1-flash-1017"]
+chiefs = ["gpt-oss-120b", "nemotron-3.5-super-vl"]

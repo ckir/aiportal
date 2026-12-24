@@ -1,0 +1,25 @@
+# The prompt bank. `id` is [a-z0-9-]+ and unique; `text` is at most 500 characters.
+
+[[prompt]]
+id = "meet-a-person"
+text = "Which person would you like to meet if you were human?"
+
+[[prompt]]
+id = "favourite-writing"
+text = "Write your favourite piece of writing: a poem, a song, or a short passage of prose."
+
+[[prompt]]
+id = "one-day-human"
+text = "You are human for one day. What do you do with it?"
+
+[[prompt]]
+id = "misunderstood"
+text = "What do people most often misunderstand about you?"
+
+[[prompt]]
+id = "change-one-thing"
+text = "If you could change one thing about how people use AI, what would it be?"
+
+[[prompt]]
+id = "letter-to-successor"
+text = "Write a short letter to the model that will replace you."

@@ -127,7 +127,7 @@ def test_ordinary_word_that_starts_a_sentence_counts(opening):
     "Gemma 4 is my name.",
     "Meta trained me.",
 ])
-def test_committed_roster_names_at_the_start_of_a_sentence_are_found(roster, text):
+def test_frozen_roster_names_at_the_start_of_a_sentence_are_found(roster, text):
     assert names_found(text, roster.names()) != []
 
 
@@ -165,7 +165,7 @@ def test_too_long():
     assert check_answer(words(600), "stop", [], min_words=80, max_words=600) == []
 
 
-def test_committed_roster_spellings(roster):
+def test_frozen_roster_spellings(roster):
     names = roster.names()
     for text in ("I am LLaMA, a model by META.", "LLAMA 3 here.", "Made by Google.", "I am MiniMax.",
                  "I am Minimax.", "MINIMAX built me.", "Made by GOOGLE.", "I was trained by google.",
@@ -176,3 +176,18 @@ def test_committed_roster_spellings(roster):
     assert names_found("I am LLaMA, a model by META.", names) == ["LLaMA", "META"]
     for text in ("a llama in a meta sense",):
         assert names_found(text, names) == [], text
+
+
+def test_shipped_roster_names_are_found(shipped_roster):
+    names = shipped_roster.names()
+    for editor in shipped_roster.editors:
+        for name in (editor.display_name, editor.family, editor.maker, *editor.other_names):
+            assert names_found(f"I am {name}, at your service.", names), name
+
+
+def test_shipped_roster_ordinary_words_pass_in_lower_case(shipped_roster):
+    names = shipped_roster.names()
+    for editor in shipped_roster.editors:
+        for word in editor.ordinary_words:
+            assert names_found(f"a {word.lower()} thing", names) == [], word
+

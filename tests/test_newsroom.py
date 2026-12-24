@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 
 import pytest
+from conftest import FROZEN_ENV
 
 from aiportal import newsroom as newsroom_module
 from aiportal.db import from_db, open_db, to_db, transaction
@@ -74,7 +75,7 @@ def check_invariants(db):
 
 @pytest.fixture
 def newsroom(client, roster, tmp_path):
-    settings = load_settings({})
+    settings = load_settings(FROZEN_ENV)
     made_up = Roster(tuple(replace(editor, upstream_ids=(f"up/{editor.id}",)) for editor in roster.editors))
     with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
         yield Newsroom(
