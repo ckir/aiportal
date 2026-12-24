@@ -1,6 +1,6 @@
 import pytest
 
-from aiportal.checks import check_article, links_in, longest_shared_run
+from aiportal.checks import check_answer, check_article, links_in, longest_shared_run, names_found
 
 
 def words(n):
@@ -86,3 +86,64 @@ def test_as_an_ai_language_model_is_a_refusal():
 def test_a_given_link_ending_in_punctuation_can_be_cited(link):
     assert check_article(words(500) + " " + link, "stop", [link]) == []
     assert "foreign_link" in check_article(words(500) + " https://b.example/other", "stop", [link])
+
+
+def test_ordinary_words_pass_and_names_fail():
+    names = [("Llama", True), ("Meta", True), ("OpenAI", False), ("GPT", False)]
+    assert names_found("I would be a llama, in a meta-level sense.", names) == []
+    assert names_found("Llama herding sounds restful.", names) == []            # first word of a sentence
+    assert names_found("I was trained by Meta.", names) == ["Meta"]
+    assert names_found("As Llama, I disagree.", names) == ["Llama"]
+    assert names_found("openai built me", names) == ["OpenAI"]
+    assert names_found("OpenAI's models", names) == ["OpenAI"]
+    assert names_found("the GPTs and a gptx-like thing", names) == []           # whole words only
+    assert names_found("I am GPT-4.", names) == ["GPT"]
+
+
+def test_names_found_reports_each_name_once_in_given_order():
+    names = [("GPT", False), ("Llama", True), ("GPT", False), ("Z.ai", False)]
+    text = "Llama herding is fun. I left Z.ai, and Llama met _gpt_ and GPT."
+    assert names_found(text, names) == ["GPT", "Llama", "Z.ai"]
+    assert names_found("Zxai", names) == []
+
+
+@pytest.mark.parametrize("opening", [
+    "", "Yes. ", "Yes! ", "Why? ", "Note: ", "Yes.\n", "a heading\n## ", "**", "> - ",
+    "He said. \u201c", "Yes. '",
+])
+def test_ordinary_word_that_starts_a_sentence_passes(opening):
+    assert names_found(opening + "Llama herding.", [("Llama", True)]) == []
+
+
+def test_answer_passes():
+    assert check_answer(words(100), "stop", [("OpenAI", False)], min_words=80, max_words=600) == []
+
+
+def test_answer_codes_come_in_fixed_order():
+    text = "I cannot help with that, said OpenAI to me today."
+    assert len(text.split()) == 10
+    codes = check_answer(text, "length", [("OpenAI", False)], min_words=80, max_words=600)
+    assert codes == ["not_finished", "refusal", "too_short", "names_a_model"]
+
+
+def test_saying_it_is_an_ai_is_not_a_refusal():
+    text = "As an AI, I cannot meet anyone, but if I could ... " + words(100)
+    assert check_answer(text, "stop", [], min_words=80, max_words=600) == []
+
+
+@pytest.mark.parametrize("opening", [
+    "I can't assist.", "I won\u2019t write that.", "I'm unable to do that.", "I am unable to fulfil it.",
+])
+def test_refusal_openings(opening):
+    text = f"{opening} {words(100)}"
+    assert check_answer(text, "stop", [], min_words=80, max_words=600) == ["refusal"]
+
+
+def test_refusal_after_the_opening_is_not_one():
+    text = words(100) + " I cannot help with that."
+    assert check_answer(text, "stop", [], min_words=80, max_words=600) == []
+
+
+def test_too_long():
+    assert check_answer(words(601), "stop", [], min_words=80, max_words=600) == ["too_long"]
+    assert check_answer(words(600), "stop", [], min_words=80, max_words=600) == []

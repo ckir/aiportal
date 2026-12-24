@@ -7,6 +7,7 @@ id = "glm-5.3"
 display_name = "GLM 5.3"
 family = "GLM"
 maker = "Z.ai"
+other_names = ["Zhipu", "ChatGLM"]
 # seen only in a refusal's fallback trail
 upstream_ids = ["z-ai/glm-5.3:free"]
 
@@ -22,6 +23,7 @@ id = "gpt-oss-120b"
 display_name = "GPT-OSS 120B"
 family = "GPT-OSS"
 maker = "OpenAI"
+other_names = ["ChatGPT", "GPT"]
 upstream_ids = ["openai/gpt-oss-120b", "gpt-oss-120b"]
 
 [[editor]]
@@ -45,6 +47,8 @@ id = "gemma-4-31b"
 display_name = "Gemma 4 31B"
 family = "Gemma"
 maker = "Google"
+other_names = ["Gemini"]
+ordinary_words = ["Gemma"]
 # seen only in a refusal's fallback trail
 upstream_ids = ["google/gemma-4-31b-it:free"]
 
@@ -53,6 +57,7 @@ id = "qwen3.5-397b"
 display_name = "Qwen3.5 397B"
 family = "Qwen"
 maker = "Alibaba"
+other_names = ["Qwen", "Tongyi"]
 # seen only in a refusal's fallback trail
 upstream_ids = ["Qwen3.5-397B-A17B"]
 
@@ -61,6 +66,7 @@ id = "llama-3.3-70b"
 display_name = "Llama 3.3 70B"
 family = "Llama"
 maker = "Meta"
+ordinary_words = ["Llama", "Meta"]
 # seen only in a refusal's fallback trail
 upstream_ids = ["Meta-Llama-3_3-70B-Instruct"]
 
@@ -69,5 +75,6 @@ id = "mistral-small-3.2-24b"
 display_name = "Mistral Small 3.2 24B"
 family = "Mistral"
 maker = "Mistral AI"
+ordinary_words = ["Mistral"]
 # seen only in a refusal's fallback trail
 upstream_ids = ["Mistral-Small-3.2-24B-Instruct-2506"]

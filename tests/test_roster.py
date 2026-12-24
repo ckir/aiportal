@@ -100,3 +100,38 @@ def test_missing_or_invalid_roster_file_is_roster_error(tmp_path, content):
     with pytest.raises(RosterError) as raised:
         load_roster(path)
     assert str(path) in str(raised.value)
+
+
+def test_roster_names_are_longest_first_and_distinct(roster):
+    names = roster.names()
+    texts = [name for name, _ in names]
+    assert texts == sorted(texts, key=len, reverse=True)
+    assert len(texts) == len(set(texts))
+    assert names.index(("Mistral AI", False)) < names.index(("Mistral", True))
+    assert [ordinary for name, ordinary in names if name == "Meta"] == [True]
+    assert {("ChatGPT", False), ("GPT", False), ("Gemini", False), ("Tongyi", False), ("ChatGLM", False),
+            ("Zhipu", False), ("Qwen", False), ("Gemma", True), ("Llama", True)} <= set(names)
+
+
+def _write_editor(path, **extra):
+    editor = _GOOD_EDITOR | extra
+    path.write_text("[[editor]]\n" + "".join(f"{name} = {value}\n" for name, value in editor.items()), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("key", "toml_value"),
+    [("ordinary_words", '["Other"]'), ("ordinary_words", '["fa"]'), ("ordinary_words", '"A"'),
+     ("ordinary_words", '[""]'), ("other_names", '"abc"'), ("other_names", "[1]"), ("other_names", '[""]')],
+)
+def test_ordinary_word_must_be_one_of_the_editors_names(tmp_path, key, toml_value):
+    path = tmp_path / "roster.toml"
+    _write_editor(path, **{key: toml_value})
+    with pytest.raises(RosterError):
+        load_roster(path)
+
+
+def test_existing_roster_file_without_the_new_fields_still_loads(tmp_path):
+    path = tmp_path / "roster.toml"
+    _write_editor(path)
+    editor = load_roster(path).get("a")
+    assert editor.other_names == () and editor.ordinary_words == ()

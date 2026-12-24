@@ -19,6 +19,8 @@ class Editor:
     family: str
     maker: str
     upstream_ids: tuple[str, ...]
+    other_names: tuple[str, ...] = ()  # further names that identify this model
+    ordinary_words: tuple[str, ...] = ()  # those of its names that are also English words
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,14 @@ class Roster:
     def on_duty(self, models: Iterable[ModelEntry]) -> list[Editor]:
         ready = {model.id for model in models if model.is_ready}
         return [editor for editor in self.editors if editor.id in ready]
+
+    def names(self) -> tuple[tuple[str, bool], ...]:
+        """Every name of every editor, with whether it is an ordinary word, longest first."""
+        names: dict[str, bool] = {}
+        for editor in self.editors:
+            for name in (editor.display_name, editor.family, editor.maker, *editor.other_names):
+                names[name] = names.get(name, False) or name in editor.ordinary_words
+        return tuple(sorted(names.items(), key=lambda item: len(item[0]), reverse=True))
 
 
 def _is_text(value: object) -> bool:
@@ -58,15 +68,27 @@ def load_roster(path: Path) -> Roster:
                 family=table["family"],
                 maker=table["maker"],
                 upstream_ids=table["upstream_ids"],
+                other_names=table.get("other_names", []),
+                ordinary_words=table.get("ordinary_words", []),
             )
         except KeyError as error:
             raise RosterError(f"roster {path}: an editor lacks the field {error}") from None
         for field in ("id", "display_name", "family", "maker"):
             if not _is_text(getattr(editor, field)):
                 raise RosterError(f"roster {path}: {field} must be a non-empty string")
-        if not isinstance(editor.upstream_ids, list) or not all(map(_is_text, editor.upstream_ids)):
-            raise RosterError(f"roster {path}: upstream_ids must be a list of non-empty strings")
-        editor = replace(editor, upstream_ids=tuple(editor.upstream_ids))
+        for field in ("upstream_ids", "other_names", "ordinary_words"):
+            values = getattr(editor, field)
+            if not isinstance(values, list) or not all(map(_is_text, values)):
+                raise RosterError(f"roster {path}: {field} must be a list of non-empty strings")
+        editor = replace(
+            editor,
+            upstream_ids=tuple(editor.upstream_ids),
+            other_names=tuple(editor.other_names),
+            ordinary_words=tuple(editor.ordinary_words),
+        )
+        own = {editor.display_name, editor.family, editor.maker, *editor.other_names}
+        if not own.issuperset(editor.ordinary_words):
+            raise RosterError(f"roster {path}: an ordinary word of {editor.id} is not one of its names")
         if any(other.id == editor.id for other in editors):
             raise RosterError(f"roster {path}: duplicate id {editor.id}")
         if any(other.family == editor.family for other in editors):

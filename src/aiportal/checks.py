@@ -1,4 +1,4 @@
-"""Plain checks on an article. Its text is untrusted model output."""
+"""Plain checks on an article or a prompt answer. Both are untrusted model output."""
 
 import re
 from collections.abc import Sequence
@@ -20,10 +20,66 @@ _REFUSAL = re.compile(
     r"|as an ai language model|as an ai assistant|as an ai model|as an ai, i)(?!\w)"
 )
 _OPENING = 200
+# Narrower than for an article: an answer may well start "As an AI, I cannot meet anyone".
+_ANSWER_REFUSAL = re.compile(
+    r"(?<!\w)(?:i can't|i cannot|i won't|i'm unable to|i am unable to)\s+"
+    r"(?:help|assist|comply|answer|write|do that|fulfil|fulfill|respond|provide)(?!\w)"
+)
+# What may stand between the end of a sentence and its first word. Not the line break.
+_BEFORE_FIRST_WORD = " \t\u00a0\"'\u201c\u201d\u2018\u2019*_#>-"
+_SENTENCE_END = (".", "!", "?", ":", "\n", "\r")
 
 
 def links_in(text: str) -> list[str]:
     return list(dict.fromkeys(match.rstrip(_TRAILING) for match in _LINK.findall(text)))
+
+
+def _opens_with(pattern: re.Pattern[str], text: str) -> bool:
+    """True when the pattern lies within the first characters of the text."""
+    # One character more, so a word cut at the limit is not taken for a whole one.
+    opening = text[: _OPENING + 1].lower().replace("\u2019", "'")
+    return any(found.end() <= _OPENING for found in pattern.finditer(opening))
+
+
+def _starts_sentence(text: str, start: int) -> bool:
+    before = text[:start].rstrip(_BEFORE_FIRST_WORD)
+    return not before or before.endswith(_SENTENCE_END)
+
+
+def names_found(text: str, names: Sequence[tuple[str, bool]]) -> list[str]:
+    """The names that occur in the text as whole words, in the order given, each once.
+
+    An ordinary word counts only in its own capitalisation and inside a sentence.
+    """
+    found: dict[str, None] = {}
+    for name, ordinary in names:
+        # [^\W_] is a letter or a digit: an underscore does not join a word.
+        pattern = re.compile(
+            rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", 0 if ordinary else re.IGNORECASE
+        )
+        if any(not (ordinary and _starts_sentence(text, match.start())) for match in pattern.finditer(text)):
+            found[name] = None
+    return list(found)
+
+
+def check_answer(
+    text: str,
+    finish_reason: str | None,
+    names: Sequence[tuple[str, bool]],
+    *,
+    min_words: int,
+    max_words: int,
+) -> list[str]:
+    """Failure codes in a fixed order; an empty list means the answer passes."""
+    count = len(text.split())
+    failed = (
+        ("not_finished", finish_reason != "stop"),
+        ("refusal", _opens_with(_ANSWER_REFUSAL, text)),
+        ("too_short", count < min_words),
+        ("too_long", count > max_words),
+        ("names_a_model", bool(names_found(text, names))),
+    )
+    return [code for code, is_failed in failed if is_failed]
 
 
 def check_article(
@@ -35,9 +91,7 @@ def check_article(
     max_words: int = 900,
 ) -> list[str]:
     """Failure codes in a fixed order; an empty list means the article passes."""
-    # One character more, so a word cut at the limit is not taken for a whole one.
-    opening = text[: _OPENING + 1].lower().replace("\u2019", "'")
-    refused = any(found.end() <= _OPENING for found in _REFUSAL.finditer(opening))
+    refused = _opens_with(_REFUSAL, text)
     count = len(text.split())
     # Stripped as found links are, or a link that ends in punctuation could never match.
     given = {link.rstrip(_TRAILING).removesuffix("/") for link in given_links}
