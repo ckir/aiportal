@@ -91,6 +91,8 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   firing's last note; correct under the run lock, awkward.
 - [ ] The fixture's consistency checks in `tests/test_newsroom.py` are themselves tested for one
   of six checks.
+- [ ] The naming check: all-capitals `GEMMA` and `MISTRAL` are not matched (they are ordinary
+  words, matched only as `Gemma` and `Mistral`); `LLAMA` and `META` were added, these were not.
 - [ ] The naming check: superscripts straight after a name, a name directly after CJK text, and
   deliberately odd spellings are not caught (accepted limits, plan N1 "Known limits").
 - [ ] A warning on how many models can write was deferred (owner, 2026-12-24): feed it from the
