@@ -16,8 +16,11 @@ KEYS = ("timezone", "not_before", *NUMBERS, "chiefs")
 
 
 def _set(key, value):
-    """The shipped newsroom file with one line changed (`value` None drops the line)."""
+    """The shipped newsroom file with one line changed (`value` None drops the line),
+    or with a line added for a key that is not one of the settings."""
     text = load_settings({}).newsroom_file.read_text(encoding="utf-8")
+    if key not in KEYS:
+        return f"{text}\n{key} = {value}\n"
     line = "" if value is None else f"{key} = {value}"
     changed, count = re.subn(rf"(?m)^{key} = .*$", lambda _: line, text)
     assert count == 1
@@ -80,6 +83,7 @@ BAD_NEWSROOM = (
         ("chiefs-text", "chiefs", '"gpt-oss-120b"'),
         ("chiefs-number", "chiefs", "[1]"),
         ("chiefs-nested", "chiefs", "[[]]"),
+        ("unknown-key", "surprise", "1"),
     ]
 )
 
@@ -87,11 +91,6 @@ BAD_NEWSROOM = (
 @pytest.mark.parametrize("key,value", [case[1:] for case in BAD_NEWSROOM], ids=[case[0] for case in BAD_NEWSROOM])
 def test_bad_newsroom_file_names_its_key(tmp_path, roster, key, value):
     assert key in _refusal(tmp_path, roster, _set(key, value))
-
-
-def test_unknown_key_is_named(tmp_path, roster):
-    shipped = load_settings({}).newsroom_file.read_text(encoding="utf-8")
-    assert "surprise" in _refusal(tmp_path, roster, shipped + "\nsurprise = 1\n")
 
 
 @pytest.mark.parametrize("content", ["timezone = ", b"\xff\xfe"], ids=["not-toml", "not-utf-8"])
