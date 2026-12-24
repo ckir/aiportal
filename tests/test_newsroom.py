@@ -346,18 +346,48 @@ def test_unreachable_and_interrupted_attempts_do_not_change_the_order(newsroom, 
     assert [editor.id for editor in eligible_editors(newsroom)] == [accepted, *roster_order]
 
 
-def test_used_and_open_prompts_are_not_offered_and_returned_ones_are(newsroom):
-    published, open_, returned = (prompt.id for prompt in newsroom.prompts[:3])
-    add_matchup(newsroom, published, "published", START)
-    add_matchup(newsroom, open_, "open")
-    add_matchup(newsroom, returned, "returned")
-    assert unused_prompts(newsroom) == list(newsroom.prompts[2:])
+def test_prompts_are_offered_longest_rested_first(newsroom):
+    p0, p1, p2, p3, p4, p5 = newsroom.prompts
+    add_matchup(newsroom, p1.id, "published", START)
+    add_matchup(newsroom, p3.id, "returned")
+    # Its latest run is the one that counts, so it now comes after p3.
+    add_matchup(newsroom, p1.id, "returned")
+    add_matchup(newsroom, p4.id, "published", START)
+    add_matchup(newsroom, p0.id, "open")
+    add_matchup(newsroom, "no-longer-in-the-bank", "returned")
+    assert unused_prompts(newsroom) == [p2, p5, p3, p1, p4]
 
 
-def test_bank_starts_over_when_every_prompt_is_used(newsroom):
+def test_yesterdays_prompt_is_not_offered_again(newsroom):
     for days, prompt in enumerate(reversed(newsroom.prompts)):
         add_matchup(newsroom, prompt.id, "published", START + timedelta(days=days))
-    assert unused_prompts(newsroom) == list(reversed(newsroom.prompts))
+    offered = unused_prompts(newsroom)
+    assert offered == list(reversed(newsroom.prompts))[:-1]
+    assert unused_prompts(replace(newsroom, prompts=newsroom.prompts[:1])) == [newsroom.prompts[0]]
+    assert unused_prompts(replace(newsroom, prompts=())) == []
+
+
+def test_a_prompt_that_keeps_being_returned_does_not_block_the_bank(newsroom, g):
+    bank = [prompt.id for prompt in newsroom.prompts]
+    assert len(bank) == 6
+    for days_ago, index in zip((6, 5, 4, 3, 2), (2, 0, 4, 1, 3)):
+        add_matchup(newsroom, bank[index], "published", START - timedelta(days=days_ago))
+    add_matchup(newsroom, bank[5], "returned")
+    offered = [prompt.id for prompt in unused_prompts(newsroom)]
+    assert bank[5] not in offered
+    assert offered[0] == bank[2]
+
+    on_duty(g, *WRITERS[:2])
+    fails(g, *WRITERS[:2])
+    ran = [bank[5]]
+    for day in range(4):
+        newsroom.clock.now = START + timedelta(days=day)
+        run_once(newsroom)
+        past_deadline(newsroom)
+        assert run_once(newsroom)["matchup"] == "returned"
+        ran.append(one(newsroom, "SELECT prompt_id FROM matchup ORDER BY id DESC LIMIT 1")["prompt_id"])
+    assert ran[1] == bank[2]
+    assert all(earlier != later for earlier, later in zip(ran, ran[1:])), ran
 
 
 # Commissioning
@@ -761,7 +791,8 @@ def test_one_entry_is_not_a_matchup(newsroom, g):
     newsroom.clock.now = START + timedelta(days=1)
     edition_id = start_edition(newsroom)
     offered = one(newsroom, "SELECT prompt_id FROM matchup WHERE edition_id = ?", edition_id)
-    assert offered["prompt_id"] == prompt_id == newsroom.prompts[0].id
+    # A returned prompt has just run: the next edition takes one that has rested longer.
+    assert (prompt_id, offered["prompt_id"]) == (newsroom.prompts[0].id, newsroom.prompts[1].id)
 
 
 def test_a_standby_coming_on_duty_later_rescues_the_matchup(newsroom, g):
@@ -831,7 +862,8 @@ def test_deadline_with_one_entry_returns_the_prompt(newsroom, g):
     assert (result["matchup"], result["note"]) == ("returned", "returned")
     assert states(newsroom) == ["delivered", "failed"]
     assert one(newsroom, "SELECT closed_at FROM edition")["closed_at"] is not None
-    assert unused_prompts(newsroom)[0].id == newsroom.prompts[0].id
+    # The returned prompt ran last, so it is not among those offered next.
+    assert unused_prompts(newsroom) == list(newsroom.prompts[1:])
 
 
 def test_entries_are_never_added_after_publication(newsroom, g):

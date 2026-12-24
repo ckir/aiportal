@@ -117,17 +117,19 @@ def eligible_editors(
 
 
 def unused_prompts(newsroom: Newsroom) -> list[Prompt]:
-    """Prompts with no open or published matchup, in bank order; else the whole bank again."""
-    used = {
-        row["prompt_id"]: (row["is_open"], row["last_published"] or "")
-        for row in newsroom.db.execute(
-            "SELECT prompt_id, max(state = 'open') AS is_open, max(published_at) AS last_published"
-            " FROM matchup WHERE state IN ('open', 'published') GROUP BY prompt_id"
-        )
+    """The bank, longest-rested first, without the prompt run last unless it is the only one.
+
+    Prompts that never ran come first, in bank order. A run is a matchup in any state.
+    """
+    last_run = {
+        row["prompt_id"]: row["id"]
+        for row in newsroom.db.execute("SELECT prompt_id, max(id) AS id FROM matchup GROUP BY prompt_id")
     }
-    unused = [prompt for prompt in newsroom.prompts if prompt.id not in used]
-    # Least recently published first; one that is open now comes last.
-    return unused or sorted(newsroom.prompts, key=lambda prompt: used[prompt.id])
+    # Matchup ids start at 1, and the sort keeps bank order among equals.
+    rested = sorted(newsroom.prompts, key=lambda prompt: last_run.get(prompt.id, 0))
+    if len(rested) > 1 and rested[-1].id in last_run:
+        del rested[-1]
+    return rested
 
 
 def _open_attempt(
