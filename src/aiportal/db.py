@@ -107,20 +107,24 @@ class DatabaseError(Exception):
     """The database file cannot be used by this program."""
 
 
+def _is_new(connection: sqlite3.Connection, path: Path) -> bool:
+    """True when the file holds nothing yet; refuses one of another version."""
+    # One statement, so that another process creating the schema cannot come between the two reads.
+    version, objects = connection.execute(
+        "SELECT user_version, (SELECT count(*) FROM sqlite_master) FROM pragma_user_version"
+    ).fetchone()
+    new = version == 0 and objects == 0
+    if not new and version != SCHEMA_VERSION:
+        raise DatabaseError(f"database {path} has schema version {version}; this program knows {SCHEMA_VERSION}")
+    return new
+
+
 def open_db(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, isolation_level=None)
     try:
-        # Look before changing anything: a refused file must stay as it was. One statement,
-        # so that another process creating the schema cannot come between the two reads.
-        version, objects = connection.execute(
-            "SELECT user_version, (SELECT count(*) FROM sqlite_master) FROM pragma_user_version"
-        ).fetchone()
-        new = version == 0 and objects == 0
-        if not new and version != SCHEMA_VERSION:
-            raise DatabaseError(
-                f"database {path} has schema version {version}; this program knows {SCHEMA_VERSION}"
-            )
+        # Look before changing anything: a refused file must stay as it was.
+        new = _is_new(connection, path)
         connection.execute("PRAGMA busy_timeout = 5000")
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA foreign_keys = ON")
@@ -129,6 +133,18 @@ def open_db(path: Path) -> sqlite3.Connection:
             connection.executescript(_SCHEMA)
     except BaseException:
         connection.close()  # closing rolls back a half-run schema script
+        raise
+    return connection
+
+
+def open_db_readonly(path: Path) -> sqlite3.Connection:
+    """For reading only: nothing is created or written. An empty file is let through."""
+    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)
+    try:
+        _is_new(connection, path)
+        connection.row_factory = sqlite3.Row
+    except BaseException:
+        connection.close()
         raise
     return connection
 

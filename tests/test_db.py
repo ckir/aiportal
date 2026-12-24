@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from aiportal.db import SCHEMA_VERSION, DatabaseError, from_db, open_db, to_db, transaction
+from aiportal.db import SCHEMA_VERSION, DatabaseError, from_db, open_db, open_db_readonly, to_db, transaction
 
 NOW = "2026-12-24T10:00:00.000000Z"
 LATER = "2026-12-24T10:15:00.000000Z"
@@ -148,3 +148,33 @@ def test_second_note_of_a_kind_on_a_day_updates_the_first(c):
     c.execute(upsert, (LATER, f"first at {LATER}"))
     rows = [tuple(row) for row in c.execute("SELECT at, detail FROM note")]
     assert rows == [(LATER, f"first at {NOW}")]
+
+
+def test_readonly_open_never_creates_a_file(tmp_path):
+    path = tmp_path / "d" / "a.db"
+    with pytest.raises(sqlite3.OperationalError):
+        open_db_readonly(path)
+    assert not path.parent.exists()
+    path = tmp_path / "a.db"
+    with pytest.raises(sqlite3.OperationalError):
+        open_db_readonly(path)
+    assert not path.exists()
+
+
+def test_readonly_open_refuses_a_wrong_version(tmp_path):
+    path = tmp_path / "a.db"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("PRAGMA user_version = 2")
+    with pytest.raises(DatabaseError) as e:
+        open_db_readonly(path)
+    assert str(e.value) == f"database {path} has schema version 2; this program knows 1"
+
+
+def test_readonly_connection_cannot_write(tmp_path):
+    path = tmp_path / "a.db"
+    with closing(open_db(path)) as connection:
+        edition(connection)
+    with closing(open_db_readonly(path)) as connection:
+        assert [row["day"] for row in connection.execute("SELECT day FROM edition")] == ["2026-12-24"]
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            edition(connection, "2026-12-25")

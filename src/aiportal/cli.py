@@ -13,7 +13,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, to_db
+from aiportal.db import DatabaseError, open_db, open_db_readonly, to_db
 from aiportal.gateway import GatewayClient, GatewayUnreachable
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
@@ -174,8 +174,8 @@ def _counts(values: list[str]) -> str:
     return ", ".join(f"{value}={number}" for value, number in sorted(Counter(values).items())) or "none"
 
 
-def _status_of_database(db: sqlite3.Connection, roster: Roster, config: NewsroomConfig, now: datetime) -> list[str]:
-    """The lines of `newsroom-status` up to the count of roster members on duty."""
+def _status_of_database(db: sqlite3.Connection, config: NewsroomConfig, now: datetime) -> list[str]:
+    """The lines of `newsroom-status` that come before the count of roster members on duty."""
     last_run = db.execute("SELECT max(at) FROM note WHERE kind = 'last_run'").fetchone()[0]
     lines = [f"last run: {last_run or 'never'}"]
 
@@ -216,12 +216,7 @@ def _status_of_database(db: sqlite3.Connection, roster: Roster, config: Newsroom
     ).fetchall()
     # A null outcome is a call that has not come back.
     lines.append(f"attempts in the last edition: {_counts([a['outcome'] or 'in progress' for a in attempts])}")
-    codes = [
-        code
-        for a in attempts
-        if a["outcome"] == "answered" and a["check_codes"] is not None
-        for code in json.loads(a["check_codes"])
-    ]
+    codes = [code for a in attempts if a["check_codes"] is not None for code in json.loads(a["check_codes"])]
     lines.append(f"check codes: {_counts(codes)}")
     return lines
 
@@ -241,18 +236,12 @@ def _newsroom_status() -> int:
         return _cannot_use(error, settings.db_file)
 
     # Not `open_db`, which writes: it lays the schema into an empty file and sets the journal mode.
-    with closing(sqlite3.connect(f"{settings.db_file.resolve().as_uri()}?mode=ro", uri=True)) as db:
-        db.row_factory = sqlite3.Row
+    with closing(open_db_readonly(settings.db_file)) as db:
         db.execute("BEGIN")  # one snapshot, though a run may be writing
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0 and db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0:
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
             print("no newsroom data yet")
             return 0
-        if version != SCHEMA_VERSION:
-            raise DatabaseError(
-                f"database {settings.db_file} has schema version {version}; this program knows {SCHEMA_VERSION}"
-            )
-        lines = _status_of_database(db, roster, config, now)
+        lines = _status_of_database(db, config, now)
         marks = ", ".join("?" * len(roster.editors))
         answering = db.execute(
             "SELECT count(DISTINCT editor_id) FROM attempt WHERE purpose = 'answer' AND accepted = 1"
@@ -263,22 +252,35 @@ def _newsroom_status() -> int:
             "SELECT routed_via FROM attempt WHERE routed_via IS NOT NULL ORDER BY id DESC LIMIT 1"
         ).fetchone()
 
+    on_duty = key_error = None
+    silence = "the gateway did not answer"
+    answer = "did not answer"
     try:
         with make_client(settings) as client:
             on_duty = len(roster.on_duty(client.list_models()))
-    except GatewayUnreachable:
-        on_duty = None
-    lines.append(
-        "roster on duty by the ready flag: "
-        + ("unknown (the gateway did not answer)" if on_duty is None else str(on_duty))
-    )
+            answer = "answered"
+    except SettingsError as error:
+        key_error = error
+    except GatewayUnreachable as error:
+        # It did respond, though not with a list: say what it answered.
+        if error.reason in ("status", "malformed"):
+            silence = answer = str(error)
+    # Without a key the gateway cannot be asked: the two lines about it are left out.
+    if key_error is None:
+        lines.append(f"roster on duty by the ready flag: {f'unknown ({silence})' if on_duty is None else on_duty}")
     lines.append(f"roster answered in the last 24 hours: {answering}")
     if answering < 5:
         lines.append("WARNING: fewer than five roster models answered in the last 24 hours")
-    lines.append(f"gateway: {'did not answer' if on_duty is None else 'answered'}")
+    if key_error is None:
+        lines.append(f"gateway: {answer}")
     lines.append(f"gateway version: {_gateway_version() or 'unknown'}")
-    lines.append(f"last routed via: {'none' if routed is None else routed['routed_via']}")
+    # The value is the gateway's header: nothing in it may move the cursor or forge a line.
+    via = "none" if routed is None else "".join(filter(str.isprintable, routed["routed_via"]))
+    lines.append(f"last routed via: {via}")
     print("\n".join(lines))
+    if key_error is not None:
+        print(key_error, file=sys.stderr)
+        return 1
     return 0
 
 
@@ -313,7 +315,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         GatewayUnreachable,
         ConfigError,
         DatabaseError,
-        sqlite3.OperationalError,
+        sqlite3.DatabaseError,  # a file that is not a database, and `OperationalError`
     ) as error:
         print(error, file=sys.stderr)
         return 1

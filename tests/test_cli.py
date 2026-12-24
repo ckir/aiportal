@@ -309,3 +309,92 @@ def test_newsroom_status_tells_the_reasons_apart(newsroom_cli, roster, monkeypat
     assert len(set(outputs.values())) == 5
     assert "gateway: did not answer" in outputs["closed"]
     assert "roster on duty by the ready flag: unknown (the gateway did not answer)" in outputs["closed"]
+
+
+def test_newsroom_status_tells_a_rejected_key_from_a_closed_gateway(newsroom_cli, capsys):
+    g = newsroom_cli
+    g.models_raw(401, "bad key")
+    assert cli.main(["newsroom-run"]) == 0
+    capsys.readouterr()
+
+    lines = status(capsys)
+
+    (note,) = [line for line in lines if line.startswith("note: gateway_closed")]
+    assert "status 401" in note
+    (gateway,) = [line for line in lines if line.startswith("gateway: ")]
+    assert "status 401" in gateway
+    assert not [line for line in lines if "did not answer" in line]
+    assert not [line for line in lines if KEY in line]
+
+    g.down()
+    assert "gateway: did not answer" in status(capsys)
+
+
+@pytest.mark.parametrize("command", ["newsroom-run", "newsroom-status"])
+def test_newsroom_commands_refuse_a_file_that_is_not_a_database(newsroom_cli, tmp_path, capsys, command):
+    path = tmp_path / "data" / "aiportal.db"
+    path.parent.mkdir()
+    path.write_bytes(b"this is not a database\n" * 100)
+
+    assert cli.main([command]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a database" in captured.err
+    assert "Traceback" not in captured.err
+    assert newsroom_cli.requests == []
+
+
+def test_newsroom_status_without_a_key_still_reports_the_database(monkeypatch, tmp_path, capsys):
+    # The real `make_client`: it fails on the absent key file before any request can be made.
+    monkeypatch.setattr(cli, "_now", lambda: NOW)
+    monkeypatch.setattr(cli, "_gateway_version", lambda: "9.9.9")
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_answer(db, "glm-5.3", 1)
+        db.execute("UPDATE attempt SET routed_via = 'host/model'")
+
+    assert cli.main(["newsroom-status"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "last run: never",
+        "last edition: none",
+        "last published matchup: none",
+        "attempts in the last edition: none",
+        "check codes: none",
+        "roster answered in the last 24 hours: 1",
+        "WARNING: fewer than five roster models answered in the last 24 hours",
+        "gateway version: 9.9.9",
+        "last routed via: host/model",
+    ]
+    assert str(tmp_path / "gateway.key") in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_newsroom_status_prints_no_control_characters(newsroom_cli, tmp_path, capsys):
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_answer(db, "glm-5.3", 1)
+        db.execute("UPDATE attempt SET routed_via = ?", ("host/\x1b[31mmodel\nlast run: forged",))
+
+    lines = status(capsys)
+
+    assert lines[-1] == "last routed via: host/[31mmodellast run: forged"
+    assert not [line for line in lines if "\x1b" in line]
+
+
+def test_newsroom_status_names_interrupted_calls(newsroom_cli, roster, capsys):
+    full_edition(newsroom_cli, roster)
+
+    def die(request):
+        raise KeyboardInterrupt
+
+    newsroom_cli.on_request(WRITERS[0], die)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["newsroom-run"])
+    newsroom_cli.on_request(WRITERS[0], lambda request: None)
+    # The chief is the standby: it writes an acceptable answer, so no other code appears.
+    answers(newsroom_cli, roster, CHIEF)
+    assert cli.main(["newsroom-run"]) == 0
+    capsys.readouterr()
+
+    assert "check codes: interrupted=1" in status(capsys)
