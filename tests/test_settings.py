@@ -79,3 +79,16 @@ def test_db_file_default_follows_data_dir():
 def test_db_file_can_be_set():
     s = load_settings({"AIPORTAL_DATA_DIR": "/x", "AIPORTAL_DB_FILE": "~/b.db"})
     assert s.db_file == Path.home() / "b.db"
+
+
+@pytest.mark.parametrize("field,file_name", [("newsroom_file", "newsroom.toml"), ("prompts_file", "prompts.toml")])
+def test_config_file_default_sits_beside_the_roster(field, file_name):
+    s = load_settings({})
+    assert getattr(s, field) == s.roster_file.parent / file_name
+
+
+@pytest.mark.parametrize(
+    "field,name", [("newsroom_file", "AIPORTAL_NEWSROOM_FILE"), ("prompts_file", "AIPORTAL_PROMPTS_FILE")]
+)
+def test_config_file_can_be_set(field, name):
+    assert getattr(load_settings({name: "~/c.toml"}), field) == Path.home() / "c.toml"

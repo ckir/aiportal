@@ -19,6 +19,8 @@ class Settings:
     data_dir: Path
     roster_file: Path
     db_file: Path
+    newsroom_file: Path
+    prompts_file: Path
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
@@ -36,6 +38,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         data_dir=data_dir,
         roster_file=path("AIPORTAL_ROSTER_FILE", _REPOSITORY_ROOT / "config" / "roster.toml"),
         db_file=path("AIPORTAL_DB_FILE", data_dir / "aiportal.db"),
+        newsroom_file=path("AIPORTAL_NEWSROOM_FILE", _REPOSITORY_ROOT / "config" / "newsroom.toml"),
+        prompts_file=path("AIPORTAL_PROMPTS_FILE", _REPOSITORY_ROOT / "config" / "prompts.toml"),
     )
 
 

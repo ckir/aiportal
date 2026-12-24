@@ -1,0 +1,27 @@
+# The newsroom's settings. Each is a call the owner can overrule; the reasons
+# are in the N1 plan, "Decisions made here".
+
+# "today's edition" begins at `not_before` (HH:MM) in this zone
+timezone = "Europe/Athens"
+not_before = "06:00"
+
+matchup_size = 4
+deadline_minutes = 180
+retry_limit_minutes = 15
+voting_hours = 24
+
+# an accepted answer's length, in words
+answer_min_words = 80
+answer_max_words = 600
+
+# roster models think before answering, so the allowances are generous
+answer_max_tokens = 8000
+answer_timeout_s = 180
+chief_max_tokens = 6000
+chief_timeout_s = 120
+
+# a stop against a storm of failing calls; counts only calls that reached the gateway
+max_calls_per_edition = 16
+
+# editor-in-chief candidates (roster ids), most reliable first
+chiefs = ["gpt-oss-120b", "nemotron-3-ultra-550b", "deepseek-v4.1-flash-1017"]
