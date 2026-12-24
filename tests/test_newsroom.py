@@ -516,6 +516,27 @@ def test_refusal_with_a_far_retry_time_fails(newsroom, g, elapsed_min, ahead_min
     assert attempts(newsroom)[0]["retry_at"] == to_db(retry_at)
 
 
+@pytest.mark.parametrize(
+    ("elapsed_min", "ahead_min"),
+    [
+        (0, 15),  # exactly at the retry limit, well before the deadline
+        (170, 10),  # exactly at the deadline, inside the retry limit
+    ],
+)
+def test_a_refusal_whose_retry_is_exactly_at_the_limit_waits(newsroom, g, elapsed_min, ahead_min):
+    first, _ = started(newsroom, g)
+    newsroom.clock.now += timedelta(minutes=elapsed_min)
+    retry_at = newsroom.clock.now + timedelta(minutes=ahead_min)
+    limit = newsroom.clock.now + timedelta(minutes=newsroom.config.retry_limit_minutes)
+    deadline_at = from_db(one(newsroom, "SELECT deadline_at FROM edition")["deadline_at"])
+    assert retry_at == min(limit, deadline_at) and limit != deadline_at
+    g.refuse(WRITERS[0], retry_at_ms=int(retry_at.timestamp() * 1000))
+    assert commission(newsroom, first) == "waiting"
+    row = assignment(newsroom, first)
+    assert (row["state"], row["retry_at"]) == ("waiting", to_db(retry_at))
+    assert attempts(newsroom)[0]["retry_at"] == to_db(retry_at)
+
+
 def test_refusal_without_a_retry_time_fails(newsroom, g):
     first, _ = started(newsroom, g)
     g.refuse(WRITERS[0])
@@ -824,6 +845,36 @@ def test_two_entries_of_different_families_publish(newsroom, g):
     assert (result["matchup"], result["calls"]) == ("published", 2)
     assert len({row["family"] for row in rows(newsroom, "SELECT family FROM entry")}) == 2
     assert settle(newsroom, result["edition"]) == "published"
+
+
+def test_two_entries_of_one_family_are_not_published(newsroom, g):
+    first, second = started(newsroom, g)
+    edition_id = one(newsroom, "SELECT id FROM edition")["id"]
+    # Made by hand: a standby is never of a live family, so `commission` cannot reach this.
+    newsroom.db.execute("UPDATE assignment SET family = 'GLM', state = 'delivered'")
+    for assignment_id, editor_id in zip((first, second), WRITERS):
+        newsroom.db.execute(
+            "INSERT INTO entry (matchup_id, assignment_id, editor_id, family, text, routed_via, created_at)"
+            " VALUES (?, ?, ?, 'GLM', 'text', 'host/up', ?)",
+            (matchup(newsroom)["id"], assignment_id, editor_id, to_db(START)),
+        )
+    assert settle(newsroom, edition_id) == "open"
+    assert (matchup(newsroom)["state"], matchup(newsroom)["published_at"]) == ("open", None)
+    past_deadline(newsroom)
+    assert settle(newsroom, edition_id) == "returned"
+    assert (matchup(newsroom)["state"], matchup(newsroom)["published_at"]) == ("returned", None)
+    assert len(rows(newsroom, "SELECT * FROM entry")) == 2
+
+
+def test_a_pending_slot_keeps_a_matchup_with_two_entries_open(newsroom, g):
+    first, second, third = started(newsroom, g, *WRITERS[:3])
+    all_answer(g, *WRITERS[:2])
+    assert [commission(newsroom, id) for id in (first, second)] == ["delivered"] * 2
+    assert len({row["family"] for row in rows(newsroom, "SELECT family FROM entry")}) == 2
+    assert settle(newsroom, one(newsroom, "SELECT id FROM edition")["id"]) == "open"
+    assert (matchup(newsroom)["state"], matchup(newsroom)["published_at"]) == ("open", None)
+    assert assignment(newsroom, third)["state"] == "pending"
+    assert one(newsroom, "SELECT closed_at FROM edition")["closed_at"] is None
 
 
 def test_waiting_slot_keeps_the_matchup_open_until_its_time(newsroom, g):
