@@ -26,7 +26,7 @@ _ANSWER_REFUSAL = re.compile(
     r"(?:help|assist|comply|answer|write|do that|fulfil|fulfill|respond|provide)(?!\w)"
 )
 # What may stand between the end of a sentence and its first word. Not the line break.
-_BEFORE_FIRST_WORD = " \t\u00a0\"'\u201c\u201d\u2018\u2019*_#>-"
+_BEFORE_FIRST_WORD = " \"'\u201c\u201d\u2018\u2019*_#>-"
 _SENTENCE_END = (".", "!", "?", ":", "\n", "\r")
 
 

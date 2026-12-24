@@ -118,12 +118,20 @@ def _write_editor(path, **extra):
     path.write_text("[[editor]]\n" + "".join(f"{name} = {value}\n" for name, value in editor.items()), encoding="utf-8")
 
 
+@pytest.mark.parametrize("toml_value", ['["Other"]', '["fa"]'])
+def test_ordinary_word_must_be_one_of_the_editors_names(tmp_path, toml_value):
+    path = tmp_path / "roster.toml"
+    _write_editor(path, ordinary_words=toml_value)
+    with pytest.raises(RosterError):
+        load_roster(path)
+
+
 @pytest.mark.parametrize(
     ("key", "toml_value"),
-    [("ordinary_words", '["Other"]'), ("ordinary_words", '["fa"]'), ("ordinary_words", '"A"'),
-     ("ordinary_words", '[""]'), ("other_names", '"abc"'), ("other_names", "[1]"), ("other_names", '[""]')],
+    [("ordinary_words", '"A"'), ("ordinary_words", '[""]'),
+     ("other_names", '"abc"'), ("other_names", "[1]"), ("other_names", '[""]')],
 )
-def test_ordinary_word_must_be_one_of_the_editors_names(tmp_path, key, toml_value):
+def test_malformed_name_lists_are_refused(tmp_path, key, toml_value):
     path = tmp_path / "roster.toml"
     _write_editor(path, **{key: toml_value})
     with pytest.raises(RosterError):
