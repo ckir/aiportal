@@ -522,9 +522,9 @@ Still open:
    last 19.5 hours) the owner chose: the owner repairs the misfiled OpenRouter keys in the
    gateway; every model the gateway lists as ready is asked a short question, and the families
    that answer then write one full article and make one check; the roster is rebuilt from what
-   really answers. Plan N1 is written meanwhile. The roster itself is not yet changed, and
-   whether the warning in section 5 should count answers instead of the "ready" flag is not
-   yet decided.
+   really answers. Plan N1 is written meanwhile. The roster itself is not yet changed. The
+   owner also decided that the warning in section 5 counts roster models that answered in the
+   last day, not the "ready" flag.
 5. Whether free access is a hard limit, and what gives if the free models cannot fill an
    edition: fewer pieces, a longer wait, a different roster, or paid access. The second check
    adds seven calls to an edition.
