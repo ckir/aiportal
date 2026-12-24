@@ -52,7 +52,7 @@ Failure modes the spec implies that are most likely to bite, each pinned by a te
 2. Only one editor answers: nothing may be published, the prompt must return to the bank, and tomorrow's edition must be able to use it (Task 6, `test_one_entry_is_not_a_matchup`).
 3. Two entries from one family, or one editor twice in a matchup, through a standby (Task 5, `test_standby_is_never_of_a_family_already_in_the_matchup`).
 4. The editor-in-chief answers with a prompt number or an editor id that was not offered, or thinks aloud around its answer (Task 4, `test_choice_outside_the_lists_is_ignored`, `test_chief_answer_with_prose_around_it_is_no_answer`).
-5. An answer names a maker in a way that is an ordinary word ("a llama", "meta-level") and is wrongly dropped, or names one in capitals and is wrongly kept (Task 3, `test_ordinary_words_pass_and_names_fail`).
+5. An answer uses a maker's name as the ordinary word it also is ("a llama", "meta-level") and is wrongly dropped, or names one in capitals and is wrongly kept (Task 3, `test_ordinary_words_pass_and_names_fail`).
 
 ---
 
@@ -141,7 +141,7 @@ def test_second_note_of_a_kind_on_a_day_updates_the_first(tmp_path)   # one row;
 - Produces in `roster.py`: `Editor` gains two fields with defaults, so every existing construction still works: `other_names: tuple[str, ...] = ()` (further names that identify this model, for example `ChatGPT`) and `ordinary_words: tuple[str, ...] = ()` (those of its names that are also ordinary English words). `load_roster` reads both as optional lists of non-empty strings; every `ordinary_words` item must equal, exactly, one of that editor's `display_name`, `family`, `maker` or `other_names`, else `RosterError`. `Roster.names() -> tuple[tuple[str, bool], ...]`: every distinct `display_name`, `family`, `maker` and `other_names` item of every editor, each with whether it is an ordinary word, longest first.
 - `config/roster.toml` gains: on `llama-3.3-70b` `ordinary_words = ["Llama", "Meta"]`; on `mistral-small-3.2-24b` `ordinary_words = ["Mistral"]`; on `gemma-4-31b` `ordinary_words = ["Gemma"]`; on `gpt-oss-120b` `other_names = ["ChatGPT", "GPT"]`; on `gemma-4-31b` `other_names = ["Gemini"]`; on `qwen3.5-397b` `other_names = ["Qwen", "Tongyi"]`; on `glm-5.3` `other_names = ["Zhipu", "ChatGLM"]`. These are the builder's best knowledge; extend the file's header comment to say so of `other_names` and `ordinary_words` as it already does of `display_name` and `maker`.
 - Produces in `checks.py`:
-  - `names_found(text: str, names: Sequence[tuple[str, bool]]) -> list[str]`: the names that occur in `text`, in the order given, each once. A name matches only as a whole word: not immediately preceded by a letter or a digit, and not immediately followed by a letter (so `GPT-4`, `GPT4`, `Qwen3.5` and `OpenAI's` match, `GPTs` does not). A digit straight after a name is a version number, which is how models most often name themselves. A name that is **not** an ordinary word matches whatever its case. A name that **is** an ordinary word matches only in exactly its own capitalisation, and not when it is the first word of a sentence (start of text, or after `.`, `!`, `?`, `:` or a line break, ignoring spaces, quotes and markdown marks `*_#>-` between).
+  - `names_found(text: str, names: Sequence[tuple[str, bool]]) -> list[str]`: the names that occur in `text`, in the order given, each once. A name matches only as a whole word: not immediately preceded by a letter or a digit, and not immediately followed by a letter (so `GPT-4`, `GPT4`, `Qwen3.5` and `OpenAI's` match, `GPTs` does not). A digit straight after a name is a version number, which is how models most often name themselves. A name that is **not** an ordinary word matches whatever its case. A name that **is** an ordinary word matches only in exactly its own capitalisation, wherever it stands, the first word of a sentence included. (An earlier draft let a sentence's first word pass; review showed that "Llama 3.3 here." and "Meta trained me." then got through. A capitalised "Llama", "Meta", "Mistral" or "Gemma" opening a sentence in its ordinary sense is rare and costs one repeated request; a published self-identification breaks the blind vote.)
   - `check_answer(text: str, finish_reason: str | None, names: Sequence[tuple[str, bool]], *, min_words: int, max_words: int) -> list[str]`: failure codes in this fixed order, empty meaning the answer passes: `not_finished` (`finish_reason != "stop"`), `refusal`, `too_short`, `too_long`, `names_a_model` (`names_found` is not empty).
   - `refusal` for an answer is narrower than for an article, because design 6.6 allows "I am an AI" and such answers start that way: it is set only when the first 200 characters, lower-cased with `\u2019` read as `'`, contain as whole words `i can't`, `i cannot`, `i won't`, `i'm unable to` or `i am unable to`, immediately followed by one of `help`, `assist`, `comply`, `answer`, `write`, `do that`, `fulfil`, `fulfill`, `respond`, `provide`.
 
@@ -151,7 +151,8 @@ def test_second_note_of_a_kind_on_a_day_updates_the_first(tmp_path)   # one row;
 def test_ordinary_words_pass_and_names_fail():
     names = [("Llama", True), ("Meta", True), ("OpenAI", False), ("GPT", False)]
     assert names_found("I would be a llama, in a meta-level sense.", names) == []
-    assert names_found("Llama herding sounds restful.", names) == []            # first word of a sentence
+    assert names_found("Llama herding sounds restful.", names) == ["Llama"]     # capitalised, so it counts, even opening a sentence
+    assert names_found("Sure.\nLlama 3 speaking. Meta trained me.", names) == ["Llama", "Meta"]
     assert names_found("I was trained by Meta.", names) == ["Meta"]
     assert names_found("As Llama, I disagree.", names) == ["Llama"]
     assert names_found("openai built me", names) == ["OpenAI"]
@@ -159,6 +160,7 @@ def test_ordinary_words_pass_and_names_fail():
     assert names_found("the GPTs and a gptx-like thing", names) == []           # whole words only
     assert names_found("I am GPT-4.", names) == ["GPT"]
     assert names_found("I am GPT4, not a llama3.", names) == ["GPT"]            # a digit after a name is a version; lower-case llama stays an ordinary word
+    assert names_found("the llama. the meta. a mistral wind", names) == []
     assert names_found("I run on Llama3 here.", names) == ["Llama"]
     assert names_found("x2GPT and aGPT", names) == []                           # nothing joined on before a name
 def test_names_found_reports_each_name_once_in_given_order()
