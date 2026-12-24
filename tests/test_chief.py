@@ -78,9 +78,9 @@ def test_fewer_than_two_editors_after_repair_is_no_answer(roster):
 
 
 def test_suggestions_are_bounded(roster):
-    suggest = ["a" * 900, "  ", 7, "b", "c", "d", "e", "f"]
+    suggest = ["a" * 900, "  ", 7, " " * 500 + "idea", " b\n", "c", "d", "e", "f"]
     choice = read_choice(answer(suggest=suggest), PROMPTS, roster.editors, 2)
-    assert choice.suggestions == ("a" * 500, "b", "c", "d", "e")
+    assert choice.suggestions == ("a" * 500, "idea", "b", "c", "d")
 
 
 @pytest.mark.parametrize("text", [

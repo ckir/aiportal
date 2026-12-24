@@ -163,3 +163,12 @@ def test_refusal_after_the_opening_is_not_one():
 def test_too_long():
     assert check_answer(words(601), "stop", [], min_words=80, max_words=600) == ["too_long"]
     assert check_answer(words(600), "stop", [], min_words=80, max_words=600) == []
+
+
+def test_committed_roster_spellings(roster):
+    names = roster.names()
+    for text in ("I am LLaMA, a model by META.", "LLAMA 3 here.", "Made by Google.", "I am MiniMax."):
+        assert names_found(text, names), text
+    assert names_found("I am LLaMA, a model by META.", names) == ["LLaMA", "META"]
+    for text in ("I would google it.", "a minimax strategy", "a llama in a meta sense"):
+        assert names_found(text, names) == [], text

@@ -62,7 +62,8 @@ def read_choice(text: str | None, prompts: Sequence[Prompt], eligible: Sequence[
     editors = _one_per_family([*picked, *eligible], size)
     if len(editors) < 2:
         return None
-    suggestions = [item[:_SUGGESTION_LIMIT] for item in suggest if isinstance(item, str) and item.strip()]
+    stripped = (item.strip() for item in suggest if isinstance(item, str))
+    suggestions = [item[:_SUGGESTION_LIMIT] for item in stripped if item]
     return Choice(prompts[number - 1], editors, tuple(suggestions[:_SUGGESTIONS_KEPT]), "")
 
 

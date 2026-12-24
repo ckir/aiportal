@@ -101,13 +101,20 @@ def load_newsroom_config(path: Path, roster: Roster) -> NewsroomConfig:
 
 
 def load_prompts(path: Path) -> tuple[Prompt, ...]:
-    tables = _read_toml(path).get("prompt")
+    document = _read_toml(path)
+    for key in document:
+        if key != "prompt":
+            raise ConfigError(f"{path}: {key} is not a known key")
+    tables = document.get("prompt")
     if not isinstance(tables, list) or not tables:
         raise ConfigError(f"{path}: no [[prompt]] list, or an empty one")
     prompts: list[Prompt] = []
     for table in tables:
         if not isinstance(table, dict):
             raise ConfigError(f"{path}: a prompt is not a table")
+        for key in table:
+            if key not in ("id", "text"):
+                raise ConfigError(f"{path}: {key} is not a known key of a prompt")
         for field in ("id", "text"):
             value = table.get(field)
             if not isinstance(value, str) or not value.strip():

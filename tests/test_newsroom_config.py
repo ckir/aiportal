@@ -154,3 +154,25 @@ def test_bad_prompt_file_is_refused(tmp_path, content):
         path.write_bytes(content.encode() if isinstance(content, str) else content)
     with pytest.raises(ConfigError, match=re.escape(str(path))):
         load_prompts(path)
+
+
+@pytest.mark.parametrize(
+    ("content", "key"),
+    [(_prompt() + 'note = "x"\n', "note"), (_prompt() + _prompt(id='"b"') + "weight = 2\n", "weight")],
+)
+def test_unknown_prompt_key_is_refused(tmp_path, content, key):
+    path = tmp_path / "prompts.toml"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ConfigError, match=key):
+        load_prompts(path)
+
+
+@pytest.mark.parametrize(
+    ("content", "key"),
+    [('title = "x"\n' + _prompt(), "title"), (_prompt() + "[[prompts]]\n", "prompts")],
+)
+def test_unknown_top_level_key_in_prompts_is_refused(tmp_path, content, key):
+    path = tmp_path / "prompts.toml"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ConfigError, match=f"{key} is not a known key"):
+        load_prompts(path)
