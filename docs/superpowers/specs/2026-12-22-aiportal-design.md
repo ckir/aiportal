@@ -517,6 +517,14 @@ Still open:
 3. How a warning should reach the owner.
 4. Whether the roster should be rebalanced: five of its nine members were refused together when
    tested.
+   **[owner, 2026-12-24]** After the first day of polling
+   (`docs/measurements/2026-12-24-availability.md`: two of the nine ever answered, one for the
+   last 19.5 hours) the owner chose: the owner repairs the misfiled OpenRouter keys in the
+   gateway; every model the gateway lists as ready is asked a short question, and the families
+   that answer then write one full article and make one check; the roster is rebuilt from what
+   really answers. Plan N1 is written meanwhile. The roster itself is not yet changed, and
+   whether the warning in section 5 should count answers instead of the "ready" flag is not
+   yet decided.
 5. Whether free access is a hard limit, and what gives if the free models cannot fill an
    edition: fewer pieces, a longer wait, a different roster, or paid access. The second check
    adds seven calls to an edition.
@@ -531,6 +539,9 @@ Still open:
 - Whether the installed gateway version behaves as section 3 describes for refused, substituted
   and streamed requests. The header and the pinning were each seen a handful of times.
 - How many roster models answer over a full day, to set the edition size and the retry window.
+  **[measured, 2026-12-24]** Two of nine over 39.5 hours; see
+  `docs/measurements/2026-12-24-availability.md`. The edition size and retry window are not
+  set from this: the roster is being re-picked first (section 9, point 4).
 - The `X-Routed-Via` value for each of the six roster models not yet seen answering, and for
   every provider that can serve each of the nine.
 - How many items from the chosen feeds yield enough page text to write from.
