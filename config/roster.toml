@@ -1,6 +1,7 @@
 # Who may write. `upstream_ids` holds only values seen on this machine.
 # `display_name` and `maker` are the builder's best knowledge: unverified
-# display data, for the owner to correct.
+# display data, for the owner to correct. The same holds for `other_names`
+# and `ordinary_words`.
 
 [[editor]]
 id = "glm-5.3"

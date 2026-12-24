@@ -98,6 +98,9 @@ def test_ordinary_words_pass_and_names_fail():
     assert names_found("OpenAI's models", names) == ["OpenAI"]
     assert names_found("the GPTs and a gptx-like thing", names) == []           # whole words only
     assert names_found("I am GPT-4.", names) == ["GPT"]
+    assert names_found("I am GPT4, not a llama3.", names) == ["GPT"]
+    assert names_found("I run on Llama3 here.", names) == ["Llama"]
+    assert names_found("x2GPT and aGPT", names) == []
 
 
 def test_names_found_reports_each_name_once_in_given_order():

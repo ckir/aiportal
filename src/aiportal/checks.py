@@ -53,9 +53,10 @@ def names_found(text: str, names: Sequence[tuple[str, bool]]) -> list[str]:
     """
     found: dict[str, None] = {}
     for name, ordinary in names:
-        # [^\W_] is a letter or a digit: an underscore does not join a word.
+        # [^\W_] is a letter or a digit, [^\W\d_] a letter: an underscore does not join a word,
+        # and a digit straight after a name is its version number.
         pattern = re.compile(
-            rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", 0 if ordinary else re.IGNORECASE
+            rf"(?<![^\W_]){re.escape(name)}(?![^\W\d_])", 0 if ordinary else re.IGNORECASE
         )
         if any(not (ordinary and _starts_sentence(text, match.start())) for match in pattern.finditer(text)):
             found[name] = None
