@@ -438,8 +438,11 @@ def settle(newsroom: Newsroom, edition_id: int) -> str:
     return state
 
 
-def _fill_slots(newsroom: Newsroom, matchup_id: int, deadline_at: datetime) -> None:
-    """Commission and appoint standbys until nothing changes, the gateway closes or time is up."""
+def _fill_slots(newsroom: Newsroom, matchup_id: int, deadline_at: datetime) -> bool:
+    """Commission and appoint standbys until nothing changes, the gateway closes or time is up.
+
+    False when it stopped because no standby could be looked for.
+    """
     changed = True
     while changed:
         changed = False
@@ -448,7 +451,7 @@ def _fill_slots(newsroom: Newsroom, matchup_id: int, deadline_at: datetime) -> N
         ).fetchall()
         for row in pending:
             if newsroom.clock() >= deadline_at or commission(newsroom, row["id"]) == "unreachable":
-                return
+                return True
             changed = True
         unreplaced = newsroom.db.execute(
             "SELECT id FROM assignment AS old WHERE matchup_id = ? AND state IN ('failed', 'cancelled')"
@@ -457,12 +460,13 @@ def _fill_slots(newsroom: Newsroom, matchup_id: int, deadline_at: datetime) -> N
         ).fetchall()
         for row in unreplaced:
             if newsroom.clock() >= deadline_at:
-                return
+                return True
             try:
                 standby = appoint_standby(newsroom, row["id"])
             except GatewayClosed:
-                return
+                return False
             changed = changed or standby is not None
+    return True
 
 
 def _work(newsroom: Newsroom, edition_id: int) -> str:
@@ -478,7 +482,10 @@ def _work(newsroom: Newsroom, edition_id: int) -> str:
             " WHERE matchup_id = ? AND state = 'waiting' AND retry_at <= ?",
             (row["id"], to_db(newsroom.clock())),
         )
-    _fill_slots(newsroom, row["id"], from_db(row["deadline_at"]))
+    deadline_at = from_db(row["deadline_at"])
+    # Before the deadline, a failed slot nobody could be looked for is not yet dead.
+    if not _fill_slots(newsroom, row["id"], deadline_at) and newsroom.clock() < deadline_at:
+        return "open"
     return settle(newsroom, edition_id)
 
 

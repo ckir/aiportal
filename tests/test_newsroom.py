@@ -894,6 +894,22 @@ def test_standby_fills_a_failed_slot_in_the_same_firing(newsroom, g):
     assert len(rows(newsroom, "SELECT * FROM entry")) == 4
 
 
+def test_unreadable_model_list_does_not_publish_past_an_untried_standby(newsroom, g):
+    five = (*FOUR, WRITERS[4])
+    ready(newsroom, g, *five)
+    fails(g, WRITERS[3])
+    g.on_request(WRITERS[3], lambda request: g.models_raw(500, "no list"))
+    first = run_once(newsroom)
+    assert (first["matchup"], first["calls"]) == ("open", 4)
+    assert matchup(newsroom)["state"] == "open"
+    assert states(newsroom) == ["delivered"] * 3 + ["failed"]
+    on_duty(g, *five)
+    newsroom.clock.now += timedelta(minutes=15)
+    second = run_once(newsroom)
+    assert (second["matchup"], second["calls"]) == ("published", 1)
+    assert len(rows(newsroom, "SELECT * FROM entry")) == 4
+
+
 def test_fixture_invariants_catch_a_bad_database(newsroom):
     matchup_id = add_matchup(newsroom, newsroom.prompts[0].id, "returned")
     newsroom.db.execute("UPDATE matchup SET state = 'published', published_at = ?", (to_db(START),))
