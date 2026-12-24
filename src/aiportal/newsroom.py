@@ -1,4 +1,4 @@
-"""The newsroom: starting an edition and commissioning its answers.
+"""The newsroom: starting an edition, commissioning its answers and publishing the matchup.
 
 No gateway call is made inside a transaction: each call sits between two short ones.
 """
@@ -6,6 +6,7 @@ No gateway call is made inside a transaction: each call sits between two short o
 import json
 import sqlite3
 from collections.abc import Callable, Collection
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -25,6 +26,9 @@ ANSWER_INSTRUCTIONS = (
 )
 _CHIEF_PROMPT_LIMIT = 20
 _LIVE_STATES = ("pending", "waiting", "delivered")
+# The kinds of the notes the current firing has written; None outside `run_once`. The table
+# cannot tell: writing a kind a second time on a day changes no more than the row's `at`.
+_firing_notes: ContextVar[list[str] | None] = ContextVar("_firing_notes", default=None)
 
 
 class GatewayClosed(Exception):
@@ -59,6 +63,8 @@ def _write_note(newsroom: Newsroom, kind: str, text: str) -> None:
         " ON CONFLICT (day, kind) DO UPDATE SET at = excluded.at",
         (at, day, kind, json.dumps({"first_at": at, "text": text})),
     )
+    if (written := _firing_notes.get()) is not None:
+        written.append(kind)
 
 
 def _on_duty(newsroom: Newsroom) -> list[Editor] | None:
@@ -388,3 +394,129 @@ def close_interrupted(newsroom: Newsroom) -> int:
             "UPDATE attempt SET outcome = 'error', check_codes = ?, accepted = 0 WHERE outcome IS NULL",
             (json.dumps(["interrupted"]),),
         ).rowcount
+
+
+def settle(newsroom: Newsroom, edition_id: int) -> str:
+    """Decide an open edition's matchup once, from the database: "published", "returned" or "open"."""
+    with transaction(newsroom.db):
+        row = newsroom.db.execute(
+            "SELECT matchup.id, matchup.state, edition.deadline_at FROM matchup"
+            " JOIN edition ON edition.id = matchup.edition_id WHERE edition.id = ?",
+            (edition_id,),
+        ).fetchone()
+        if row["state"] != "open":
+            return row["state"]
+        now = newsroom.clock()
+        entries, families = newsroom.db.execute(
+            "SELECT count(*), count(DISTINCT family) FROM entry WHERE matchup_id = ?", (row["id"],)
+        ).fetchone()
+        # A slot's newest assignment says whether anything more can come of it.
+        unsettled = newsroom.db.execute(
+            "SELECT 1 FROM assignment WHERE state IN ('pending', 'waiting') AND id IN"
+            " (SELECT max(id) FROM assignment WHERE matchup_id = ? GROUP BY slot)",
+            (row["id"],),
+        ).fetchone()
+        past_deadline = now >= from_db(row["deadline_at"])
+        if families >= 2 and (past_deadline or unsettled is None):
+            state = "published"
+            newsroom.db.execute(
+                "UPDATE matchup SET state = ?, published_at = ?, voting_closes_at = ? WHERE id = ?",
+                (state, to_db(now), to_db(now + timedelta(hours=newsroom.config.voting_hours)), row["id"]),
+            )
+        elif past_deadline:
+            state = "returned"
+            newsroom.db.execute("UPDATE matchup SET state = ? WHERE id = ?", (state, row["id"]))
+            _write_note(newsroom, "returned", f"the matchup had {entries} entries")
+        else:
+            return "open"
+        newsroom.db.execute(
+            "UPDATE assignment SET state = 'failed', retry_at = NULL"
+            " WHERE matchup_id = ? AND state IN ('pending', 'waiting')",
+            (row["id"],),
+        )
+        newsroom.db.execute("UPDATE edition SET closed_at = ? WHERE id = ?", (to_db(now), edition_id))
+    return state
+
+
+def _fill_slots(newsroom: Newsroom, matchup_id: int, deadline_at: datetime) -> None:
+    """Commission and appoint standbys until nothing changes, the gateway closes or time is up."""
+    changed = True
+    while changed:
+        changed = False
+        pending = newsroom.db.execute(
+            "SELECT id FROM assignment WHERE matchup_id = ? AND state = 'pending' ORDER BY slot", (matchup_id,)
+        ).fetchall()
+        for row in pending:
+            if newsroom.clock() >= deadline_at or commission(newsroom, row["id"]) == "unreachable":
+                return
+            changed = True
+        unreplaced = newsroom.db.execute(
+            "SELECT id FROM assignment AS old WHERE matchup_id = ? AND state IN ('failed', 'cancelled')"
+            " AND NOT EXISTS (SELECT 1 FROM assignment WHERE replaces = old.id) ORDER BY slot",
+            (matchup_id,),
+        ).fetchall()
+        for row in unreplaced:
+            if newsroom.clock() >= deadline_at:
+                return
+            try:
+                standby = appoint_standby(newsroom, row["id"])
+            except GatewayClosed:
+                return
+            changed = changed or standby is not None
+
+
+def _work(newsroom: Newsroom, edition_id: int) -> str:
+    """Do what can be done now for an open edition, then settle it; its matchup's state."""
+    row = newsroom.db.execute(
+        "SELECT matchup.id, edition.deadline_at FROM matchup"
+        " JOIN edition ON edition.id = matchup.edition_id WHERE edition.id = ?",
+        (edition_id,),
+    ).fetchone()
+    with transaction(newsroom.db):
+        newsroom.db.execute(
+            "UPDATE assignment SET state = 'pending', retry_at = NULL"
+            " WHERE matchup_id = ? AND state = 'waiting' AND retry_at <= ?",
+            (row["id"], to_db(newsroom.clock())),
+        )
+    _fill_slots(newsroom, row["id"], from_db(row["deadline_at"]))
+    return settle(newsroom, edition_id)
+
+
+def _may_start(newsroom: Newsroom) -> bool:
+    """No edition is open or dated today, and today's hour has come."""
+    local = newsroom.clock().astimezone(newsroom.config.timezone)
+    if local.time() < newsroom.config.not_before:
+        return False
+    in_the_way = newsroom.db.execute(
+        "SELECT 1 FROM edition WHERE closed_at IS NULL OR day = ?", (local.date().isoformat(),)
+    ).fetchone()
+    return in_the_way is None
+
+
+def run_once(newsroom: Newsroom) -> dict:
+    """One firing: close, continue, publish and start what can be done without waiting."""
+    notes: list[str] = []
+    token = _firing_notes.set(notes)
+    try:
+        close_interrupted(newsroom)
+        before = newsroom.db.execute("SELECT coalesce(max(id), 0) FROM attempt").fetchone()[0]
+        edition_id = state = None
+        row = newsroom.db.execute("SELECT id FROM edition WHERE closed_at IS NULL").fetchone()
+        if row is not None:
+            edition_id = row["id"]
+            state = _work(newsroom, edition_id)
+        if _may_start(newsroom):
+            started = start_edition(newsroom)
+            if started is not None:
+                edition_id = started
+                state = _work(newsroom, edition_id)
+        # Every call has its attempt row; one that did not reach the gateway is not counted.
+        calls = newsroom.db.execute(
+            "SELECT count(*) FROM attempt WHERE id > ? AND outcome != 'unreachable'", (before,)
+        ).fetchone()[0]
+        result = {"edition": edition_id, "matchup": state, "calls": calls, "note": notes[-1] if notes else None}
+        # Last, and not in the `finally`: a killed run leaves no such note.
+        _write_note(newsroom, "last_run", "a firing finished")
+    finally:
+        _firing_notes.reset(token)
+    return result
