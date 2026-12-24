@@ -70,3 +70,12 @@ def test_an_unreadable_key_path_leaves_no_context(tmp_path):
 )
 def test_an_empty_variable_is_unset(name, value):
     assert load_settings({name: value}) == load_settings({})
+
+
+def test_db_file_default_follows_data_dir():
+    assert load_settings({"AIPORTAL_DATA_DIR": "/x"}).db_file == Path("/x/aiportal.db")
+
+
+def test_db_file_can_be_set():
+    s = load_settings({"AIPORTAL_DATA_DIR": "/x", "AIPORTAL_DB_FILE": "~/b.db"})
+    assert s.db_file == Path.home() / "b.db"

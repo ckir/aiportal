@@ -1,4 +1,4 @@
-"""Where the gateway, key file, roster file and data directory are; reading the key."""
+"""Where the gateway, key file, roster file, data directory and database are; reading the key."""
 
 import os
 from collections.abc import Mapping
@@ -18,6 +18,7 @@ class Settings:
     gateway_key_file: Path
     data_dir: Path
     roster_file: Path
+    db_file: Path
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
@@ -27,11 +28,14 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     def path(name: str, default: str | Path) -> Path:
         return Path(env.get(name, default)).expanduser()
 
+    data_dir = path("AIPORTAL_DATA_DIR", "~/.local/share/aiportal")
+
     return Settings(
         gateway_url=env.get("AIPORTAL_GATEWAY_URL", "http://127.0.0.1:31415"),
         gateway_key_file=path("AIPORTAL_GATEWAY_KEY_FILE", "~/.config/aiportal/gateway.key"),
-        data_dir=path("AIPORTAL_DATA_DIR", "~/.local/share/aiportal"),
+        data_dir=data_dir,
         roster_file=path("AIPORTAL_ROSTER_FILE", _REPOSITORY_ROOT / "config" / "roster.toml"),
+        db_file=path("AIPORTAL_DB_FILE", data_dir / "aiportal.db"),
     )
 
 
