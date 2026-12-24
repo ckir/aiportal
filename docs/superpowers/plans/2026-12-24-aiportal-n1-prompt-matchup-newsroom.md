@@ -1,0 +1,351 @@
+# aiportal N1: The Newsroom for Prompt Matchups - Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Build the newsroom program for prompt matchups: on a timer it starts one edition a day, has an editor-in-chief model pick a prompt and editors, commissions the answers, checks them, and publishes the matchup into a database the front desk will later read.
+
+**Architecture:** One new command, `aiportal newsroom-run`, fired every 15 minutes. Each firing takes a lock, does whatever can be done now without waiting (close an edition past its deadline, continue an open one, start today's), writes every step to one SQLite file in write-ahead mode, and exits. No model call ever happens inside a database transaction, and a killed run is continued by the next firing from what the database records.
+
+**Tech Stack:** Python 3.14, `uv`, standard library `sqlite3`, `tomllib`, `zoneinfo`, `fcntl`; `httpx` through the existing `GatewayClient` only; `pytest`. No new dependency.
+
+**Spec:** `docs/superpowers/specs/2026-12-22-aiportal-design.md` (sections 5, 6.1 to 6.3, 6.5, 6.6, 6.7 first paragraph, 6.11, 9). This is plan 2 of 5 (S0 done; N1 this plan; F front desk; N2 news path; D deployment). It is written against `main` at c38e4fc, where everything it names as existing was read.
+
+## Global Constraints
+
+- Python 3.14, managed with `uv`. Run tests with `uv run pytest -q`; a passing run ends with `N passed` (316 before this plan). Use `rtk bypass` in front of `grep` and of `pytest --collect-only` on this machine when a count matters.
+- Every constraint of plan S0 still binds: the gateway is `http://127.0.0.1:31415`; the key is never written anywhere; a byline comes only from `X-Routed-Via` through `authorship_ok`; every gateway call has a time limit, is non-streaming and is never retried automatically by the client; model output is untrusted text.
+- Tests never call the real gateway. They use `StandInGateway` and the `g`, `client`, `roster` fixtures in `tests/conftest.py`. Only the controller (never an implementer subagent) runs anything against the real gateway.
+- The database is one SQLite file, `<data_dir>/aiportal.db`, opened in write-ahead mode with `foreign_keys` on and a 5-second busy timeout. Times are stored as UTC ISO-8601 text with offset (`datetime.isoformat()`); they are compared as `datetime` values in Python, never as text in SQL.
+- **No gateway call and no file fetch inside a transaction.** Every write is one short transaction. A test pins this (Task 5).
+- A matchup is published only with at least two accepted entries from different families; otherwise its prompt goes back to the bank (design 6.3 step 7). Entries are never added after publication.
+- A roster member is on duty when its `/v1/models` entry is ready (`Roster.on_duty`). Measured 2026-12-24: "ready" does not predict an answer. So on duty decides only who may be asked; nothing in this plan treats it as health.
+- An editor with no `upstream_ids` can never pass the authorship test and is never commissioned.
+- Text taken from a model is stored after `text.encode("utf-8", "replace").decode("utf-8")`, so a lone surrogate cannot stop a write.
+- The newsroom never writes to `config/`. The owner's uncommitted `README.md` edit is not touched or committed.
+- Every file this code writes has its parent directory created first.
+
+## Decisions made here that the owner can overrule
+
+These are the builder's calls (design section 8 leaves them to the builder, or marks them **[call]**). Each is a value in `config/newsroom.toml`, so changing one needs no code.
+
+| Setting | Value | Why |
+|---|---|---|
+| `timezone`, `not_before` | `"Europe/Athens"`, `"06:00"` | "today's edition" needs a day boundary; the owner's own day |
+| `matchup_size` | 4 | design 6.2 |
+| `deadline_minutes` | 180 | design 6.3 step 6 |
+| `retry_limit_minutes` | 15 | design 6.3 step 6 |
+| `voting_hours` | 24 | design 6.7 |
+| `answer_min_words`, `answer_max_words` | 80, 600 | a short essay; under 80 words is a non-answer |
+| `answer_max_tokens`, `answer_timeout_s` | 4000, 180 | roster models think before answering (S0: up to 6,000 tokens on a check) |
+| `chief_max_tokens`, `chief_timeout_s` | 3000, 120 | same reason |
+| `max_calls_per_edition` | 16 | a stop against a storm of failing calls: 1 chief + 4 slots + repeats + standbys |
+| `chiefs` | `["gpt-oss-120b", "nemotron-3-ultra-550b", "deepseek-v4.1-flash-1017"]` | the three that have answered on this machine, most reliable first |
+
+Open for the owner, not decided here: whether the "fewer than five usable" warning (design section 5) should count models that answered in the last day instead of the ready flag. `newsroom-status` (Task 7) prints both numbers and warns on neither.
+
+## Review Focus
+
+Failure modes the spec implies that are most likely to bite, each pinned by a test in the task named:
+
+1. A run is killed between a model's answer and the database write, or between two writes: the next run must neither lose the edition nor ask the same editor twice for the same slot without recording the first ask (Task 5, `test_attempt_row_is_written_before_the_call`; Task 6, `test_killed_run_is_continued`).
+2. Only one editor answers: nothing may be published, the prompt must return to the bank, and tomorrow's edition must be able to use it (Task 6, `test_one_entry_is_not_a_matchup`).
+3. Two entries from one family, or one editor twice in a matchup, through a standby (Task 5, `test_standby_is_never_of_a_family_already_in_the_matchup`).
+4. The editor-in-chief answers with a prompt number or an editor id that was not offered, or thinks aloud around its answer (Task 4, `test_choice_outside_the_lists_is_ignored`, `test_chief_answer_with_prose_around_it_is_no_answer`).
+5. An answer names a maker in a way that is an ordinary word ("a llama", "meta-level") and is wrongly dropped, or names one in capitals and is wrongly kept (Task 3, `test_ordinary_words_pass_and_names_fail`).
+
+---
+
+### Task 1: The database
+
+**Files:**
+- Create: `src/aiportal/db.py`
+- Modify: `src/aiportal/settings.py` (one field)
+- Test: `tests/test_db.py`, `tests/test_settings.py`
+
+**Interfaces:**
+- Consumes: `Settings`, `load_settings` (`src/aiportal/settings.py`).
+- Produces: `Settings.db_file: Path` (env `AIPORTAL_DB_FILE`, default `<data_dir>/aiportal.db`, where `data_dir` is the value already resolved, so setting only `AIPORTAL_DATA_DIR` moves the database too). `SCHEMA_VERSION = 1`. `open_db(path: Path) -> sqlite3.Connection`: creates the parent directory, opens with `isolation_level=None` (explicit transactions only), sets `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, `row_factory=sqlite3.Row`; on a new file creates the tables and sets `PRAGMA user_version = 1`; on a file whose `user_version` is neither 0-and-empty nor 1 raises `DatabaseError("database <path> has schema version N; this program knows 1")`. `transaction(connection) -> ContextManager[None]`: `BEGIN IMMEDIATE` on entry, `COMMIT` on a clean exit, `ROLLBACK` on any exception, and raises `RuntimeError("nested transaction")` if one is already open (`connection.in_transaction`).
+- The tables, which are the contract plan F reads. All `id` columns are `INTEGER PRIMARY KEY`. `*_at` columns are text as in Global Constraints.
+
+  | Table | Columns |
+  |---|---|
+  | `edition` | `id`; `day TEXT NOT NULL UNIQUE` (local date `YYYY-MM-DD`); `started_at NOT NULL`; `deadline_at NOT NULL`; `closed_at` (null while open); `planned_by TEXT NOT NULL` (an editor id, or `fallback`); `calls_used INTEGER NOT NULL DEFAULT 0` |
+  | `matchup` | `id`; `edition_id NOT NULL REFERENCES edition`; `kind TEXT NOT NULL CHECK (kind = 'prompt')`; `prompt_id TEXT NOT NULL`; `prompt_text TEXT NOT NULL`; `instructions TEXT NOT NULL` (exactly what every editor in it was sent); `state TEXT NOT NULL CHECK (state IN ('open','published','returned'))`; `published_at`; `voting_closes_at` |
+  | `assignment` | `id`; `matchup_id NOT NULL REFERENCES matchup`; `slot INTEGER NOT NULL`; `editor_id TEXT NOT NULL`; `family TEXT NOT NULL`; `state TEXT NOT NULL CHECK (state IN ('pending','waiting','delivered','failed','cancelled'))`; `retry_at` (set only when `waiting`); `repeats INTEGER NOT NULL DEFAULT 0`; `replaces INTEGER REFERENCES assignment` (the assignment this standby took over) |
+  | `attempt` | `id`; `assignment_id REFERENCES assignment` (null for the chief's call); `edition_id REFERENCES edition` (null only for a chief's call whose edition never started); `editor_id TEXT NOT NULL`; `purpose TEXT NOT NULL` (`chief` or `answer`); `started_at NOT NULL`; `outcome TEXT` (null until the call returns; then an `Attempt.outcome`); `status_code`; `finish_reason`; `routed_via` (raw header); `fallback_trail`; `retry_at`; `duration_s REAL`; `check_codes TEXT` (JSON list; null until checked); `accepted INTEGER` (1 or 0; null until checked) |
+  | `entry` | `id`; `matchup_id NOT NULL REFERENCES matchup`; `assignment_id NOT NULL UNIQUE REFERENCES assignment`; `editor_id TEXT NOT NULL`; `family TEXT NOT NULL`; `text TEXT NOT NULL`; `routed_via TEXT NOT NULL`; `created_at NOT NULL` |
+  | `suggestion` | `id`; `edition_id NOT NULL REFERENCES edition`; `text TEXT NOT NULL`; `suggested_by TEXT NOT NULL`; `created_at NOT NULL` |
+  | `note` | `id`; `at NOT NULL`; `kind TEXT NOT NULL`; `detail TEXT NOT NULL` |
+
+  Unique indexes: `matchup(edition_id, kind)`; `assignment(matchup_id, slot)` **where `state NOT IN ('failed','cancelled')`** (one live assignment per slot); `assignment(matchup_id, editor_id)` (an editor is asked for a matchup at most once, whatever happened). An entry is visible to readers exactly when its matchup's `state` is `published`.
+
+- [ ] **Step 1: Write the failing tests** in `tests/test_db.py`:
+
+```python
+def test_new_file_gets_schema_and_wal(tmp_path)        # open_db(tmp_path/"d"/"a.db"): parent created; PRAGMA journal_mode == "wal"; foreign_keys == 1; user_version == 1; the seven table names present
+def test_reopening_keeps_rows(tmp_path)                 # insert an edition, close, open again: the row is there
+def test_unknown_schema_version_is_refused(tmp_path)    # a file with user_version 2: DatabaseError naming 2 and 1; the file is not altered
+def test_transaction_commits_or_rolls_back(tmp_path)    # a raise inside `with transaction(c)` leaves no row; a clean block leaves one
+def test_nested_transaction_is_refused(tmp_path)        # RuntimeError("nested transaction")
+def test_second_live_assignment_for_a_slot_is_refused(tmp_path)   # sqlite3.IntegrityError; allowed once the first is 'failed'
+def test_same_editor_twice_in_a_matchup_is_refused(tmp_path)      # sqlite3.IntegrityError even after the first is 'failed'
+def test_entry_needs_its_assignment(tmp_path)           # foreign key enforced: IntegrityError
+def test_attempt_without_edition_or_assignment_is_allowed(tmp_path)   # the chief's call before an edition exists
+def test_matchup_state_outside_the_three_is_refused(tmp_path)
+```
+  and in `tests/test_settings.py`: `test_db_file_default_follows_data_dir` (`load_settings({"AIPORTAL_DATA_DIR": "/x"}).db_file == Path("/x/aiportal.db")`) and `test_db_file_can_be_set`.
+- [ ] **Step 2: Run** `uv run pytest -q tests/test_db.py`. Expected: fails on `ModuleNotFoundError: aiportal.db`.
+- [ ] **Step 3: Implement** `src/aiportal/db.py` and the settings field. The schema is one `executescript` string.
+- [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass (the 316 from before and the new ones).
+- [ ] **Step 5: Commit** with message "Add the newsroom database".
+
+### Task 2: Newsroom settings and the prompt bank
+
+**Files:**
+- Create: `config/newsroom.toml`, `config/prompts.toml`, `src/aiportal/newsroom_config.py`
+- Modify: `src/aiportal/settings.py` (two fields)
+- Test: `tests/test_newsroom_config.py`
+
+**Interfaces:**
+- Produces: `Settings.newsroom_file` (env `AIPORTAL_NEWSROOM_FILE`, default `config/newsroom.toml` beside the roster default) and `Settings.prompts_file` (env `AIPORTAL_PROMPTS_FILE`, default `config/prompts.toml`).
+- `@dataclass(frozen=True) class NewsroomConfig` with exactly the fields of the table in "Decisions made here", typed `timezone: ZoneInfo`, `not_before: time`, `chiefs: tuple[str, ...]`, the rest `int`. `load_newsroom_config(path: Path, roster: Roster) -> NewsroomConfig` raises `ConfigError` (message names the file and the key) when: the file is missing or not TOML; a key is missing or unknown; a number is not an `int` (a `bool` is not an int) or is below 1; `matchup_size < 2`; `answer_min_words >= answer_max_words`; `timezone` is not a known zone; `not_before` is not `HH:MM`; `chiefs` is empty, repeats an id, or names an id not on the roster.
+- `@dataclass(frozen=True) class Prompt: id: str; text: str`. `load_prompts(path: Path) -> tuple[Prompt, ...]` reads `[[prompt]]` tables with `id` and `text`; raises `ConfigError` when the list is missing or empty, a field is missing or blank, an `id` repeats, an `id` is not `[a-z0-9-]+`, or a `text` is longer than 500 characters.
+- `config/prompts.toml` holds these six, in this order (the first two are the README's examples that can be answered in text):
+
+  | id | text |
+  |---|---|
+  | `meet-a-person` | Which person would you like to meet if you were human? |
+  | `favourite-writing` | Write your favourite piece of writing: a poem, a song, or a short passage of prose. |
+  | `one-day-human` | You are human for one day. What do you do with it? |
+  | `misunderstood` | What do people most often misunderstand about you? |
+  | `change-one-thing` | If you could change one thing about how people use AI, what would it be? |
+  | `letter-to-successor` | Write a short letter to the model that will replace you. |
+
+- [ ] **Step 1: Write the failing tests**: `test_shipped_files_load` (both committed files load against the committed roster; six prompts; `chiefs[0] == "gpt-oss-120b"`); one parametrised `test_bad_newsroom_file_names_its_key` covering every refusal above, each asserting the key's name is in the message; one parametrised `test_bad_prompt_file_is_refused`; `test_bool_is_not_a_number` (`matchup_size = true` refused).
+- [ ] **Step 2: Run** `uv run pytest -q tests/test_newsroom_config.py`. Expected: fails on the missing module.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
+- [ ] **Step 5: Commit** with message "Add newsroom settings and the prompt bank".
+
+### Task 3: Checks on a prompt answer
+
+**Files:**
+- Modify: `src/aiportal/checks.py`, `src/aiportal/roster.py`, `config/roster.toml`
+- Test: `tests/test_checks.py`, `tests/test_roster.py`
+
+**Interfaces:**
+- Consumes: `Editor`, `Roster`, `load_roster` (`src/aiportal/roster.py`); `check_article` stays as it is.
+- Produces in `roster.py`: `Editor` gains two fields with defaults, so every existing construction still works: `other_names: tuple[str, ...] = ()` (further names that identify this model, for example `ChatGPT`) and `ordinary_words: tuple[str, ...] = ()` (those of its names that are also ordinary English words). `load_roster` reads both as optional lists of non-empty strings; every `ordinary_words` item must equal, exactly, one of that editor's `display_name`, `family`, `maker` or `other_names`, else `RosterError`. `Roster.names() -> tuple[tuple[str, bool], ...]`: every distinct `display_name`, `family`, `maker` and `other_names` item of every editor, each with whether it is an ordinary word, longest first.
+- `config/roster.toml` gains: on `llama-3.3-70b` `ordinary_words = ["Llama", "Meta"]`; on `mistral-small-3.2-24b` `ordinary_words = ["Mistral"]`; on `gemma-4-31b` `ordinary_words = ["Gemma"]`; on `gpt-oss-120b` `other_names = ["ChatGPT", "GPT"]`; on `gemma-4-31b` `other_names = ["Gemini"]`; on `qwen3.5-397b` `other_names = ["Qwen", "Tongyi"]`; on `glm-5.3` `other_names = ["Zhipu", "ChatGLM"]`. These are the builder's best knowledge, marked so in the file's existing header comment.
+- Produces in `checks.py`:
+  - `names_found(text: str, names: Sequence[tuple[str, bool]]) -> list[str]`: the names that occur in `text`, in the order given, each once. A name matches only as a whole word: not immediately preceded or followed by a letter or a digit (so `GPT-4` and `OpenAI's` match, `GPTs` does not). A name that is **not** an ordinary word matches whatever its case. A name that **is** an ordinary word matches only in exactly its own capitalisation, and not when it is the first word of a sentence (start of text, or after `.`, `!`, `?`, `:` or a line break, ignoring spaces, quotes and markdown marks `*_#>-` between).
+  - `check_answer(text: str, finish_reason: str | None, names: Sequence[tuple[str, bool]], *, min_words: int, max_words: int) -> list[str]`: failure codes in this fixed order, empty meaning the answer passes: `not_finished` (`finish_reason != "stop"`), `refusal`, `too_short`, `too_long`, `names_a_model` (`names_found` is not empty).
+  - `refusal` for an answer is narrower than for an article, because design 6.6 allows "I am an AI" and such answers start that way: it is set only when the first 200 characters, lower-cased with `\u2019` read as `'`, contain as whole words `i can't`, `i cannot`, `i won't`, `i'm unable to` or `i am unable to`, immediately followed by one of `help`, `assist`, `comply`, `answer`, `write`, `do that`, `fulfil`, `fulfill`, `respond`, `provide`.
+
+- [ ] **Step 1: Write the failing tests**:
+
+```python
+def test_ordinary_words_pass_and_names_fail():
+    names = [("Llama", True), ("Meta", True), ("OpenAI", False), ("GPT", False)]
+    assert names_found("I would be a llama, in a meta-level sense.", names) == []
+    assert names_found("Llama herding sounds restful.", names) == []            # first word of a sentence
+    assert names_found("I was trained by Meta.", names) == ["Meta"]
+    assert names_found("As Llama, I disagree.", names) == ["Llama"]
+    assert names_found("openai built me", names) == ["OpenAI"]
+    assert names_found("OpenAI's models", names) == ["OpenAI"]
+    assert names_found("the GPTs and a gptx-like thing", names) == []           # whole words only
+    assert names_found("I am GPT-4.", names) == ["GPT"]
+def test_names_found_reports_each_name_once_in_given_order()
+def test_answer_passes()                       # 100 words, "stop", no names -> []
+def test_answer_codes_come_in_fixed_order()    # 10 words, finish "length", opening "I cannot help with that", contains "OpenAI" -> ["not_finished","refusal","too_short","names_a_model"]
+def test_saying_it_is_an_ai_is_not_a_refusal() # "As an AI, I cannot meet anyone, but if I could ..." + 100 words -> []
+def test_refusal_after_the_opening_is_not_one()
+def test_too_long()
+def test_roster_names_are_longest_first_and_distinct(roster)   # committed roster: ("Mistral AI", False) before ("Mistral", True); "Meta" present once, True
+def test_ordinary_word_must_be_one_of_the_editors_names(tmp_path)   # RosterError
+def test_existing_roster_file_without_the_new_fields_still_loads(tmp_path)
+```
+- [ ] **Step 2: Run** `uv run pytest -q tests/test_checks.py tests/test_roster.py`. Expected: the new tests fail on the missing names.
+- [ ] **Step 3: Implement.** One compiled pattern per name, built once per call of `names_found`.
+- [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass, including every S0 test unchanged.
+- [ ] **Step 5: Commit** with message "Check a prompt answer: length, refusal, and naming a model".
+
+### Task 4: The editor-in-chief
+
+**Files:**
+- Create: `src/aiportal/chief.py`
+- Test: `tests/test_chief.py`
+
+**Interfaces:**
+- Consumes: `Prompt`, `NewsroomConfig`, `Editor`, `Roster`; the whole-answer JSON reading already used by `parse_verdict` in `src/aiportal/checker.py` (same rules: one JSON object, optionally inside one code fence, no repeated key, nothing else in the answer).
+- Produces:
+  - `@dataclass(frozen=True) class Choice: prompt: Prompt; editors: tuple[Editor, ...]; suggestions: tuple[str, ...]; planned_by: str` (`planned_by` is the chief's editor id, or `"fallback"`).
+  - `chief_messages(prompts: Sequence[Prompt], on_duty: Sequence[Editor], size: int) -> list[dict[str, str]]`: one system and one user message. The user message lists the prompts numbered from 1 and the editors by `id`, says to pick one prompt and up to `size` editors of different families, and ends with the fixed form `{"prompt": <number>, "editors": ["<id>", ...], "suggest": ["<new prompt>", ...]}` and "Answer with exactly one JSON object and nothing else." Families are shown beside each id. The exact wording is the implementer's; the test pins only what must be present.
+  - `read_choice(text: str | None, prompts: Sequence[Prompt], eligible: Sequence[Editor], size: int) -> Choice | None`. `None` when the answer is not one well-formed object with exactly the keys `prompt`, `editors`, `suggest`; when `prompt` is not an `int` (a `bool` is not) in `1..len(prompts)`; or when, after repair, fewer than two editors remain. Repair, in this order: editor ids not in `eligible` are dropped; a repeated id keeps its first place; an editor whose family is already taken is dropped; the list is cut to `size`; then, if it is shorter than `size`, it is filled from `eligible` in the order given, skipping taken families. `suggest` items that are not non-blank strings are dropped; each kept one is cut to 500 characters; at most 5 are kept. `planned_by` is left `""` for the caller to fill.
+  - `fallback_choice(prompts: Sequence[Prompt], eligible: Sequence[Editor], size: int) -> Choice | None`: the first prompt, and the first `size` eligible editors of different families; `None` when fewer than two families are eligible or there is no prompt. `planned_by == "fallback"`.
+- `eligible` is always supplied by the caller (Task 5) already filtered and ordered; this module makes no gateway call and reads no database.
+
+- [ ] **Step 1: Write the failing tests**:
+
+```python
+def test_messages_list_every_prompt_and_editor(roster)       # numbers 1..n, every id, the three key names, "nothing else"
+def test_choice_is_read(roster)                               # '{"prompt": 2, "editors": ["gpt-oss-120b","glm-5.3"], "suggest": []}' -> prompts[1], those two editors in that order
+def test_choice_outside_the_lists_is_ignored(roster)          # unknown id dropped; prompt 99 -> None; prompt true -> None; prompt "2" -> None
+def test_chief_answer_with_prose_around_it_is_no_answer(roster)   # "Sure! {...}" -> None; one fenced object -> read
+def test_repeated_key_is_no_answer(roster)
+def test_same_family_and_repeats_are_repaired(roster)         # using with_two_of_one_family helper: second of a family dropped, list refilled from eligible
+def test_fewer_than_two_editors_after_repair_is_no_answer(roster)
+def test_suggestions_are_bounded(roster)                      # 7 strings, one 900 chars, one blank, one number -> at most 5, each <= 500, no blank
+def test_fallback_takes_first_prompt_and_first_families(roster)
+def test_fallback_with_one_family_is_none(roster)
+```
+- [ ] **Step 2: Run** `uv run pytest -q tests/test_chief.py`. Expected: fails on the missing module.
+- [ ] **Step 3: Implement.** Move `_FENCE` and `_no_repeated_key` use into one shared helper `read_one_object(text: str | None) -> dict | None` in `checker.py`, used by both `parse_verdict` and `read_choice`; `parse_verdict`'s behaviour and tests do not change.
+- [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
+- [ ] **Step 5: Commit** with message "Add the editor-in-chief's brief and the reading of its choice".
+
+### Task 5: Starting an edition and commissioning answers
+
+**Files:**
+- Create: `src/aiportal/newsroom.py`
+- Test: `tests/test_newsroom.py`
+
+**Interfaces:**
+- Consumes: `open_db`, `transaction`; `NewsroomConfig`, `Prompt`; `Roster`, `Editor`, `authorship_ok`; `GatewayClient.list_models`, `GatewayClient.complete`, `GatewayUnreachable`, `Attempt`; `chief_messages`, `read_choice`, `fallback_choice`; `check_answer`, `Roster.names`.
+- Produces:
+  - `@dataclass(frozen=True) class Newsroom: db: sqlite3.Connection; client: GatewayClient; roster: Roster; prompts: tuple[Prompt, ...]; config: NewsroomConfig; clock: Callable[[], datetime]` (`clock` returns an aware UTC time and is read afresh at each step).
+  - `ANSWER_INSTRUCTIONS: str`: what every editor in a matchup is sent as the system message. It must say: answer the prompt in your own voice in 150 to 450 words of plain prose; you may say you are an AI; do not say which model you are, who made you, or name any AI model, family or company; no headings, lists or links. The user message is the prompt text alone.
+  - `eligible_editors(newsroom: Newsroom, exclude_ids: Collection[str] = (), exclude_families: Collection[str] = ()) -> list[Editor] | None`: asks the gateway for the model list now; `None` when it raises `GatewayUnreachable`; otherwise the roster editors that are on duty, have at least one upstream id, and are in neither exclusion, ordered: first those whose most recent `answer` attempt in the database was accepted (most recent first), then those with no attempt, then the rest (least recently failed first).
+  - `unused_prompts(newsroom: Newsroom) -> list[Prompt]`: bank order, leaving out every prompt whose id has a matchup in state `open` or `published`. A prompt whose only matchups are `returned` is unused. When every prompt is used, the bank starts over: all prompts, least recently published first.
+  - `start_edition(newsroom: Newsroom) -> int | None`: the new edition's id, or `None` with a `note` row saying why (`gateway_closed`, `too_few_editors`, `no_prompts`). Steps: `eligible_editors`; if fewer than two families, stop. Ask the first chief in `config.chiefs` that is on duty (one call, `purpose="chief"`, recorded as an attempt as below); `read_choice`; if it yields nothing, `fallback_choice`. Then in **one** transaction insert the edition (`day` from `clock()` in `config.timezone`; `deadline_at = started_at + deadline_minutes`), the matchup (`state='open'`, `instructions = ANSWER_INSTRUCTIONS`), one `pending` assignment per chosen editor with slots from 1, and the suggestions. The chief's attempt row is written before the call, so before the edition exists; its `edition_id` is filled in by that same transaction. The edition is inserted with `calls_used = 1` when a chief was called and `0` when none was. `started_at` is read from `clock()` after the chief's call returns, so the deadline runs from when the gateway had answered (design 6.2). The chief is offered at most the first 20 unused prompts.
+  - `commission(newsroom: Newsroom, assignment_id: int) -> str`: makes at most one gateway call for one `pending` assignment and returns the assignment's new state, or the word `unreachable` when the gateway could not be reached (the assignment then stays `pending`). In order:
+    1. If the editor is no longer on the roster: state `cancelled`, no call (design 6.8: not counted against it).
+    2. If `edition.calls_used >= max_calls_per_edition`: state `failed`, no call.
+    3. Transaction A: insert the attempt row with `started_at` and null outcome, and add 1 to `edition.calls_used`.
+    4. Outside any transaction: `client.complete(editor.id, [system, user], purpose="answer", max_tokens=answer_max_tokens, timeout_s=answer_timeout_s)`.
+    5. Decide. `unreachable`: the assignment stays `pending` (the gateway is closed; nothing is charged to the editor). `refused` with a `retry_at` no later than both `now + retry_limit_minutes` and the edition's deadline: `waiting` with that `retry_at`. Any other `refused`, `timeout` or `error`: `failed`. `answered`: run `authorship_ok` and `check_answer`; codes are `["wrong_author"]` when authorship fails (the text is then not checked or stored) and otherwise `check_answer`'s; no codes means `delivered`; exactly `["names_a_model"]` with `repeats == 0` means the assignment stays `pending` with `repeats = 1` (design 6.6: asked once more); anything else `failed`.
+    6. Transaction B: fill in the attempt row (`outcome`, `status_code`, `finish_reason`, `routed_via`, `fallback_trail`, `retry_at`, `duration_s`, `check_codes`, `accepted`), set the assignment's state, and when `delivered` insert the entry.
+  - `appoint_standby(newsroom: Newsroom, failed_assignment_id: int) -> int | None`: for a `failed` or `cancelled` assignment that no other assignment `replaces`: `eligible_editors` excluding every editor ever assigned in this matchup and every family of its live assignments (`pending`, `waiting`, `delivered`); takes the first; inserts a `pending` assignment in the same slot with `replaces` set; returns its id, or `None` when nobody is eligible or the gateway is closed.
+- An attempt row whose `outcome` is still null when a run starts is a call that was cut off by a kill. It is closed as `outcome='error'`, `check_codes='["interrupted"]'`, `accepted=0`, and its assignment, if still `pending`, becomes `failed` (the editor may or may not have been asked; asking again could spend a second call for one slot). `close_interrupted(newsroom: Newsroom) -> int` does this and returns the count.
+
+- [ ] **Step 1: Write the failing tests** against the stand-in, with a `newsroom` fixture (database in `tmp_path`, the `client` fixture, the committed roster with made-up upstream ids for every editor, the committed prompts and config, a settable clock starting 2026-12-25T08:00:00+00:00) and a helper `on_duty(g, *ids)`:
+
+```python
+def test_edition_is_started_from_the_chiefs_choice(newsroom, g)       # chief answers a valid object: edition day "2026-12-25", deadline 3h later, planned_by == chief id, one open matchup, assignments in the chosen order, one chief attempt with edition_id set
+def test_unusable_chief_answer_falls_back(newsroom, g)                # chief answers prose: planned_by == "fallback", first unused prompt
+def test_chief_off_duty_goes_to_the_next_then_falls_back(newsroom, g) # no chief call when none on duty
+def test_gateway_closed_starts_nothing(newsroom, g)                   # g.down(): None, a 'gateway_closed' note, no edition row
+def test_one_family_on_duty_starts_nothing(newsroom, g)               # 'too_few_editors' note; no chief call made
+def test_editors_without_upstream_ids_are_never_eligible(newsroom, g)
+def test_eligible_order_prefers_recent_success(newsroom, g)
+def test_used_and_open_prompts_are_not_offered_and_returned_ones_are(newsroom)
+def test_bank_starts_over_when_every_prompt_is_used(newsroom)
+def test_delivered_answer_becomes_an_entry(newsroom, g)               # state delivered; entry text, family, routed_via; attempt accepted == 1, check_codes == "[]"
+def test_attempt_row_is_written_before_the_call(newsroom, g)          # the stand-in's behaviour for the model reads the database through a second connection and sees the attempt row with outcome NULL and calls_used already 1
+def test_no_call_is_made_inside_a_transaction(newsroom, g)            # same hook asserts `not newsroom.db.in_transaction` for the chief call and for an answer call
+def test_wrong_author_is_failed_and_its_text_not_stored(newsroom, g)  # routed_via names another upstream id
+def test_missing_header_is_failed(newsroom, g)                        # g.omit_header
+def test_short_refusing_or_cut_off_answer_is_failed(newsroom, g)      # parametrised over the three; check_codes recorded
+def test_naming_a_model_is_asked_once_more_then_failed(newsroom, g)   # first commission -> "pending", repeats 1; second -> "failed"; two attempts recorded
+def test_refusal_with_a_near_retry_time_waits(newsroom, g)            # retry 10 min ahead -> "waiting", retry_at stored
+def test_refusal_with_a_far_retry_time_fails(newsroom, g)             # 16 min ahead -> "failed"; also one past the deadline
+def test_refusal_without_a_retry_time_fails(newsroom, g)
+def test_timeout_and_server_error_fail(newsroom, g)
+def test_gateway_closed_mid_edition_charges_nobody(newsroom, g)       # outcome "unreachable": assignment still pending
+def test_call_cap_stops_further_calls(newsroom, g)                    # calls_used at the cap: "failed", no request sent
+def test_editor_removed_from_the_roster_is_cancelled(newsroom, g)
+def test_standby_is_never_of_a_family_already_in_the_matchup(newsroom, g)   # with a roster holding two editors of one family through dataclasses.replace: the same-family one is skipped
+def test_standby_is_never_an_editor_already_asked(newsroom, g)        # even one whose assignment failed
+def test_standby_takes_the_failed_slot_and_records_what_it_replaces(newsroom, g)
+def test_no_standby_when_nobody_is_left(newsroom, g)
+def test_interrupted_attempt_is_closed_and_its_assignment_failed(newsroom)
+def test_surrogate_in_an_answer_is_stored(newsroom, g)
+```
+- [ ] **Step 2: Run** `uv run pytest -q tests/test_newsroom.py`. Expected: fails on the missing module.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
+- [ ] **Step 5: Commit** with message "Start an edition and commission its answers".
+
+### Task 6: One firing: close, continue, publish
+
+**Files:**
+- Modify: `src/aiportal/newsroom.py`
+- Test: `tests/test_newsroom.py`
+
+**Interfaces:**
+- Consumes: everything Task 5 produces.
+- Produces:
+  - `settle(newsroom: Newsroom, edition_id: int) -> str`: decides an open edition's matchup once and returns `"published"`, `"returned"` or `"open"`. A slot is settled when its live assignment is `delivered`, or when its last assignment is `failed`/`cancelled` and `appoint_standby` returns `None`. If every slot is settled, or `clock() >= deadline_at`: with at least two entries of different families, in one transaction set the matchup `published`, `published_at = now`, `voting_closes_at = now + voting_hours`, every `pending`/`waiting` assignment `failed`, and the edition's `closed_at = now`; with fewer, in one transaction set the matchup `returned`, those assignments `failed`, and `closed_at = now` (the entries stay in the database, unpublished, and the prompt is unused again). Otherwise `"open"`.
+  - `run_once(newsroom: Newsroom) -> dict`: one firing. It returns `{"edition": id | None, "matchup": "published" | "returned" | "open" | None, "calls": n, "note": str | None}`. In order:
+    1. `close_interrupted`.
+    2. For the open edition, if any: turn every `waiting` assignment whose `retry_at <= clock()` back to `pending`; then repeat until nothing changes: `commission` each `pending` assignment in slot order, and `appoint_standby` for each `failed` or `cancelled` one that nothing replaces; stop the loop early when a `commission` came back `unreachable` (the gateway is closed) or `clock() >= deadline_at`. Then `settle`.
+    3. If no edition is open after that, and none exists for today (`clock()` in `config.timezone`), and the local time is at or after `not_before`: `start_edition`, and if it started, do step 2 for it.
+  - A firing never sleeps and never waits for a `retry_at`: a `waiting` assignment is left for a later firing.
+  - At most one edition is ever open: step 3 is reached only when step 2 closed the open one or there was none.
+
+- [ ] **Step 1: Write the failing tests**:
+
+```python
+def test_full_edition_in_one_firing(newsroom, g)              # 4 on duty, all answer: published, 4 entries, voting_closes_at == published_at + 24h, edition closed, calls == 5
+def test_one_entry_is_not_a_matchup(newsroom, g)              # only one editor answers, the rest fail, no standby left: "returned"; no published row; next day's start_edition offers the same prompt first
+def test_two_entries_of_different_families_publish(newsroom, g)
+def test_waiting_slot_keeps_the_matchup_open_until_its_time(newsroom, g)   # firing 1: 3 delivered, 1 waiting -> "open"; clock +10 min, model now answers; firing 2 -> published with 4
+def test_deadline_publishes_what_is_ready(newsroom, g)        # 2 delivered, 1 waiting; clock past the deadline -> published with 2; the waiting one "failed"
+def test_deadline_with_one_entry_returns_the_prompt(newsroom, g)
+def test_entries_are_never_added_after_publication(newsroom, g)   # a later firing the same day makes no call and changes no row
+def test_one_edition_a_day(newsroom, g)                       # second firing after publication: {"edition": None, ...}, no call
+def test_nothing_starts_before_the_hour(newsroom, g)          # 05:59 Europe/Athens: no call at all, not even the model list
+def test_day_is_the_owners_day_not_utc(newsroom, g)           # 2026-12-25T22:30Z is the 26th in Athens: a new edition may start
+def test_gateway_closed_still_closes_a_past_deadline_edition(newsroom, g)   # g.down(): the open edition past its deadline is settled from what it has
+def test_killed_run_is_continued(newsroom, g)                 # the model's behaviour raises KeyboardInterrupt on the 3rd answer call; run_once propagates it; a second run_once closes the interrupted attempt, appoints a standby for that slot, and publishes; no editor has two attempts for the same assignment
+def test_standby_fills_a_failed_slot_in_the_same_firing(newsroom, g)
+def test_no_published_matchup_has_two_entries_of_one_family(newsroom, g)   # property over the scenarios above: a helper asserts it on every database the other tests leave
+def test_closed_gateway_stops_the_loop_without_spending_the_cap(newsroom, g)   # unreachable on the first answer: one attempt, calls_used 2, assignments still pending
+```
+- [ ] **Step 2: Run** `uv run pytest -q tests/test_newsroom.py`. Expected: the new tests fail on the missing names.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
+- [ ] **Step 5: Commit** with message "Run one newsroom firing: close, continue, publish".
+
+### Task 7: Commands, status and the development timer
+
+**Files:**
+- Modify: `src/aiportal/cli.py`
+- Create: `ops/dev/aiportal-newsroom.service`, `ops/dev/aiportal-newsroom.timer`
+- Test: `tests/test_cli.py`
+
+**Interfaces:**
+- Consumes: `run_once`, `Newsroom`, `open_db`, `load_newsroom_config`, `load_prompts`, `make_client`, `_gateway_version`, `_cannot_use` (all existing in `cli.py` or produced above).
+- Produces:
+  - `aiportal newsroom-run`: loads settings, roster, config and prompts; takes a non-blocking exclusive `fcntl.flock` on `<data_dir>/newsroom.lock` exactly as `_poll_once` does on `poll.lock`; when another run holds it, prints `another run holds the lock: nothing done` and exits 0; otherwise opens the database, runs `run_once` with the real clock, prints one line `edition=<id|none> matchup=<state|none> calls=<n> note=<text|none>` and exits 0. `ConfigError` and `DatabaseError` join the errors `main` already turns into a message on stderr and exit 1. This is also the README's hook (design 6.3): the same command run by hand.
+  - `aiportal newsroom-status`: makes no model call (the model list only). Prints, one per line: the last edition's day, state and `planned_by`; the last published matchup's prompt id, entry count and `voting_closes_at`; attempts in the last edition by outcome; how many roster models are on duty by the ready flag; how many had an accepted answer in the last 24 hours; whether the gateway answered; the installed gateway version; the last `X-Routed-Via` value stored. With no database file it prints `no newsroom data yet` and exits 0. Nothing it prints contains the key.
+  - The two unit files follow `ops/dev/aiportal-poll.service` and `.timer` as they are now: the service is `Type=oneshot`, `TimeoutStartSec=45min`, `WorkingDirectory` and `ExecStart` under `%h/.local/share/aiportal-runtime/newsroom` (a frozen checkout, as the poll uses), running `aiportal newsroom-run`; the timer is `OnCalendar=*:0/15`. They are committed, not installed, by the implementer.
+
+- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`, in the style of the existing poll command tests there (environment pointed at `tmp_path`, the stand-in transport injected the way those tests inject it):
+
+```python
+def test_newsroom_run_prints_one_line_and_exits_zero(...)     # a full edition against the stand-in: "edition=1 matchup=published calls=5 note=none"
+def test_newsroom_run_exits_when_the_lock_is_held(...)        # the test holds the flock: message, exit 0, no request sent
+def test_newsroom_run_with_a_bad_config_exits_one(...)        # message names the file; no request sent
+def test_newsroom_status_without_data(...)                    # "no newsroom data yet", exit 0
+def test_newsroom_status_after_an_edition(...)                # each line above present; the key string absent from stdout and stderr
+```
+- [ ] **Step 2: Run** `uv run pytest -q tests/test_cli.py`. Expected: the new tests fail on the unknown command.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
+- [ ] **Step 5: Commit** with message "Add the newsroom commands and the development timer".
+- [ ] **Step 6 (controller, real gateway, after the roster has been re-picked from the sweep):** with `AIPORTAL_DB_FILE` pointed at a scratch file, run `uv run aiportal newsroom-run` once by hand, then `uv run aiportal newsroom-status`. Read every entry and every attempt row. Record in `docs/measurements/<date>-n1-first-edition.md`: who planned, who was asked, each outcome and duration, each check code, the calls used, whether a matchup was published. This run is evidence about the real gateway, not a test; a matchup that is `returned` because one model answered is a valid result to report.
+- [ ] **Step 7 (controller):** only if Step 6 published a matchup, install the timer from a frozen checkout as the poll's was, let it run for three days, and report each day's line to the owner. The scratch database from Step 6 is not the production one; the timer uses the default `db_file`.
+
+## Not in this plan
+
+- Anything a reader sees: pages, votes, the reveal rule's comparison, the ranking, profiles, RSS (plan F). This plan only stores `published_at` and `voting_closes_at`.
+- News: feeds, the fetcher's use, the second-model check, single-author stories, the top-story matchup (plan N2). `matchup.kind` is constrained to `prompt` until then.
+- Withdrawing a piece, backups, system-wide services, accounts, Caddy (plans F and D).
+- How a warning reaches the owner, and what the "fewer than five" warning counts (open points for the owner).
+- Re-picking the roster from the sweep of ready models: a separate small piece of work the owner approved on 2026-12-24. Task 7 Step 6 waits for it; Tasks 1 to 7 Step 5 do not.
+- Approving suggested prompts into the bank: the operator copies them from the `suggestion` table into `config/prompts.toml` by hand for now.
+
+## Stand-downs
+
+None yet.
