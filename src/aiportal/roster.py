@@ -2,7 +2,7 @@
 
 import tomllib
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 from aiportal.gateway import ModelEntry, RoutedVia
@@ -50,17 +50,25 @@ def _is_text(value: object) -> bool:
 def load_roster(path: Path) -> Roster:
     try:
         with path.open("rb") as file:
-            tables = tomllib.load(file).get("editor")
+            document = tomllib.load(file)
     except (OSError, ValueError) as error:  # ValueError covers bad TOML and bad UTF-8
         raise RosterError(f"cannot load roster {path}: {error}") from error
+    for key in document:
+        if key != "editor":
+            raise RosterError(f"roster {path}: {key} is not a known key")
+    tables = document.get("editor")
     if not isinstance(tables, list):
         raise RosterError(f"roster {path}: no [[editor]] list")
     if not tables:
         raise RosterError(f"roster {path}: the [[editor]] list is empty")
+    known = {field.name for field in fields(Editor)}
     editors: list[Editor] = []
     for table in tables:
         if not isinstance(table, dict):
             raise RosterError(f"roster {path}: an editor is not a table")
+        for key in table:
+            if key not in known:
+                raise RosterError(f"roster {path}: {key} is not a known key of an editor")
         try:
             editor = Editor(
                 id=table["id"],
@@ -76,10 +84,16 @@ def load_roster(path: Path) -> Roster:
         for field in ("id", "display_name", "family", "maker"):
             if not _is_text(getattr(editor, field)):
                 raise RosterError(f"roster {path}: {field} must be a non-empty string")
+        for field in ("display_name", "family", "maker"):
+            if not getattr(editor, field).strip():
+                raise RosterError(f"roster {path}: {field} must be a non-empty string, not blank")
         for field in ("upstream_ids", "other_names", "ordinary_words"):
             values = getattr(editor, field)
             if not isinstance(values, list) or not all(map(_is_text, values)):
                 raise RosterError(f"roster {path}: {field} must be a list of non-empty strings")
+        for field in ("other_names", "ordinary_words"):
+            if not all(name.strip() for name in getattr(editor, field)):
+                raise RosterError(f"roster {path}: {field} must be a list of names, none blank")
         editor = replace(
             editor,
             upstream_ids=tuple(editor.upstream_ids),

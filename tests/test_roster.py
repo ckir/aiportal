@@ -143,3 +143,40 @@ def test_existing_roster_file_without_the_new_fields_still_loads(tmp_path):
     _write_editor(path)
     editor = load_roster(path).get("a")
     assert editor.other_names == () and editor.ordinary_words == ()
+
+
+@pytest.mark.parametrize("key", ["ordinary_word", "other_name", "zzz"])
+def test_unknown_editor_key_is_refused(tmp_path, key):
+    path = tmp_path / "roster.toml"
+    _write_editor(path, **{key: '["A"]'})
+    with pytest.raises(RosterError) as raised:
+        load_roster(path)
+    # the whole phrase: tmp_path holds the test's name, so the bare key would match the path
+    assert f"{key} is not a known key" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("key", "toml"),
+    [("title", 'title = "x"\n[[editor]]\n{editor}'), ("editors", '[[editor]]\n{editor}[[editors]]\nid = "b"\n'),
+     ("settings", "[[editor]]\n{editor}[settings]\n")],
+)
+def test_unknown_top_level_key_is_refused(tmp_path, key, toml):
+    path = tmp_path / "roster.toml"
+    editor = "".join(f"{name} = {value}\n" for name, value in _GOOD_EDITOR.items())
+    path.write_text(toml.format(editor=editor), encoding="utf-8")
+    with pytest.raises(RosterError) as raised:
+        load_roster(path)
+    assert f"{key} is not a known key" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("key", "toml_value"),
+    [("display_name", '" "'), ("family", '"\\t"'), ("maker", '"  "'),
+     ("other_names", '[" "]'), ("ordinary_words", '[" "]')],
+)
+def test_blank_name_is_refused(tmp_path, key, toml_value):
+    path = tmp_path / "roster.toml"
+    _write_editor(path, **{key: toml_value})
+    with pytest.raises(RosterError) as raised:
+        load_roster(path)
+    assert f"{key} must be" in str(raised.value)
