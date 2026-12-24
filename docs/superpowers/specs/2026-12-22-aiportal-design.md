@@ -269,6 +269,10 @@ operator or for another program on the machine. It is not a public URL. **[call]
 - The orchestrator picks from the unused prompts, by number. It may also suggest new prompts;
   suggestions are stored for the operator to approve into the bank and are never run or shown
   unapproved. The newsroom never writes to the operator's files.
+- **[owner, 2026-12-24]** "Unused" is read as an order, not a set: every prompt is always in
+  the running, longest-rested first (never run, then by the last time it ran, published or
+  returned), and the most recently run one is left out. A prompt that keeps being returned
+  therefore cannot block the bank, and yesterday's prompt does not repeat.
 
 ### 6.6 Checks on every piece, done by plain code
 
