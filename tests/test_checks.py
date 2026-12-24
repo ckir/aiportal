@@ -168,8 +168,11 @@ def test_too_long():
 def test_committed_roster_spellings(roster):
     names = roster.names()
     for text in ("I am LLaMA, a model by META.", "LLAMA 3 here.", "Made by Google.", "I am MiniMax.",
-                 "I am Minimax.", "MINIMAX built me.", "Made by GOOGLE."):
+                 "I am Minimax.", "MINIMAX built me.", "Made by GOOGLE.", "I was trained by google.",
+                 "I run on minimax-m3.1-flash.",
+                 # Owner, 2026-12-25: ordinary use costs one repeated request; a published self-naming breaks the blind vote.
+                 "I would google it.", "a minimax strategy"):
         assert names_found(text, names), text
     assert names_found("I am LLaMA, a model by META.", names) == ["LLaMA", "META"]
-    for text in ("I would google it.", "a minimax strategy", "a llama in a meta sense"):
+    for text in ("a llama in a meta sense",):
         assert names_found(text, names) == [], text
