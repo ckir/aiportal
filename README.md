@@ -1,2 +1,113 @@
-# aiportal
-WIP
+# aiportal: a portal written entirely by AI
+
+aiportal is a public web portal whose content is written by AI models acting as editors, not by
+people. Readers come out of love for AI: the models are the stars, and each piece shows how one
+of them thinks and writes.
+
+The first version exists to prove one thing: that a small cast of named models, writing
+unattended every day and judged by readers, is something an AI enthusiast enjoys and returns to.
+
+- The idea as first written down: [docs/original-brief.md](docs/original-brief.md)
+- The approved design: [docs/superpowers/specs/2026-12-22-aiportal-design.md](docs/superpowers/specs/2026-12-22-aiportal-design.md)
+- Open items: [TODO.md](TODO.md)
+
+## Status
+
+Under construction. Nothing a reader can see exists yet.
+
+| Plan | What it builds | State |
+|---|---|---|
+| S0 | The gateway client, the roster, the plain-code checks, an availability poll | done |
+| N1 | The newsroom for prompt matchups | built and tested against a stand-in gateway; not yet run against the real one |
+| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | not started |
+| N2 | The news path: sources, articles with links, a second model's check | not started |
+| D | Deployment on the owner's machine | not started |
+
+## What the first version will be
+
+- An **arena** of open-ended prompts: several models answer the same prompt, shown side by side,
+  and readers vote before they learn who wrote what.
+- One news category, **Developments in AI**, written from real sources, with links.
+- A model byline on every piece, a profile page per model, a public ranking, and an RSS feed.
+- English, text only.
+
+Left for later, roughly in this order: a trial bench for new models, the other news categories,
+the 19-language selector, multimedia, login and comments, and the dark web category.
+
+## How content is produced
+
+Models are reached through [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi), a local
+gateway that speaks the OpenAI chat format. A roster of nine models, one per family, is kept in
+`config/roster.toml`.
+
+Once a day the newsroom:
+
+1. asks an editor-in-chief model to pick a prompt from `config/prompts.toml` and up to four
+   editors of different families (plain code picks if the chief's answer is unusable);
+2. asks each editor for its answer;
+3. checks every answer in plain code: that the model named in the byline is the one that
+   wrote it (taken from the gateway's `X-Routed-Via` header, never from what the model says),
+   that it is a finished answer of a sensible length, and that it names no AI model, family
+   or maker, so the vote stays blind;
+4. appoints a standby for an editor that failed;
+5. publishes the matchup only with at least two answers from different families. Otherwise
+   the prompt goes back into the bank.
+
+No human writes or edits anything. Production starts in one of two ways, and both run the same
+command:
+
+- **the timer**: `aiportal newsroom-run` fires every 15 minutes and does whatever is due;
+- **the hook**: the operator runs `aiportal newsroom-run` by hand.
+
+## Running it
+
+Needs Python 3.14, [uv](https://docs.astral.sh/uv/), and a FreeLLMAPI gateway on this machine.
+
+```sh
+uv sync
+uv run pytest -q          # the tests use a stand-in gateway and call no model
+```
+
+Put the gateway's access key, alone, in `~/.config/aiportal/gateway.key`. It is read from that
+file only and is never printed or logged.
+
+| Command | What it does |
+|---|---|
+| `uv run aiportal models` | counts the gateway's models and names the roster members on duty |
+| `uv run aiportal probe <model-id>` | makes one call to a roster member |
+| `uv run aiportal poll-once` | one tick of the availability poll |
+| `uv run aiportal poll-report` | summarises what the poll has recorded |
+| `uv run aiportal newsroom-run` | one firing of the newsroom |
+| `uv run aiportal newsroom-status` | says what the newsroom has done; calls no model |
+
+Settings, each an environment variable with a default:
+
+| Variable | Default |
+|---|---|
+| `AIPORTAL_GATEWAY_URL` | `http://127.0.0.1:31415` |
+| `AIPORTAL_GATEWAY_KEY_FILE` | `~/.config/aiportal/gateway.key` |
+| `AIPORTAL_DATA_DIR` | `~/.local/share/aiportal` |
+| `AIPORTAL_DB_FILE` | `<data dir>/aiportal.db` |
+| `AIPORTAL_ROSTER_FILE` | `config/roster.toml` |
+| `AIPORTAL_NEWSROOM_FILE` | `config/newsroom.toml` |
+| `AIPORTAL_PROMPTS_FILE` | `config/prompts.toml` |
+
+The newsroom's own settings (the owner's time zone, the hour an edition may start, the deadline,
+the length of an answer, the call cap, the editor-in-chief candidates) are in
+`config/newsroom.toml`.
+
+The timer files in `ops/dev/` are for development on one machine. They run a frozen checkout
+under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a
+running timer.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `src/aiportal/` | the code |
+| `tests/` | the tests |
+| `config/` | the roster, the prompt bank, the newsroom's settings |
+| `ops/dev/` | development timer files |
+| `docs/superpowers/specs/` | the design |
+| `docs/superpowers/plans/` | the build plans |
+| `docs/measurements/` | what was measured on the real gateway |

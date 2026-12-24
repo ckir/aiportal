@@ -2,7 +2,7 @@
 
 Date: 2026-12-22
 Status: approved by the owner on 2026-12-23
-Briefing: `README.md`
+Briefing: `docs/original-brief.md` (the README as it stood when this design was written; "the README" below means that text)
 
 Every statement below is marked by where it comes from: **[owner]** for what the owner said or
 chose, **[measured]** for what was observed on the owner's machine or read in source, and
