@@ -188,7 +188,7 @@ def test_second_note_of_a_kind_on_a_day_keeps_one_row_and_the_first_time(newsroo
     _write_note(newsroom, "gateway_closed", "second")
     row = one(newsroom, "SELECT * FROM note")
     assert (row["day"], from_db(row["at"])) == ("2026-12-25", START)
-    assert json.loads(row["detail"]) == {"first_at": "2026-12-24T22:30:00.000000Z", "text": "first"}
+    assert json.loads(row["detail"]) == {"first_at": "2026-12-24T22:30:00.000000Z", "text": "second"}
 
 
 # Starting an edition
@@ -261,6 +261,8 @@ def test_one_family_on_duty_starts_nothing(newsroom, g):
     on_duty(g, CHIEF)
     assert start_edition(newsroom) is None
     assert note_kinds(newsroom) == ["too_few_editors"]
+    detail = json.loads(one(newsroom, "SELECT detail FROM note")["detail"])
+    assert detail["text"] == "fewer than two families can be asked"
     assert completions(g) == []
 
 
@@ -294,6 +296,31 @@ def test_eligible_order_prefers_recent_success(newsroom, g):
         failed_first,
         failed_last,
     ]
+
+
+def test_unreachable_and_interrupted_attempts_do_not_change_the_order(newsroom, g):
+    accepted, untried, unreachable, interrupted, running = WRITERS
+    add_attempt(newsroom, accepted, 1)
+    matchup_id = add_matchup(newsroom, newsroom.prompts[0].id, "returned")
+    for slot, (editor_id, outcome, codes) in enumerate(
+        (
+            (accepted, "unreachable", None),
+            (unreachable, "unreachable", None),
+            (interrupted, "error", '["interrupted"]'),
+            (running, None, None),
+        ),
+        1,
+    ):
+        assignment_id = add_assignment(newsroom, matchup_id, slot, editor_id, "failed")
+        newsroom.db.execute(
+            "INSERT INTO attempt (assignment_id, editor_id, purpose, started_at, outcome, check_codes, accepted)"
+            " VALUES (?, ?, 'answer', ?, ?, ?, 0)",
+            (assignment_id, editor_id, to_db(START), outcome, codes),
+        )
+    on_duty(g, *WRITERS)
+    # The last four keep the roster order: none of them has an attempt that reached a model.
+    roster_order = [editor.id for editor in newsroom.roster.editors if editor.id in WRITERS[1:]]
+    assert [editor.id for editor in eligible_editors(newsroom)] == [accepted, *roster_order]
 
 
 def test_used_and_open_prompts_are_not_offered_and_returned_ones_are(newsroom):
@@ -808,8 +835,34 @@ def test_returned_and_cap_reached_leave_notes(newsroom, g):
     second = run_once(capped)
     assert (second["matchup"], second["note"]) == ("returned", "returned")
     detail = json.loads(one(newsroom, "SELECT detail FROM note WHERE kind = 'returned'")["detail"])
-    assert detail["text"] == "the matchup had 1 entries"
+    assert detail["text"] == "the matchup had 1 entry"
     assert {"returned", "cap_reached"} <= set(note_kinds(newsroom))
+
+
+@pytest.mark.parametrize(("delivered", "text"), [(0, "the matchup had 0 entries"), (1, "the matchup had 1 entry")])
+def test_a_second_return_on_a_day_keeps_the_latest_text(newsroom, g, delivered, text):
+    """The clock is moved by minutes, so both returns fall on one day."""
+    _write_note(newsroom, "returned", "an earlier return")
+    ready(newsroom, g, *WRITERS[:2])
+    for id in WRITERS[delivered:2]:
+        waits(newsroom, g, id)
+    run_once(newsroom)
+    past_deadline(newsroom)
+    assert run_once(newsroom)["matchup"] == "returned"
+    detail = json.loads(one(newsroom, "SELECT detail FROM note WHERE kind = 'returned'")["detail"])
+    assert detail == {"first_at": to_db(START), "text": text}
+
+
+def test_cap_reached_by_the_last_failing_call_leaves_a_note(newsroom, g):
+    capped = replace(newsroom, config=replace(newsroom.config, matchup_size=2, max_calls_per_edition=2))
+    on_duty(g, *WRITERS)
+    answers(g, WRITERS[0])
+    fails(g, *WRITERS[1:])
+    result = run_once(capped)
+    assert result["note"] == "cap_reached"
+    assert "cap_reached" in note_kinds(newsroom)
+    # The list for the start and the two calls: nothing after the cap.
+    assert [request.method for request in g.requests] == ["GET", "POST", "POST"]
 
 
 def test_a_note_of_a_kind_already_written_today_is_still_reported(newsroom, g):

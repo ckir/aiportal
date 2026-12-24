@@ -51,7 +51,7 @@ def _clean(text: str) -> str:
 
 
 def _write_note(newsroom: Newsroom, kind: str, text: str) -> None:
-    """One row per day and kind: a later note moves `at`, and `detail` keeps the first time.
+    """One row per day and kind: a later note moves `at` and the text; `detail` keeps the first time.
 
     One statement, so it may be used inside a transaction or on its own.
     """
@@ -60,20 +60,17 @@ def _write_note(newsroom: Newsroom, kind: str, text: str) -> None:
     at = to_db(now)
     newsroom.db.execute(
         "INSERT INTO note (at, day, kind, detail) VALUES (?, ?, ?, ?)"
-        " ON CONFLICT (day, kind) DO UPDATE SET at = excluded.at",
+        " ON CONFLICT (day, kind) DO UPDATE SET at = excluded.at,"
+        " detail = json_set(detail, '$.text', json_extract(excluded.detail, '$.text'))",
         (at, day, kind, json.dumps({"first_at": at, "text": text})),
     )
     if (written := _firing_notes.get()) is not None:
         written.append(kind)
 
 
-def _on_duty(newsroom: Newsroom) -> list[Editor] | None:
-    """The editors the gateway lists as ready now; None when it cannot be asked."""
-    try:
-        models = newsroom.client.list_models()
-    except GatewayUnreachable:
-        return None
-    return newsroom.roster.on_duty(models)
+def _on_duty(newsroom: Newsroom) -> list[Editor]:
+    """The editors the gateway lists as ready now; raises `GatewayUnreachable` when it cannot say."""
+    return newsroom.roster.on_duty(newsroom.client.list_models())
 
 
 def _rank(
@@ -83,10 +80,13 @@ def _rank(
     exclude_families: Collection[str] = (),
 ) -> list[Editor]:
     """Those who may be commissioned: recent success first, then the untried, then the failed."""
+    # Only calls that reached a model count. `IS NOT`: most failures have no check codes.
     latest = {
         row["editor_id"]: (row["id"], row["accepted"])
         for row in newsroom.db.execute(
-            "SELECT editor_id, id, accepted FROM attempt WHERE purpose = 'answer' ORDER BY id"
+            "SELECT editor_id, id, accepted FROM attempt WHERE purpose = 'answer'"
+            " AND outcome IS NOT NULL AND outcome != 'unreachable' AND check_codes IS NOT ? ORDER BY id",
+            (json.dumps(["interrupted"]),),
         )
     }
 
@@ -109,8 +109,9 @@ def _rank(
 def eligible_editors(
     newsroom: Newsroom, exclude_ids: Collection[str] = (), exclude_families: Collection[str] = ()
 ) -> list[Editor] | None:
-    on_duty = _on_duty(newsroom)
-    if on_duty is None:
+    try:
+        on_duty = _on_duty(newsroom)
+    except GatewayUnreachable:
         return None
     return _rank(newsroom, on_duty, exclude_ids, exclude_families)
 
@@ -166,13 +167,15 @@ def _close_attempt(
 
 def start_edition(newsroom: Newsroom) -> int | None:
     """A new edition with its matchup and assignments; None, with a note, when none can be."""
-    on_duty = _on_duty(newsroom)
-    if on_duty is None:
-        _write_note(newsroom, "gateway_closed", "the gateway did not list its models")
+    try:
+        on_duty = _on_duty(newsroom)
+    except GatewayUnreachable as error:
+        # Its message is this program's own words: it never quotes the key.
+        _write_note(newsroom, "gateway_closed", str(error))
         return None
     eligible = _rank(newsroom, on_duty)
     if len({editor.family for editor in eligible}) < 2:
-        _write_note(newsroom, "too_few_editors", "fewer than two families are on duty")
+        _write_note(newsroom, "too_few_editors", "fewer than two families can be asked")
         return None
     prompts = unused_prompts(newsroom)[:_CHIEF_PROMPT_LIMIT]
     if not prompts:
@@ -364,6 +367,7 @@ def appoint_standby(newsroom: Newsroom, failed_assignment_id: int) -> int | None
     """A new pending assignment in a failed or cancelled one's slot; None when there is none to make."""
     row = _assignment(newsroom, failed_assignment_id)
     if row["calls_used"] >= newsroom.config.max_calls_per_edition:
+        _write_note(newsroom, "cap_reached", "the edition has used all its calls")
         return None
     asked = newsroom.db.execute(
         "SELECT editor_id, family, state, replaces FROM assignment WHERE matchup_id = ?", (row["matchup_id"],)
@@ -426,7 +430,7 @@ def settle(newsroom: Newsroom, edition_id: int) -> str:
         elif past_deadline:
             state = "returned"
             newsroom.db.execute("UPDATE matchup SET state = ? WHERE id = ?", (state, row["id"]))
-            _write_note(newsroom, "returned", f"the matchup had {entries} entries")
+            _write_note(newsroom, "returned", f"the matchup had {entries} {'entry' if entries == 1 else 'entries'}")
         else:
             return "open"
         newsroom.db.execute(
