@@ -59,3 +59,44 @@ Trial and poll
 - [ ] `_Article.attempt` is typed `Attempt` but a re-check sets it to `None`.
 - [ ] The trial record writes the same value under `routed_via` and `routed_via_raw` (`_attempt_fields`).*
 - [ ] `poll_once` has no minimum interval, so a suspend and resume can give two ticks under 30 minutes apart.
+
+## From building plan N1 (the newsroom for prompt matchups), 2026-12-24
+
+Found by the task reviews, the whole-branch review and the capstone; none blocks the merge.
+
+- [ ] `GatewayClient.complete` reports `httpx.ConnectTimeout` as `timeout`, not `unreachable`
+  (`src/aiportal/gateway.py`), so a gateway slow to accept a connection is charged to the editor
+  as a call that reached it.
+- [ ] `load_roster` accepts a whitespace-only `id` or `upstream_ids` entry (`_is_text` in
+  `src/aiportal/roster.py` rejects only the empty string).
+- [ ] First open of a brand-new database file can fail at once with "database is locked" when
+  another connection is creating it (`open_db`, the `journal_mode = WAL` pragma is not retried).
+  The run lock makes the newsroom the only writer today; settle it in plan F, which adds a second.
+- [ ] An editor-in-chief call that crosses local midnight dates the edition the next day
+  (`start_edition` reads the day after the call; `run_once` checks it before).
+- [ ] `complete()` failing to open its call log after the attempt row is committed leaves one
+  counted call and an attempt the next firing closes as interrupted.
+- [ ] `tests/test_newsroom.py` and `tests/test_cli.py` load the shipped `config/newsroom.toml` and
+  `config/prompts.toml`, and some tests assert shipped values (three-hour deadline, 24-hour vote,
+  six prompts, `calls=5/16`). An owner's edit to a shipped value can turn the suite red.
+- [ ] `tests/test_db.py::test_second_note_of_a_kind_on_a_day_updates_the_first` runs its own copy
+  of an older upsert; the real writer is tested in `tests/test_newsroom.py`.
+- [ ] `main` turns every `sqlite3.DatabaseError` from the newsroom commands into one line, so a
+  programming error (an integrity or SQL error) shows no traceback.
+- [ ] Without a usable key, `newsroom-status` leaves out its two gateway lines rather than
+  printing "not asked".
+- [ ] `entry` has no database-level unique `(matchup_id, family)`; the rule is kept by `settle`'s
+  count and by standby exclusion. Decide in plan F whether the schema should say it too.
+- [ ] `_firing_notes` in `src/aiportal/newsroom.py` is a module-level list used to report a
+  firing's last note; correct under the run lock, awkward.
+- [ ] The fixture's consistency checks in `tests/test_newsroom.py` are themselves tested for one
+  of six checks.
+- [ ] The naming check: superscripts straight after a name, a name directly after CJK text, and
+  deliberately odd spellings are not caught (accepted limits, plan N1 "Known limits").
+- [ ] A warning on how many models can write was deferred (owner, 2026-12-24): feed it from the
+  availability poll's records once the roster is re-picked. The poll's timer stops itself on
+  2026-12-30T04:00Z and its frozen checkout knows the old roster; both must change first.
+- [ ] The prompt `favourite-writing` invites a poem or song while every editor is told to write
+  150 to 450 words of plain prose. For the owner.
+- [ ] `newsroom-run` has not been run against the real gateway, and the timer is not installed
+  (plan N1, Task 7 Steps 6 and 7): both wait for the roster re-pick.
