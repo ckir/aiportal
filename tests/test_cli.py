@@ -219,12 +219,12 @@ def test_newsroom_status_after_an_edition(newsroom_cli, roster, capsys):
     assert lines == [
         f"last run: {at}",
         f"last edition: day=2026-12-25 state=closed matchup=published planned_by={CHIEF} calls=5/16",
-        "last published matchup: prompt=meet-a-person entries=4 voting_closes_at=2026-12-26T08:00:00.000000Z",
+        "last published matchup: prompt=meet-a-person entries=4 voting_closes_at=2026-12-26T08:00:00.000000Z"
+        f" published_at={at}",
         "attempts in the last edition: answered=5",
         "check codes: none",
         "roster on duty by the ready flag: 5",
         "roster answered in the last 24 hours: 4",
-        "WARNING: fewer than five roster models answered in the last 24 hours",
         "gateway: answered",
         "gateway version: 9.9.9",
         f"last routed via: host/{last_model}",
@@ -239,8 +239,7 @@ def add_answer(db, editor_id, hours_ago):
     )
 
 
-def test_newsroom_status_warns_below_five_answering_models(newsroom_cli, roster, tmp_path, capsys):
-    warning = "WARNING: fewer than five roster models answered in the last 24 hours"
+def test_newsroom_status_counts_answering_models_without_warning(newsroom_cli, roster, tmp_path, capsys):
     ids = [editor.id for editor in roster.editors]
     assert len(ids) == 9
     ready(newsroom_cli, *ids)
@@ -257,12 +256,53 @@ def test_newsroom_status_warns_below_five_answering_models(newsroom_cli, roster,
         lines = status(capsys)
         assert "roster on duty by the ready flag: 9" in lines
         assert "roster answered in the last 24 hours: 4" in lines
-        assert warning in lines
+        assert not [line for line in lines if "fewer than" in line]
 
         add_answer(db, ids[4], 23)
         lines = status(capsys)
         assert "roster answered in the last 24 hours: 5" in lines
-        assert warning not in lines
+        assert not [line for line in lines if "fewer than" in line]
+
+
+def add_edition(db, day, started_hours_ago, published_hours_ago=None):
+    """One edition; with `published_hours_ago`, its matchup was published then."""
+    edition_id = db.execute(
+        "INSERT INTO edition (day, started_at, deadline_at, planned_by) VALUES (?, ?, ?, ?)",
+        (day, to_db(NOW - timedelta(hours=started_hours_ago)), to_db(NOW), CHIEF),
+    ).lastrowid
+    published_at = None if published_hours_ago is None else to_db(NOW - timedelta(hours=published_hours_ago))
+    db.execute(
+        "INSERT INTO matchup (edition_id, kind, prompt_id, prompt_text, instructions, state, published_at)"
+        " VALUES (?, 'prompt', 'meet-a-person', 'text', 'instructions', ?, ?)",
+        (edition_id, "open" if published_at is None else "published", published_at),
+    )
+
+
+@pytest.mark.parametrize(
+    ("editions", "warned"),
+    [
+        pytest.param([(50, 47)], False, id="published-47h-ago"),
+        pytest.param([(50, 48)], False, id="published-48h-ago"),
+        pytest.param([(50, 49)], True, id="published-49h-ago"),
+        pytest.param([(49, None)], True, id="never-published-first-edition-49h-old"),
+        pytest.param([(1, None)], False, id="never-published-first-edition-1h-old"),
+        pytest.param([], False, id="no-edition"),
+        pytest.param([(101, 100), (11, 10)], False, id="newest-publication-10h-ago"),
+    ],
+)
+def test_newsroom_status_warns_when_nothing_was_published_for_48_hours(
+    newsroom_cli, tmp_path, capsys, editions, warned
+):
+    warning = "WARNING: no matchup published in the last 48 hours"
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        for number, (started, published) in enumerate(editions):
+            add_edition(db, f"day-{number}", started, published)
+
+    lines = status(capsys)
+
+    assert lines.count(warning) == int(warned)
+    if warned:
+        assert lines[lines.index(warning) - 1].startswith("last published matchup: ")
 
 
 def test_newsroom_status_tells_the_reasons_apart(newsroom_cli, roster, monkeypatch, tmp_path, capsys):
@@ -368,7 +408,6 @@ def test_newsroom_status_without_a_key_still_reports_the_database(monkeypatch, t
         "attempts in the last edition: none",
         "check codes: none",
         "roster answered in the last 24 hours: 1",
-        "WARNING: fewer than five roster models answered in the last 24 hours",
         "gateway version: 9.9.9",
         "last routed via: host/model",
     ]

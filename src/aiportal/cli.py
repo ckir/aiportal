@@ -201,15 +201,23 @@ def _status_of_database(db: sqlite3.Connection, config: NewsroomConfig, now: dat
     )
 
     published = db.execute(
-        "SELECT prompt_id, voting_closes_at, (SELECT count(*) FROM entry WHERE matchup_id = matchup.id) AS entries"
+        "SELECT prompt_id, published_at, voting_closes_at,"
+        " (SELECT count(*) FROM entry WHERE matchup_id = matchup.id) AS entries"
         " FROM matchup WHERE state = 'published' ORDER BY published_at DESC LIMIT 1"
     ).fetchone()
     lines.append(
         "last published matchup: none"
         if published is None
         else f"last published matchup: prompt={published['prompt_id']} entries={published['entries']}"
-        f" voting_closes_at={published['voting_closes_at']}"
+        f" voting_closes_at={published['voting_closes_at']} published_at={published['published_at']}"
     )
+    # With nothing ever published, the wait is counted from the first edition. No edition gives null: no warning.
+    overdue = db.execute(
+        "SELECT coalesce((SELECT max(published_at) FROM matchup), (SELECT min(started_at) FROM edition)) < ?",
+        (to_db(now - timedelta(hours=48)),),
+    ).fetchone()[0]
+    if overdue:
+        lines.append("WARNING: no matchup published in the last 48 hours")
 
     attempts = db.execute(
         "SELECT outcome, check_codes FROM attempt WHERE edition_id = ?", (None if edition is None else edition["id"],)
@@ -269,8 +277,6 @@ def _newsroom_status() -> int:
     if key_error is None:
         lines.append(f"roster on duty by the ready flag: {f'unknown ({silence})' if on_duty is None else on_duty}")
     lines.append(f"roster answered in the last 24 hours: {answering}")
-    if answering < 5:
-        lines.append("WARNING: fewer than five roster models answered in the last 24 hours")
     if key_error is None:
         lines.append(f"gateway: {answer}")
     lines.append(f"gateway version: {_gateway_version() or 'unknown'}")
