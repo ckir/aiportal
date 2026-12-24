@@ -40,6 +40,7 @@ These are the builder's calls (design section 8 leaves them to the builder, or m
 | `chief_max_tokens`, `chief_timeout_s` | 6000, 120 | same reason |
 | `max_calls_per_edition` | 16 | a stop against a storm of failing calls: 1 chief + 4 slots + repeats + standbys. Counts only calls that reached the gateway |
 | `chiefs` | `["gpt-oss-120b", "nemotron-3-ultra-550b", "deepseek-v4.1-flash-1017"]` | the three that have answered on this machine, most reliable first |
+| (a rule, not a setting) | a matchup with fewer than two entries stays open until its deadline | design 6.3 step 7 would send the prompt back as soon as every slot is settled; with so few models answering, waiting for one to come on duty is worth three hours. This is a reading of the approved design and the owner's to accept |
 
 Open for the owner, not decided here: whether the "fewer than five usable" warning (design section 5) should count models that answered in the last day instead of the ready flag. `newsroom-status` (Task 7) prints both numbers and warns on neither.
 
@@ -176,6 +177,7 @@ def test_existing_roster_file_without_the_new_fields_still_loads(tmp_path)
 
 **Files:**
 - Create: `src/aiportal/chief.py`
+- Modify: `src/aiportal/checker.py` (Step 3 moves its JSON reading into one shared helper; `tests/test_checker.py` must pass unchanged)
 - Test: `tests/test_chief.py`
 
 **Interfaces:**
@@ -304,8 +306,9 @@ def test_entries_are_never_added_after_publication(newsroom, g)   # a later firi
 def test_every_firing_leaves_a_last_run_note(newsroom, g)     # also a firing that did nothing; its `at` moves with the clock
 def test_returned_and_cap_reached_leave_notes(newsroom, g)
 def test_one_edition_a_day(newsroom, g)                       # second firing after publication: {"edition": None, ...}, no call
-def test_nothing_starts_before_the_hour(newsroom, g)          # 05:59 Europe/Athens: no call at all, not even the model list
-def test_day_is_the_owners_day_not_utc(newsroom, g)           # 2026-12-25T22:30Z is the 26th in Athens: a new edition may start
+def test_nothing_starts_before_the_hour(newsroom, g)          # clock at 2026-12-25T03:59:00Z (05:59 in Athens): no request at all, not even the model list
+def test_day_is_the_owners_day_not_utc(newsroom, g)           # with `not_before` replaced by 00:00 for this test and the clock at 2026-12-25T22:30:00Z (00:30 on the 26th in Athens): an edition starts and its `day` is "2026-12-26"
+def test_not_before_is_read_in_the_owners_zone(newsroom, g)   # shipped config (06:00): at 2026-12-25T03:59:00Z nothing starts; at 04:00:00Z an edition starts (Athens is two hours ahead of UTC in December)
 def test_gateway_closed_still_closes_a_past_deadline_edition(newsroom, g)   # g.down(): the open edition past its deadline is settled from what it has
 def test_killed_run_is_continued(newsroom, g)                 # the model's behaviour raises KeyboardInterrupt on the 3rd answer call; run_once propagates it; a second run_once closes the interrupted attempt, appoints a standby for that slot, and publishes; no editor has two attempts for the same assignment
 def test_standby_fills_a_failed_slot_in_the_same_firing(newsroom, g)
@@ -328,11 +331,11 @@ def test_closed_gateway_stops_the_loop_without_spending_the_cap(newsroom, g)   #
 **Interfaces:**
 - Consumes: `run_once`, `Newsroom`, `open_db`, `load_newsroom_config`, `load_prompts`, `make_client`, `_gateway_version`, `_cannot_use` (all existing in `cli.py` or produced above).
 - Produces:
-  - `aiportal newsroom-run`: loads settings, roster, config and prompts; takes a non-blocking exclusive `fcntl.flock` on `<data_dir>/newsroom.lock` exactly as `_poll_once` does on `poll.lock`; when another run holds it, prints `another run holds the lock: nothing done` and exits 0; otherwise opens the database, runs `run_once` with the real clock, prints one line `edition=<id|none> matchup=<state|none> calls=<n> note=<text|none>` and exits 0. `ConfigError`, `DatabaseError` and `sqlite3.OperationalError` (the database locked for longer than the busy timeout, or a full disk) join the errors `main` already turns into a message on stderr and exit 1; the next firing then closes whatever was cut off (`close_interrupted`). This is also the README's hook (design 6.3): the same command run by hand.
+  - `aiportal newsroom-run`: loads settings, roster, config and prompts; takes a non-blocking exclusive `fcntl.flock` on `<data_dir>/newsroom.lock` exactly as `_poll_once` does on `poll.lock`; when another run holds it, prints `another run holds the lock: nothing done` and exits 0; otherwise opens the database, runs `run_once` with the clock `cli._now` (a new module-level function returning `datetime.now(UTC)`, which tests replace exactly as they replace `cli.make_client`), prints one line `edition=<id|none> matchup=<state|none> calls=<n> note=<text|none>` and exits 0. `ConfigError`, `DatabaseError` and `sqlite3.OperationalError` (the database locked for longer than the busy timeout, or a full disk) join the errors `main` already turns into a message on stderr and exit 1; the next firing then closes whatever was cut off (`close_interrupted`). This is also the README's hook (design 6.3): the same command run by hand.
   - `aiportal newsroom-status`: makes no model call (the model list only). Prints, one per line: when the newsroom last ran (the `last_run` note; `never` when there is none, which is how a timer that never fired shows); every other note of today and yesterday with its kind, time and detail; the last edition's day, state, `planned_by` and `calls_used` against the cap; the last published matchup's prompt id, entry count and `voting_closes_at`; attempts in the last edition counted by outcome and, for answered ones, by check code (so a day on which every answer named a model says `names_a_model`); how many roster models are on duty by the ready flag; how many had an accepted answer in the last 24 hours; whether the gateway answered; the installed gateway version; the last `X-Routed-Via` value stored. With no database file it prints `no newsroom data yet` and exits 0. Nothing it prints contains the key.
   - The two unit files follow `ops/dev/aiportal-poll.service` and `.timer` as they are now: the service is `Type=oneshot`, `TimeoutStartSec=60min` (16 calls of at most 180 seconds is 48 minutes, plus the model list before each standby), `WorkingDirectory` and `ExecStart` under `%h/.local/share/aiportal-runtime/newsroom` (a frozen checkout, as the poll uses), running `aiportal newsroom-run`; the timer is `OnCalendar=*:0/15`. They are committed, not installed, by the implementer.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`, using that file's existing `isolated_settings` and `standin_cli` fixtures (the second replaces `cli.make_client` with one built on the stand-in's transport):
+- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`, using that file's existing `isolated_settings` and `standin_cli` fixtures (the second replaces `cli.make_client` with one built on the stand-in's transport). Add to `isolated_settings` a `monkeypatch.delenv(..., raising=False)` for `AIPORTAL_DB_FILE`, `AIPORTAL_NEWSROOM_FILE` and `AIPORTAL_PROMPTS_FILE`, so a developer's own environment cannot reach the tests. Every new test replaces `cli._now` with a function returning 2026-12-25T08:00:00Z, so no result depends on the hour the suite is run:
 
 ```python
 def test_newsroom_run_prints_one_line_and_exits_zero(...)     # a full edition against the stand-in: "edition=1 matchup=published calls=5 note=none"
@@ -346,7 +349,7 @@ def test_newsroom_status_tells_the_reasons_apart(...)         # five databases: 
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 5: Commit** with message "Add the newsroom commands and the development timer".
-- [ ] **Step 6 (controller, real gateway, after the roster has been re-picked from the sweep):** with `AIPORTAL_DB_FILE` pointed at a scratch file, run `uv run aiportal newsroom-run` once by hand, then `uv run aiportal newsroom-status`. Read every entry and every attempt row. Record in `docs/measurements/<date>-n1-first-edition.md`: who planned, who was asked, each outcome and duration, each check code, the calls used, whether a matchup was published. This run is evidence about the real gateway, not a test; a matchup that is `returned` because one model answered is a valid result to report.
+- [ ] **Step 6 (controller, real gateway, after the roster has been re-picked from the sweep):** with `AIPORTAL_DB_FILE` pointed at a scratch file, run `uv run aiportal newsroom-run` once by hand, then `uv run aiportal newsroom-status`. Read every entry and every attempt row. Record in `docs/measurements/<date>-n1-first-edition.md`: who planned, who was asked, each outcome and duration, each check code, the calls used, whether a matchup was published. This run is evidence about the real gateway, not a test; a matchup that is `returned` because one model answered is a valid result to report. Watch for `names_a_model`: the prompts `misunderstood`, `change-one-thing` and `letter-to-successor` invite an answer that names a model or a company, and with two models answering one dropped answer returns the matchup; if that is what happens, say so and propose rewording those prompts.
 - [ ] **Step 7 (controller):** only if Step 6 published a matchup, install the timer from a frozen checkout as the poll's was, let it run for three days, and report each day's line to the owner. The scratch database from Step 6 is not the production one; the timer uses the default `db_file`.
 
 ## Not in this plan
@@ -366,7 +369,7 @@ def test_newsroom_status_tells_the_reasons_apart(...)         # five databases: 
 
 ## Stand-downs
 
-From the panel review of this plan (2026-12-24: one solo pass, three rounds with the review peer; round 3 returned no findings). Set aside as below the floor:
+From the panel review of this plan (2026-12-24: one solo pass, four rounds with the review peer and one outside reviewer's read). Set aside as below the floor:
 
 - A note keeps the first and the latest time a thing happened on a day, not each time between, so a gateway that opened and closed repeatedly reads the same as one closed throughout. The call log (`calls.jsonl`) and the `attempt` rows hold the detail.
 - The exact wording and order of the `newsroom-status` lines is left to the implementer; the tests pin what each line must contain.
