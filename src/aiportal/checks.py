@@ -25,9 +25,6 @@ _ANSWER_REFUSAL = re.compile(
     r"(?<!\w)(?:i can't|i cannot|i won't|i'm unable to|i am unable to)\s+"
     r"(?:help|assist|comply|answer|write|do that|fulfil|fulfill|respond|provide)(?!\w)"
 )
-# What may stand between the end of a sentence and its first word. Not the line break.
-_BEFORE_FIRST_WORD = " \"'\u201c\u201d\u2018\u2019*_#>-"
-_SENTENCE_END = (".", "!", "?", ":", "\n", "\r")
 
 
 def links_in(text: str) -> list[str]:
@@ -41,15 +38,10 @@ def _opens_with(pattern: re.Pattern[str], text: str) -> bool:
     return any(found.end() <= _OPENING for found in pattern.finditer(opening))
 
 
-def _starts_sentence(text: str, start: int) -> bool:
-    before = text[:start].rstrip(_BEFORE_FIRST_WORD)
-    return not before or before.endswith(_SENTENCE_END)
-
-
 def names_found(text: str, names: Sequence[tuple[str, bool]]) -> list[str]:
     """The names that occur in the text as whole words, in the order given, each once.
 
-    An ordinary word counts only in its own capitalisation and inside a sentence.
+    A name that is an ordinary word counts only in its own capitalisation.
     """
     found: dict[str, None] = {}
     for name, ordinary in names:
@@ -58,7 +50,7 @@ def names_found(text: str, names: Sequence[tuple[str, bool]]) -> list[str]:
         pattern = re.compile(
             rf"(?<![^\W_]){re.escape(name)}(?![^\W\d_])", 0 if ordinary else re.IGNORECASE
         )
-        if any(not (ordinary and _starts_sentence(text, match.start())) for match in pattern.finditer(text)):
+        if pattern.search(text):
             found[name] = None
     return list(found)
 

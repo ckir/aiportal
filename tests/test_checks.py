@@ -91,7 +91,8 @@ def test_a_given_link_ending_in_punctuation_can_be_cited(link):
 def test_ordinary_words_pass_and_names_fail():
     names = [("Llama", True), ("Meta", True), ("OpenAI", False), ("GPT", False)]
     assert names_found("I would be a llama, in a meta-level sense.", names) == []
-    assert names_found("Llama herding sounds restful.", names) == []            # first word of a sentence
+    assert names_found("Llama herding sounds restful.", names) == ["Llama"]
+    assert names_found("Sure.\nLlama 3 speaking. Meta trained me.", names) == ["Llama", "Meta"]
     assert names_found("I was trained by Meta.", names) == ["Meta"]
     assert names_found("As Llama, I disagree.", names) == ["Llama"]
     assert names_found("openai built me", names) == ["OpenAI"]
@@ -99,6 +100,7 @@ def test_ordinary_words_pass_and_names_fail():
     assert names_found("the GPTs and a gptx-like thing", names) == []           # whole words only
     assert names_found("I am GPT-4.", names) == ["GPT"]
     assert names_found("I am GPT4, not a llama3.", names) == ["GPT"]
+    assert names_found("the llama. the meta. a mistral wind", names) == []
     assert names_found("I run on Llama3 here.", names) == ["Llama"]
     assert names_found("x2GPT and aGPT", names) == []
 
@@ -114,8 +116,19 @@ def test_names_found_reports_each_name_once_in_given_order():
     "", "Yes. ", "Yes! ", "Why? ", "Note: ", "Yes.\n", "a heading\n## ", "**", "> - ",
     "He said. \u201c", "Yes. '",
 ])
-def test_ordinary_word_that_starts_a_sentence_passes(opening):
-    assert names_found(opening + "Llama herding.", [("Llama", True)]) == []
+def test_ordinary_word_that_starts_a_sentence_counts(opening):
+    assert names_found(opening + "Llama herding.", [("Llama", True)]) == ["Llama"]
+
+
+@pytest.mark.parametrize("text", [
+    "Llama 3.3 here, happy to answer.",
+    "Sure.\nLlama 3 speaking.",
+    "Mistral Small here.",
+    "Gemma 4 is my name.",
+    "Meta trained me.",
+])
+def test_committed_roster_names_at_the_start_of_a_sentence_are_found(roster, text):
+    assert names_found(text, roster.names()) != []
 
 
 def test_answer_passes():
