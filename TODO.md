@@ -95,5 +95,3 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   2026-12-30T04:00Z and its frozen checkout knows the old roster; both must change first.
 - [ ] The prompt `favourite-writing` invites a poem or song while every editor is told to write
   150 to 450 words of plain prose. For the owner.
-- [ ] `newsroom-run` has not been run against the real gateway, and the timer is not installed
-  (plan N1, Task 7 Steps 6 and 7): both wait for the roster re-pick.

@@ -1,5 +1,6 @@
 """Every SQL statement the front desk runs: saving a reaction and reading matchups."""
 
+import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
@@ -142,9 +143,11 @@ def attempts_by_editor(db: sqlite3.Connection, now: datetime) -> dict[str, tuple
         " JOIN matchup ON matchup.id = assignment.matchup_id"
         " WHERE attempt.purpose = 'answer' AND attempt.outcome IS NOT NULL AND attempt.outcome != 'unreachable'"
         " AND assignment.state != 'cancelled'"
+        # A call a killed run left open says nothing about the model. `IS NOT`: most have no check codes.
+        " AND attempt.check_codes IS NOT ?"
         " AND (matchup.state = 'returned' OR (matchup.state = 'published' AND matchup.voting_closes_at <= ?))"
         " GROUP BY attempt.editor_id",
-        (to_db(now),),
+        (json.dumps(["interrupted"]), to_db(now)),
     )
     return {row["editor_id"]: (row["accepted"], row["asked"]) for row in rows}
 

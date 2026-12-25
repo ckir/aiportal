@@ -3,23 +3,17 @@
 import argparse
 import fcntl
 import json
-import logging
 import os
 import sqlite3
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Sequence
-from contextlib import closing
+from collections.abc import Iterator, Sequence
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from werkzeug.serving import WSGIRequestHandler
-
 from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_frontdesk, open_db_readonly, to_db
-from aiportal.frontdesk.app import create_app
-from aiportal.frontdesk.config import load_frontdesk_config
-from aiportal.frontdesk.identity import load_or_create_secret
 from aiportal.gateway import GatewayClient, GatewayUnreachable
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
@@ -155,17 +149,27 @@ def _poll_report() -> int:
     return 0
 
 
+@contextmanager
+def _newsroom_lock(data_dir: Path) -> Iterator[bool]:
+    """The lock a firing of the newsroom holds. False, without waiting, when another process has it."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with (data_dir / "newsroom.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
 def _newsroom_run() -> int:
     settings = load_settings()
     roster = load_roster(settings.roster_file)
     config = load_newsroom_config(settings.newsroom_file, roster)
     prompts = load_prompts(settings.prompts_file)
     try:
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
-        with (settings.data_dir / "newsroom.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        with _newsroom_lock(settings.data_dir) as locked:
+            if not locked:
                 print("another run holds the lock: nothing done")
                 return 0
             with closing(open_db(settings.db_file)) as db, make_client(settings) as client:
@@ -179,35 +183,25 @@ def _newsroom_run() -> int:
 def _db_upgrade() -> int:
     settings = load_settings()
     try:
-        open_db(settings.db_file).close()  # the upgrade is one transaction: no lock file is needed
+        # A run of older code that is still going would write rows without what the new version needs.
+        with _newsroom_lock(settings.data_dir) as locked:
+            if not locked:
+                print("a newsroom run is in progress; try again when it has finished", file=sys.stderr)
+                return 1
+            open_db(settings.db_file).close()
     except OSError as error:
         return _cannot_use(error, settings.db_file)
     print(f"database {settings.db_file} is at schema version {SCHEMA_VERSION}")
     return 0
 
 
-class SilentRequestHandler(WSGIRequestHandler):
-    """Writes no request or error line: every one of them starts with the reader's address."""
-
-    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
-        pass
-
-    def log(self, type: str, message: str, *args: object) -> None:
-        pass  # `log_error` and `log_message` write through here
-
-    def handle(self) -> None:
-        try:
-            super().handle()
-        except Exception as error:
-            # Not let through: the server would print it under the reader's address. No traceback, and
-            # nothing that could break the line, for the text may quote what the reader sent.
-            text = "".join(filter(str.isprintable, str(error)))
-            logging.getLogger("aiportal.frontdesk").error(
-                "request failed outside the application: %s: %s", type(error).__name__, text
-            )
-
-
 def _frontdesk() -> int:
+    # Here, not at the top: the other commands must run where Flask is not installed.
+    from aiportal.frontdesk.app import create_app
+    from aiportal.frontdesk.config import load_frontdesk_config
+    from aiportal.frontdesk.identity import load_or_create_secret
+    from aiportal.frontdesk.server import SilentRequestHandler
+
     settings = load_settings()
     roster = load_roster(settings.roster_file)
     config = load_frontdesk_config(settings.frontdesk_file)

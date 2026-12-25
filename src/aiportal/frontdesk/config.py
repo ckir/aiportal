@@ -11,6 +11,8 @@ from aiportal.newsroom_config import read_settings
 # A host in lower case (a name, an IPv4 address or a bracketed IPv6 address), and a port.
 _ORIGIN = re.compile(r"(https?)://([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([1-9][0-9]{0,4}))?")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+# Far below it the rating's elimination divides by zero or gives wrong ratings.
+_SMALLEST_PRIOR = 1e-6
 
 
 @dataclass(frozen=True)
@@ -33,8 +35,8 @@ def load_frontdesk_config(path: Path) -> FrontDeskConfig:
 
     prior = values["rating_prior"]
     # A chained comparison, so that nan is refused; it is exact for integers too large for a float.
-    if type(prior) not in (int, float) or not 0 < prior <= sys.float_info.max:
-        raise refuse("rating_prior", "must be a number above 0")
+    if type(prior) not in (int, float) or not _SMALLEST_PRIOR <= prior <= sys.float_info.max:
+        raise refuse("rating_prior", "must be a number from 0.000001 up")
     values["rating_prior"] = float(prior)
 
     if type(values["cookie_secure"]) is not bool:

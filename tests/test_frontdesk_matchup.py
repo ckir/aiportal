@@ -211,6 +211,17 @@ def test_a_skip_reveals_authors_and_uses_the_range(app, db):
     assert [(row["kind"], row["counted"]) for row in reactions(db)] == [("skip", 1), ("vote", 0), ("vote", 1)]
 
 
+def test_a_skip_that_was_not_counted_is_still_told_as_a_skip(app, db):
+    m = add_matchup(db)
+    assert view_and_react(browser(), m).status_code == 303
+    skipper = browser("203.0.113.200")
+    assert view_and_react(skipper, m, "skip").status_code == 303
+    text = text_of(skipper.get(f"/matchup/{m}"))
+    assert '<p class="notice">You skipped this matchup.</p>' in text
+    assert "already recorded" not in text and "was counted" not in text
+    assert [(row["kind"], row["counted"]) for row in reactions(db)] == [("vote", 1), ("skip", 0)]
+
+
 def test_a_second_reaction_by_one_reader_changes_nothing(app, db):
     m = add_matchup(db)
     reader = browser()
@@ -496,6 +507,12 @@ def test_an_entry_by_a_model_no_longer_on_the_roster_shows_its_id(app, db, clock
     assert '<a href="/models/retired-9">retired-9</a>' in text_of(browser().get(f"/matchup/{m}"))
 
 
+def test_a_profile_link_escapes_the_model_s_id(app, db, clock):
+    m = add_matchup(db, editors=("alpha-1", "beta-2", "old 9"))
+    clock.now = T0 + timedelta(hours=24)
+    assert '<a href="/models/old%209">old 9</a>' in text_of(browser().get(f"/matchup/{m}"))
+
+
 def test_rate_limiter_counts_per_key_over_sixty_seconds():
     clock = Clock()
     limiter = RateLimiter(2, clock)
@@ -637,3 +654,37 @@ def test_a_file_error_away_from_the_database_is_not_blamed_on_it(app, db, monkey
     monkeypatch.setattr(app, "send_static_file", fail)
     assert_error_page(browser().get("/static/site.css"), 500,
                       "Something went wrong on our side. Please try again later.")
+
+
+def test_a_path_cannot_forge_a_log_line(app, db, caplog):
+    remove_database(db)
+    assert browser().get("/models/x%0aforged%1b").status_code == 503
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert len(message.splitlines()) == 1 and "\x1b" not in message
+    assert "GET /models/xforged: DatabaseError: " in message
+
+
+def test_an_unexpected_error_s_text_cannot_forge_a_log_line(app, db, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise RuntimeError("odd\nforged\x1b")
+
+    monkeypatch.setattr("aiportal.frontdesk.app.load_matchup", fail)
+    assert browser().get("/matchup/1").status_code == 500
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert len(message.splitlines()) == 1 and "\x1b" not in message
+    assert "RuntimeError: oddforged" in message
+
+
+def test_an_unexpected_error_is_logged_with_where_it_was_raised(app, db, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise RuntimeError("something odd")
+
+    monkeypatch.setattr("aiportal.frontdesk.app.load_matchup", fail)
+    assert browser().get("/matchup/1").status_code == 500
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    line = fail.__code__.co_firstlineno + 1
+    assert message.endswith(f"RuntimeError: something odd (at {Path(__file__).name}:{line})")
+    assert str(Path(__file__).parent) not in message

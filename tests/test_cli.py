@@ -4,6 +4,8 @@ import logging
 import re
 import socket
 import sqlite3
+import subprocess
+import sys
 import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -18,6 +20,7 @@ from aiportal import cli
 from aiportal.db import open_db, to_db
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import load_frontdesk_config
+from aiportal.frontdesk.server import SilentRequestHandler
 from aiportal.gateway import GatewayClient
 from aiportal.settings import load_settings
 
@@ -521,6 +524,69 @@ def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
         assert db.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
+def test_db_upgrade_refuses_while_a_newsroom_run_holds_the_lock(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "old.db"
+    version_1_file(path)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+    (tmp_path / "data").mkdir()
+
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert cli.main(["db-upgrade"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "a newsroom run is in progress; try again when it has finished\n"
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+
+
+def test_db_upgrade_holds_the_newsroom_lock_while_it_upgrades(monkeypatch, tmp_path):
+    held = []
+
+    def opener(path):
+        with (tmp_path / "data" / "newsroom.lock").open("a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held.append(True)
+            else:
+                held.append(False)
+        return open_db(path)
+
+    monkeypatch.setattr(cli, "open_db", opener)
+
+    assert cli.main(["db-upgrade"]) == 0
+    assert held == [True]
+
+
+def test_db_upgrade_reports_a_database_it_cannot_reach(monkeypatch, tmp_path, capsys):
+    (tmp_path / "plain").write_text("a file, not a directory", encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "plain" / "a.db"))
+
+    assert cli.main(["db-upgrade"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("cannot use ") and len(captured.err.splitlines()) == 1
+    assert "Traceback" not in captured.err
+
+
+def test_the_command_needs_neither_flask_nor_werkzeug():
+    # A checkout whose environment has no Flask yet must still run the newsroom.
+    code = """
+import sys
+sys.modules["flask"] = None
+sys.modules["werkzeug"] = None
+import aiportal.cli
+assert not [name for name in sys.modules if name.startswith("aiportal.frontdesk")]
+aiportal.cli.main(["newsroom-run", "--help"])
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("usage: aiportal newsroom-run")
+
+
 @pytest.fixture
 def frontdesk_files(monkeypatch, tmp_path):
     """The front desk's settings and secret under tmp_path, never the owner's; returns the secret's path."""
@@ -553,7 +619,7 @@ def test_frontdesk_starts_the_server(frontdesk_files, server, capsys):
     assert cli.main(["frontdesk"]) == 0
     assert server == [
         {"host": "127.0.0.1", "port": 31420, "threaded": True, "debug": False,
-         "request_handler": cli.SilentRequestHandler}
+         "request_handler": SilentRequestHandler}
     ]
     assert capsys.readouterr().out == "front desk at http://127.0.0.1:31420\n"
     assert frontdesk_files.stat().st_mode & 0o777 == 0o600
@@ -607,7 +673,7 @@ def test_the_server_logs_no_address(frontdesk_files, roster, tmp_path, capsys, c
         secret="test-secret",
         clock=lambda: NOW,
     )
-    server = make_server("127.0.0.1", 0, app, request_handler=cli.SilentRequestHandler)
+    server = make_server("127.0.0.1", 0, app, request_handler=SilentRequestHandler)
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:

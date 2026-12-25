@@ -203,6 +203,23 @@ def test_attempts_count_only_closed_matchups_and_reachable_calls(db):
     }
 
 
+def test_attempts_leave_out_a_call_the_newsroom_closed_as_interrupted(db):
+    matchup = add_matchup(db)
+    before = attempts_by_editor(db, T0 + timedelta(hours=25))
+    add_call(db, matchup, "alpha-1", "error", 0)
+    db.execute("UPDATE attempt SET check_codes = ? WHERE outcome = 'error'", ('["interrupted"]',))
+    assert attempts_by_editor(db, T0 + timedelta(hours=25)) == before
+    # Any other failure still counts, with check codes or, as most have, without.
+    add_call(db, matchup, "beta-2", "error", 0)
+    add_call(db, matchup, "gamma-3", "answered", 0)
+    db.execute(
+        "UPDATE attempt SET check_codes = ? WHERE editor_id = 'gamma-3' AND accepted = 0", ('["too_short"]',)
+    )
+    assert attempts_by_editor(db, T0 + timedelta(hours=25)) == {
+        "alpha-1": (1, 1), "beta-2": (1, 2), "gamma-3": (1, 2)
+    }
+
+
 def test_attempts_count_a_returned_matchup_and_leave_out_a_call_in_flight(db):
     returned = add_matchup(db, editors=("alpha-1",), state="returned")
     add_call(db, returned, "alpha-1", None, None)

@@ -171,6 +171,11 @@ def test_the_fit_never_raises_on_a_small_prior():
     assert_at_optimum(wins, theta, prior=0.01)
 
 
+def test_the_smallest_accepted_prior_gives_finite_values():
+    theta = fit({("a", "b"): 5}, 1e-6)
+    assert set(theta) == {"a", "b"} and all(map(math.isfinite, theta.values()))
+
+
 def test_a_million_votes_stay_finite():
     wins = {("a", f"s{i:02d}"): 10**6 for i in range(59)}
     theta = fit(wins, 1.0)

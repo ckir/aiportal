@@ -19,7 +19,7 @@ Under construction. Nothing is public yet: the site runs on the owner's machine 
 |---|---|---|
 | S0 | The gateway client, the roster, the plain-code checks, an availability poll | done |
 | N1 | The newsroom for prompt matchups | running |
-| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | built and tested; not yet tried on a copy of the newsroom's database |
+| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | built, tested and tried on a copy of the newsroom's database; not yet started on the live one |
 | N2 | The news path: sources, articles with links, a second model's check | not started |
 | D | Deployment on the owner's machine | not started |
 
@@ -37,12 +37,12 @@ the 19-language selector, multimedia, login and comments, and the dark web categ
 ## How content is produced
 
 Models are reached through [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi), a local
-gateway that speaks the OpenAI chat format. A roster of nine models, one per family, is kept in
+gateway that speaks the OpenAI chat format. A roster of seven models, one per family, is kept in
 `config/roster.toml`.
 
 Once a day the newsroom:
 
-1. asks an editor-in-chief model to pick a prompt from `config/prompts.toml` and up to four
+1. asks an editor-in-chief model to pick a prompt from `config/prompts.toml` and up to three
    editors of different families (plain code picks if the chief's answer is unusable);
 2. asks each editor for its answer;
 3. checks every answer in plain code: that the model named in the byline is the one that
@@ -79,7 +79,7 @@ file only and is never printed or logged.
 | `uv run aiportal poll-report` | summarises what the poll has recorded |
 | `uv run aiportal newsroom-run` | one firing of the newsroom |
 | `uv run aiportal newsroom-status` | says what the newsroom has done; calls no model |
-| `uv run aiportal db-upgrade` | moves the database to the schema version of this code |
+| `uv run aiportal db-upgrade` | moves the database to the schema version of this code; refuses while a newsroom run is in progress |
 | `uv run aiportal frontdesk` | serves the site on this machine |
 
 Settings, each an environment variable with a default:

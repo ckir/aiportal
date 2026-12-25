@@ -5,6 +5,7 @@ import random
 import re
 import sqlite3
 import threading
+import traceback
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from aiportal.frontdesk.config import FrontDeskConfig
 from aiportal.frontdesk.feed import display_name
 from aiportal.frontdesk.identity import FormToken, Signer, new_reader_id, range_digest
 from aiportal.frontdesk.rating import Standing, standings
+from aiportal.frontdesk.server import printable
 from aiportal.frontdesk.store import (
     EntryView,
     MatchupView,
@@ -135,7 +137,7 @@ def _columns(view: MatchupView, entries: list[EntryView], now: datetime, roster:
     return [
         _Column(
             heading=display_name(roster, entry.editor_id) if authors else f"Editor {position}",
-            link=f"/models/{entry.editor_id}" if authors else None,
+            link=url_for("profile", editor_id=entry.editor_id) if authors else None,
             text=entry.text,
             share=f"{entry.votes} of {total} counted votes" if shares else None,
             chosen=entry.id == chosen,
@@ -147,9 +149,11 @@ def _columns(view: MatchupView, entries: list[EntryView], now: datetime, roster:
 def _reaction_line(view: MatchupView) -> str | None:
     if view.reaction is None:
         return None
+    if view.reaction.kind == "skip":
+        return "You skipped this matchup."  # counted or not: a skip is not a vote that was lost
     if not view.reaction.counted:
         return "A vote from your network was already recorded for this matchup, so yours was not counted."
-    return "Your vote was counted." if view.reaction.kind == "vote" else "You skipped this matchup."
+    return "Your vote was counted."
 
 
 def _time_left(view: MatchupView, now: datetime) -> str:
@@ -210,9 +214,12 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         response.headers.update(_HEADERS)
         return response
 
-    def log_failure(error: Exception) -> None:
-        # Never the address or the cookie.
-        app.logger.error("%s %s: %s: %s", request.method, request.path, type(error).__name__, error)
+    def log_failure(error: Exception, where: str = "") -> None:
+        # Never the address or the cookie. The path is what the reader sent, decoded.
+        app.logger.error(
+            "%s %s: %s: %s%s",
+            request.method, printable(request.path), type(error).__name__, printable(str(error)), where,
+        )
 
     def posted_matchup() -> int | None:
         """The matchup a refused vote links back to."""
@@ -227,7 +234,9 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
 
     @app.errorhandler(Exception)
     def failed(error):
-        log_failure(error)
+        # Nobody expected this one: say where it was raised, by file name alone.
+        frame = traceback.extract_tb(error.__traceback__)[-1]
+        log_failure(error, f" (at {Path(frame.filename).name}:{frame.lineno})")
         return _message(500, _WENT_WRONG, posted_matchup())
 
     @app.errorhandler(DatabaseError)

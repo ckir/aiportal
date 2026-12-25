@@ -91,7 +91,16 @@ def test_a_port_at_the_edge_is_accepted(tmp_path, value):
     ids=["zero", "zero-float", "negative", "bool", "string", "nan", "inf", "huge-integer"],
 )
 def test_a_rating_prior_that_is_not_above_0_is_refused(tmp_path, value):
-    _assert_refused(tmp_path, "rating_prior", value, "must be a number above 0")
+    _assert_refused(tmp_path, "rating_prior", value, "must be a number from 0.000001 up")
+
+
+@pytest.mark.parametrize("value", ["1e-17", "1e-15", "9.99e-7"])
+def test_a_rating_prior_too_small_for_the_fit_is_refused(tmp_path, value):
+    _assert_refused(tmp_path, "rating_prior", value, "must be a number from 0.000001 up")
+
+
+def test_the_smallest_rating_prior_is_accepted(tmp_path):
+    assert _load(tmp_path, _set("rating_prior", "0.000001")).rating_prior == 1e-6
 
 
 def test_a_whole_rating_prior_is_read_as_a_float(tmp_path):

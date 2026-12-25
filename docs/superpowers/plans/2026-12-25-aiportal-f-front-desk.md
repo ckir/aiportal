@@ -118,7 +118,7 @@ In `_SCHEMA` the two `matchup` columns are written inside `CREATE TABLE matchup`
 - Any version other than 0-and-empty, 1 or 2 is refused with the existing message, which now ends `this program knows 2`.
 - `open_db_readonly` refuses version 1 with that same message. It never upgrades.
 - `open_db_frontdesk(path)`: opens for reading and writing without creating (`mode=rw` URI). Sets `busy_timeout = 5000`, `foreign_keys = ON`, `row_factory = sqlite3.Row`. Raises `DatabaseError(f"database {path} does not exist; the newsroom creates it")` for a missing file, and the existing version message for an empty file or any version but 2. It never creates, upgrades or changes the journal mode.
-- `aiportal db-upgrade`: opens `settings.db_file` with `open_db`, prints `database <path> is at schema version 2`, exits 0. It takes no lock: the upgrade is one transaction.
+- `aiportal db-upgrade`: opens `settings.db_file` with `open_db`, prints `database <path> is at schema version 2`, exits 0. It takes the newsroom's lock (`<data_dir>/newsroom.lock`) without waiting and refuses while a run holds it: a run of older code could otherwise publish into the upgraded file.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_db.py`. Change the three existing expectations of version 1 (`test_new_file_gets_schema_and_wal` asserts `== SCHEMA_VERSION == 2` and that `reaction` is among the tables; the two "unknown version" tests set `user_version = 3`). In `tests/test_cli.py` the wrong-version test sets 3 and expects `...has schema version 3; this program knows 2`. Add a module-level helper `version_1_file(path)` that builds a version 1 database by executing the version 1 schema text, kept verbatim in the test file as `_SCHEMA_V1` (copy today's `_SCHEMA` from `src/aiportal/db.py` before editing it). Add:
 
@@ -725,7 +725,7 @@ No file in the repository changes. The live database is not opened for writing.
 - [ ] **Step 2:** `AIPORTAL_DB_FILE=<scratch>/copy.db uv run aiportal db-upgrade`. Expected: `database <scratch>/copy.db is at schema version 2`.
 - [ ] **Step 3:** Start `AIPORTAL_DB_FILE=<scratch>/copy.db AIPORTAL_COOKIE_SECRET_FILE=<scratch>/cookie.secret uv run aiportal frontdesk` in the background. With `curl` against `http://127.0.0.1:31420`: `/`, `/arena`, a matchup page, `/models`, a profile, `/about`, `/feed.xml` all answer 200; an open matchup's page shows no author; a vote posted with the page's token is answered 303 and the page then shows authors; a second browser session at the same address is told its vote was not counted. Stop the server.
 - [ ] **Step 4:** Confirm the live file is untouched: `sqlite3 -readonly ~/.local/share/aiportal/aiportal.db "PRAGMA user_version"` prints `1`, and the timer's last firing still exits 0.
-- [ ] **Step 5:** Report to the owner, with the rollout order that follows a merge, each step needing the owner's yes: move the timer's frozen checkout to the merged commit; its next firing upgrades the live file to version 2; then the front desk may be started against the live file.
+- [ ] **Step 5:** Report to the owner, with the rollout order that follows a merge, each step needing the owner's yes: merge; back up the live file with `sqlite3 -readonly <live> ".backup '<file>'"`; move the timer's frozen checkout to the merged commit; `uv sync` in it; let one firing finish (it upgrades the live file to version 2); check `newsroom-status`; then start the front desk against the live file.
 
 ## Self-review record
 
