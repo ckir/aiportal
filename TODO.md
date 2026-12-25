@@ -114,8 +114,6 @@ Small behaviour gaps:
 - [ ] Errors about the cookie secret file call it a "key file" (`load_or_create_secret` reads it
   with `read_gateway_key`). A crash while creating it leaves an empty file that blocks later
   starts until it is deleted.
-- [ ] `/models/<id>` answers 200 for a model that has left the roster and whose only published
-  entries are in open matchups.
 - [ ] The open/closed rule is written in `_visible`, `feed.build` and two statements in
   `store.py`; they agree today.
 - [ ] `list_matchups` counts votes for unpublished matchups and discards them; `load_matchup`
