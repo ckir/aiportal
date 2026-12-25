@@ -183,15 +183,16 @@ def _upgrade_from_1(connection: sqlite3.Connection, path: Path) -> None:
     try:
         with transaction(connection):
             # Another program may have done it while this one waited for the write lock.
-            if connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION:
+            if connection.execute("PRAGMA user_version").fetchone()[0] == 2:
                 return
             for statement in _UPGRADE_FROM_1:
                 connection.execute(statement)
-            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            # A literal: this step makes the version 2 shape, whatever later versions there are.
+            connection.execute("PRAGMA user_version = 2")
     except sqlite3.Error as error:
         if "database is locked" in str(error):
             raise  # for the caller to try again
-        raise DatabaseError(f"database {path} cannot be moved to schema version {SCHEMA_VERSION}: {error}") from error
+        raise DatabaseError(f"database {path} cannot be moved to schema version 2: {error}") from error
 
 
 def _prepare(connection: sqlite3.Connection, path: Path) -> None:

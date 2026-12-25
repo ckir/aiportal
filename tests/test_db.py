@@ -1,3 +1,4 @@
+import re
 import sqlite3
 import threading
 from contextlib import closing
@@ -5,6 +6,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
+from aiportal import db as db_module
 from aiportal.db import (
     SCHEMA_VERSION,
     DatabaseError,
@@ -363,16 +365,7 @@ def test_an_upgrade_that_cannot_finish_leaves_version_1(tmp_path):
 
 def test_eight_first_opens_at_once_all_succeed(tmp_path):
     for round_number in range(20):
-        path, errors = tmp_path / f"{round_number}.db", []
-        def opener():
-            try:
-                open_db(path).close()
-            except Exception as error:  # the test reports whatever it was
-                errors.append(repr(error))
-        threads = [threading.Thread(target=opener) for _ in range(8)]
-        for thread in threads: thread.start()
-        for thread in threads: thread.join()
-        assert errors == []
+        assert open_eight_at_once(tmp_path / f"{round_number}.db") == []
 
 
 def test_eight_upgrades_at_once_all_succeed(tmp_path):
@@ -465,3 +458,94 @@ def test_readonly_open_refuses_version_1(tmp_path):
     with pytest.raises(DatabaseError) as e:
         open_db_readonly(path)
     assert str(e.value) == f"database {path} has schema version 1; this program knows 2"
+
+
+def schema_of(connection):
+    """Everything SQLite says about each table and index, written so that only real differences show."""
+
+    def pragma(name, of):
+        return [tuple(row) for row in connection.execute(f"PRAGMA {name}({of})")]
+
+    found = {}
+    for kind, name, sql in connection.execute("SELECT type, name, sql FROM sqlite_master").fetchall():
+        if sql is not None:  # an automatic index has no text
+            sql = " ".join(sql.replace("IF NOT EXISTS ", "").split())
+            sql = re.sub(r" ?([(),]) ?", r"\1", sql)  # ALTER TABLE leaves its own spacing around a new column
+        facts = {"sql": sql}
+        if kind == "table":
+            facts["columns"] = pragma("table_xinfo", name)
+            facts["foreign keys"] = pragma("foreign_key_list", name)
+            # Without the leading sequence number, which follows the order of creation.
+            indexes = sorted(row[1:] for row in pragma("index_list", name))
+            facts["indexes"] = indexes
+            facts["index columns"] = [pragma("index_xinfo", index[0]) for index in indexes]
+        found[kind, name] = facts
+    return found
+
+
+def test_an_upgraded_file_and_a_new_file_have_the_same_schema(tmp_path):
+    version_1_file(tmp_path / "old.db")
+    with closing(open_db(tmp_path / "old.db")) as upgraded, closing(open_db(tmp_path / "new.db")) as new:
+        assert schema_of(upgraded) == schema_of(new)
+
+
+class FakeTime:
+    """Stands in for the `time` module: sleeping only moves the clock."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def fake_time(monkeypatch):
+    fake = FakeTime()
+    monkeypatch.setattr(db_module, "time", fake)
+    return fake
+
+
+def failing_prepare(monkeypatch, error, times):
+    """Makes the step `open_db` retries raise `error` the first `times` tries; returns the list of tries."""
+    real, tries = db_module._prepare, []
+
+    def prepare(connection, path):
+        tries.append(path)
+        if len(tries) <= times:
+            raise error
+        real(connection, path)
+
+    monkeypatch.setattr(db_module, "_prepare", prepare)
+    return tries
+
+
+def test_open_tries_again_while_the_database_is_locked(tmp_path, monkeypatch, fake_time):
+    tries = failing_prepare(monkeypatch, sqlite3.OperationalError("database is locked"), times=2)
+    with closing(open_db(tmp_path / "a.db")) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert len(tries) == 3
+    assert fake_time.sleeps == [0.05, 0.05]
+
+
+def test_open_gives_up_after_5_seconds_and_retries_nothing_else(tmp_path, monkeypatch, fake_time):
+    locked = sqlite3.OperationalError("database is locked")
+    failing_prepare(monkeypatch, locked, times=1000)  # far more than 5 seconds hold
+    with pytest.raises(sqlite3.OperationalError) as e:
+        open_db(tmp_path / "a.db")
+    assert e.value is locked
+    assert set(fake_time.sleeps) == {0.05}
+    assert 5.0 <= fake_time.now < 5.1
+
+    fake_time.sleeps.clear()
+    other = sqlite3.OperationalError("disk I/O error")
+    tries = failing_prepare(monkeypatch, other, times=1000)
+    with pytest.raises(sqlite3.OperationalError) as e:
+        open_db(tmp_path / "a.db")
+    assert e.value is other
+    assert len(tries) == 1 and fake_time.sleeps == []
