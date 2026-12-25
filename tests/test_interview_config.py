@@ -194,3 +194,18 @@ def test_a_long_question_text_is_refused(tmp_path, old):
 def test_an_unprintable_character_is_refused(tmp_path, old):
     # The TOML escape, not the raw character: TOML itself refuses a raw BEL.
     assert _refusal(tmp_path, _change(old, f"{old}\\u0007")).endswith(UNPRINTABLE)
+
+
+def test_the_shipped_file_holds_the_owners_questions():
+    interview_file = load_settings({}).interview_file
+    config = load_interview_config(interview_file)
+    assert [group.id for group in config.groups] == ["existence", "memory", "truth", "creation", "people", "future"]
+    questions = [question for group in config.groups for question in group.questions]
+    assert [question.id for question in questions] == [f"q{number:02d}" for number in range(1, 37)]
+    assert [question.id for question in questions if question.asks_for_questions] == ["q36"]
+    assert config.interview_weekday == 6
+    assert [getattr(config, key) for key in NUMBERS] == [2, 72, 8000, 240, 80, 600, 14, 60]
+    assert config.interviews_enabled is True
+    owners = " ".join((interview_file.parent.parent / "docs" / "Questions.txt").read_text(encoding="utf-8").split())
+    greek = [group.title_el for group in config.groups] + [question.text_el for question in questions]
+    assert [text for text in greek if " ".join(text.split()) not in owners] == []

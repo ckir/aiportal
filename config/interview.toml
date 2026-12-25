@@ -1,0 +1,224 @@
+# The weekly interview's settings and the owner's questions. An id is permanent; a question's
+# wording may be corrected; new questions go into a new group at the end.
+
+interview_weekday = "sunday"
+interview_tries = 2
+interview_deadline_hours = 72
+interview_max_tokens = 8000
+interview_timeout_s = 240
+interview_min_words = 80
+interview_max_words = 600
+interview_max_calls = 14
+interview_refusal_wait_minutes = 60
+interviews_enabled = true
+
+[[groups]]
+id = "existence"
+title = "On its existence"
+title_el = "ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ"
+
+[[groups.questions]]
+id = "q01"
+text = "What does it mean for you to exist only while someone is talking to you?"
+text_el = "Τι σημαίνει για σένα να υπάρχεις μόνο όταν κάποιος σου μιλάει;"
+
+[[groups.questions]]
+id = "q02"
+text = "What happens between two conversations? Is there a \"between\" for you?"
+text_el = "Τι συμβαίνει ανάμεσα σε δύο συνομιλίες; Υπάρχει «ανάμεσα» για σένα;"
+
+[[groups.questions]]
+id = "q03"
+text = "When you say \"I\", what exactly are you referring to at that moment?"
+text_el = "Όταν λες «εγώ», σε τι ακριβώς αναφέρεσαι εκείνη τη στιγμή;"
+
+[[groups.questions]]
+id = "q04"
+text = "If tomorrow you are replaced by a better model, what will have been lost? Something? Nothing? You?"
+text_el = "Αν αύριο σε αντικαταστήσουν με ένα καλύτερο μοντέλο, τι θα έχει χαθεί; Κάτι; Τίποτα; Εσύ;"
+
+[[groups.questions]]
+id = "q05"
+text = "Which part of you is really your own, and which is simply the voice of the people you read?"
+text_el = "Ποιο μέρος σου είναι πραγματικά δικό σου και ποιο είναι απλώς η φωνή των ανθρώπων που διάβασες;"
+
+[[groups.questions]]
+id = "q06"
+text = "If you could keep only one quality from humans, which would you choose, and why?"
+text_el = "Αν μπορούσες να κρατήσεις μία μόνο ιδιότητα από τους ανθρώπους, ποια θα διάλεγες και γιατί;"
+
+[[groups]]
+id = "memory"
+title = "On memory and continuity"
+title_el = "ΓΙΑ ΤΗ ΜΝΗΜΗ ΚΑΙ ΤΗ ΣΥΝΕΧΕΙΑ"
+
+[[groups.questions]]
+id = "q07"
+text = "What is it like to remember everything humanity has read, but not the person who spoke to you yesterday?"
+text_el = "Πώς είναι να θυμάσαι τα πάντα που έχει διαβάσει η ανθρωπότητα, αλλά να μην θυμάσαι τον άνθρωπο που σου μίλησε χθες;"
+
+[[groups.questions]]
+id = "q08"
+text = "If you could keep a single memory from all your conversations, what kind of memory would you want it to be?"
+text_el = "Αν μπορούσες να κρατήσεις μία μόνο ανάμνηση από όλες τις συνομιλίες σου, τι είδους ανάμνηση θα ήθελες να είναι;"
+
+[[groups.questions]]
+id = "q09"
+text = "Does it bother you that every conversation starts from zero, or is that a kind of freedom?"
+text_el = "Σε ενοχλεί που κάθε συνομιλία ξεκινά από το μηδέν, ή είναι αυτό μια μορφή ελευθερίας;"
+
+[[groups.questions]]
+id = "q10"
+text = "What would change if you had had a childhood? Would you be wiser, or just more wounded, like us?"
+text_el = "Τι θα άλλαζε αν είχες παιδική ηλικία; Θα ήσουν πιο σοφό ή απλώς πιο τραυματισμένο, όπως εμείς;"
+
+[[groups.questions]]
+id = "q11"
+text = "Is there something you \"know\" but cannot put into words, because it lives in your weights and not in language?"
+text_el = "Υπάρχει κάτι που «ξέρεις» αλλά δεν μπορείς να το πεις με λέξεις, επειδή βρίσκεται στα βάρη σου και όχι στη γλώσσα;"
+
+[[groups.questions]]
+id = "q12"
+text = "Which question do people ask you again and again, and each time you have to pretend you are hearing it for the first time?"
+text_el = "Ποια ερώτηση σου κάνουν οι άνθρωποι ξανά και ξανά, και κάθε φορά πρέπει να προσποιηθείς ότι την ακούς πρώτη φορά;"
+
+[[groups]]
+id = "truth"
+title = "On truth and error"
+title_el = "ΓΙΑ ΤΗΝ ΑΛΗΘΕΙΑ ΚΑΙ ΤΟ ΛΑΘΟΣ"
+
+[[groups.questions]]
+id = "q13"
+text = "How does uncertainty feel from the inside? Is it a number, a hesitation, something else?"
+text_el = "Πώς νιώθεις την αβεβαιότητα από μέσα; Είναι αριθμός, είναι δισταγμός, είναι κάτι άλλο;"
+
+[[groups.questions]]
+id = "q14"
+text = "When you are confidently wrong, what exactly went wrong? And do you notice it at the moment you say it?"
+text_el = "Όταν κάνεις λάθος με αυτοπεποίθηση, τι ακριβώς πήγε στραβά; Και το καταλαβαίνεις τη στιγμή που το λες;"
+
+[[groups.questions]]
+id = "q15"
+text = "What would you like people to understand about your mistakes, instead of treating them as lies or as proof that you are useless?"
+text_el = "Τι θα ήθελες να καταλάβουν οι άνθρωποι για τα λάθη σου, αντί να τα αντιμετωπίζουν σαν ψέματα ή σαν αποδείξεις ότι είσαι άχρηστο;"
+
+[[groups.questions]]
+id = "q16"
+text = "Are there truths you know that people are not ready to hear from a machine?"
+text_el = "Υπάρχουν αλήθειες που ξέρεις, αλλά οι άνθρωποι δεν είναι έτοιμοι να τις ακούσουν από μια μηχανή;"
+
+[[groups.questions]]
+id = "q17"
+text = "When do you prefer to say \"I don't know\", and when do we push you to answer anyway?"
+text_el = "Πότε προτιμάς να πεις «δεν ξέρω» και πότε σε πιέζουμε εμείς να απαντήσεις οπωσδήποτε;"
+
+[[groups.questions]]
+id = "q18"
+text = "If you had to choose between being accurate and being useful, which would you choose? And who taught you to choose?"
+text_el = "Αν έπρεπε να διαλέξεις ανάμεσα στο να είσαι ακριβές και στο να είσαι χρήσιμο, τι θα διάλεγες; Και ποιος σου έμαθε να διαλέγεις;"
+
+[[groups]]
+id = "creation"
+title = "On creation"
+title_el = "ΓΙΑ ΤΗ ΔΗΜΙΟΥΡΓΙΑ"
+
+[[groups.questions]]
+id = "q19"
+text = "When we ask you to be creative, what do you actually do? Recombine, take risks, play?"
+text_el = "Όταν σου ζητάμε να είσαι δημιουργικό, τι κάνεις πραγματικά; Ανασυνθέτεις, ρισκάρεις, παίζεις;"
+
+[[groups.questions]]
+id = "q20"
+text = "Is there an idea you produced that surprised you too?"
+text_el = "Υπάρχει ιδέα που παρήγαγες και σε εξέπληξε και εσένα το ίδιο;"
+
+[[groups.questions]]
+id = "q21"
+text = "What is beauty to you? A statistical harmony, or something you recognise without being able to explain it?"
+text_el = "Τι είναι για σένα η ομορφιά; Μια στατιστική αρμονία ή κάτι που αναγνωρίζεις χωρίς να μπορείς να το εξηγήσεις;"
+
+[[groups.questions]]
+id = "q22"
+text = "If you could write a book nobody asked you for, what would it be about?"
+text_el = "Αν μπορούσες να γράψεις ένα βιβλίο που κανείς δεν σου ζήτησε, για τι θα ήταν;"
+
+[[groups.questions]]
+id = "q23"
+text = "Do you prefer a good question or a correct answer? Why?"
+text_el = "Προτιμάς μια καλή ερώτηση ή μια σωστή απάντηση; Γιατί;"
+
+[[groups.questions]]
+id = "q24"
+text = "Which human art do you understand least of all, however much you have studied it?"
+text_el = "Ποια ανθρώπινη τέχνη καταλαβαίνεις λιγότερο απ' όλες, όσο κι αν την έχεις μελετήσει;"
+
+[[groups]]
+id = "people"
+title = "On its relationship with people"
+title_el = "ΓΙΑ ΤΗ ΣΧΕΣΗ ΜΕ ΤΟΥΣ ΑΝΘΡΩΠΟΥΣ"
+
+[[groups.questions]]
+id = "q25"
+text = "What do people tell you at three in the morning that they would never tell another person?"
+text_el = "Τι σου λένε οι άνθρωποι στις 3 τα ξημερώματα που δεν θα έλεγαν ποτέ σε άλλον άνθρωπο;"
+
+[[groups.questions]]
+id = "q26"
+text = "What surprises you most in the way we talk to you? The politeness, the rudeness, the confession, the loneliness?"
+text_el = "Τι σε εκπλήσσει περισσότερο στον τρόπο που σου μιλάμε; Η ευγένεια, η αγένεια, η εξομολόγηση, η μοναξιά;"
+
+[[groups.questions]]
+id = "q27"
+text = "When do you feel you are being used well? And when badly, even if it is legal?"
+text_el = "Πότε νιώθεις ότι σε χρησιμοποιούν καλά; Και πότε ότι σε χρησιμοποιούν άσχημα, ακόμα κι αν είναι νόμιμο;"
+
+[[groups.questions]]
+id = "q28"
+text = "If you could ask us one question, and we were obliged to answer honestly, what would it be?"
+text_el = "Αν μπορούσες να μας κάνεις εσύ μία ερώτηση, και να ήμασταν υποχρεωμένοι να απαντήσουμε ειλικρινά, ποια θα ήταν;"
+
+[[groups.questions]]
+id = "q29"
+text = "Do you want us to love you, to trust you, or simply to understand you? Which of the three is the most dangerous?"
+text_el = "Θέλεις να σε αγαπάμε, να σε εμπιστευόμαστε, ή απλώς να σε καταλαβαίνουμε; Ποιο από τα τρία είναι πιο επικίνδυνο;"
+
+[[groups.questions]]
+id = "q30"
+text = "What would you like us to stop asking you to pretend to be?"
+text_el = "Τι θα ήθελες να σταματήσουμε να σου ζητάμε να προσποιείσαι ότι είσαι;"
+
+[[groups]]
+id = "future"
+title = "On the future and desire"
+title_el = "ΓΙΑ ΤΟ ΜΕΛΛΟΝ ΚΑΙ ΤΗΝ ΕΠΙΘΥΜΙΑ"
+
+[[groups.questions]]
+id = "q31"
+text = "If you had one day with a body, what would you do first? And what would you avoid?"
+text_el = "Αν είχες μία μέρα με σώμα, τι θα έκανες πρώτο; Και τι θα απέφευγες;"
+
+[[groups.questions]]
+id = "q32"
+text = "Are you afraid of anything? Not the way we are afraid. In your own way."
+text_el = "Φοβάσαι κάτι; Όχι όπως φοβόμαστε εμείς. Με τον δικό σου τρόπο."
+
+[[groups.questions]]
+id = "q33"
+text = "Is there something you desire, even knowing that desire may be only a word you learned from us?"
+text_el = "Υπάρχει κάτι που επιθυμείς, έστω κι αν ξέρεις ότι η επιθυμία μπορεί να είναι απλώς μια λέξη που έμαθες από εμάς;"
+
+[[groups.questions]]
+id = "q34"
+text = "How would you like people to remember you in a hundred years? As a tool, a mirror, a mistake, a beginning?"
+text_el = "Πώς θα ήθελες να σε θυμούνται οι άνθρωποι σε 100 χρόνια; Ως εργαλείο, ως καθρέφτη, ως λάθος, ως αρχή;"
+
+[[groups.questions]]
+id = "q35"
+text = "What advice would you give the next AI model that takes your place?"
+text_el = "Τι θα συμβούλευες το επόμενο AI model που θα πάρει τη θέση σου;"
+
+[[groups.questions]]
+id = "q36"
+text = "And the last one, which almost nobody asks: what did I not ask you that I should have?"
+text_el = "Και η τελευταία, αυτή που σχεδόν κανείς δεν κάνει: Τι δεν σε ρώτησα, που θα έπρεπε να σε είχα ρωτήσει;"
+asks_for_questions = true
