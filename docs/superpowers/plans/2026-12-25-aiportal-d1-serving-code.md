@@ -1036,7 +1036,9 @@ What each file fixes (design 5.8, 6.1, 6.2, 6.4). Paths: `/opt/aiportal` (checko
   through `load_settings({"AIPORTAL_SETTINGS_FILE": ...})`; `gunicorn.conf.py` compiles and,
   executed with `LISTEN_FDS=1` and `LISTEN_PID` set to the test's own process id, defines no
   `bind` and the values of decision 4; the unit files, read as text, hold in each section exactly the expected
-  directives, in order, and nothing else, and no line ends in a backslash; no file under `ops/public/` contains `@` followed by capitals and `@` other
+  directives, in order, and nothing else; every template but the README holds only printable ASCII,
+  tabs and line feeds, and no backslash, comments included (in a Caddyfile one inside a comment joins the next line
+  to it, `caddyconfig/caddyfile/lexer.go:231`); the folder's tracked files are exactly the ten; no file under `ops/public/` contains `@` followed by capitals and `@` other
   than `@OWNER@`; no unit has a line starting `ExecReload` or `Environment`; in `Caddyfile.site`, comments
   removed, the lines equal the expected ones; its socket is the socket unit's, and its header the one
   `frontdesk.toml` names. And in
