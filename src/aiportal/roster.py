@@ -21,6 +21,7 @@ class Editor:
     upstream_ids: tuple[str, ...]
     other_names: tuple[str, ...] = ()  # further names that identify this model
     ordinary_words: tuple[str, ...] = ()  # those of its names that are also English words
+    interviews: bool = True  # whether the newsroom may interview this model
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ def load_roster(path: Path) -> Roster:
                 upstream_ids=table["upstream_ids"],
                 other_names=table.get("other_names", []),
                 ordinary_words=table.get("ordinary_words", []),
+                interviews=table.get("interviews", True),
             )
         except KeyError as error:
             raise RosterError(f"roster {path}: an editor lacks the field {error}") from None
@@ -94,6 +96,8 @@ def load_roster(path: Path) -> Roster:
         for field in ("other_names", "ordinary_words"):
             if not all(name.strip() for name in getattr(editor, field)):
                 raise RosterError(f"roster {path}: {field} must be a list of names, none blank")
+        if type(editor.interviews) is not bool:
+            raise RosterError(f"roster {path}: interviews must be true or false")
         editor = replace(
             editor,
             upstream_ids=tuple(editor.upstream_ids),

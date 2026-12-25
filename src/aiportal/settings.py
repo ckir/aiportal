@@ -22,6 +22,7 @@ class Settings:
     newsroom_file: Path
     prompts_file: Path
     frontdesk_file: Path
+    interview_file: Path
     cookie_secret_file: Path
 
 
@@ -43,6 +44,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         newsroom_file=path("AIPORTAL_NEWSROOM_FILE", _REPOSITORY_ROOT / "config" / "newsroom.toml"),
         prompts_file=path("AIPORTAL_PROMPTS_FILE", _REPOSITORY_ROOT / "config" / "prompts.toml"),
         frontdesk_file=path("AIPORTAL_FRONTDESK_FILE", _REPOSITORY_ROOT / "config" / "frontdesk.toml"),
+        interview_file=path("AIPORTAL_INTERVIEW_FILE", _REPOSITORY_ROOT / "config" / "interview.toml"),
         cookie_secret_file=path("AIPORTAL_COOKIE_SECRET_FILE", "~/.config/aiportal/cookie.secret"),
     )
 

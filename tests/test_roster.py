@@ -185,3 +185,23 @@ def test_blank_name_is_refused(tmp_path, key, toml_value):
     with pytest.raises(RosterError) as raised:
         load_roster(path)
     assert f"{key} must be" in str(raised.value)
+
+
+def test_interviews_defaults_to_true(tmp_path):
+    path = tmp_path / "roster.toml"
+    _write_editor(path)
+    assert load_roster(path).get("a").interviews is True
+
+
+def test_interviews_false_is_read(tmp_path):
+    path = tmp_path / "roster.toml"
+    _write_editor(path, interviews="false")
+    assert load_roster(path).get("a").interviews is False
+
+
+@pytest.mark.parametrize("toml_value", ['"no"', "0", "1"])
+def test_interviews_must_be_true_or_false(tmp_path, toml_value):
+    path = tmp_path / "roster.toml"
+    _write_editor(path, interviews=toml_value)
+    with pytest.raises(RosterError, match="interviews must be true or false"):
+        load_roster(path)

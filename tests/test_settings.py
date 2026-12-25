@@ -94,7 +94,8 @@ def test_db_file_can_be_set():
 
 @pytest.mark.parametrize(
     "field,file_name",
-    [("newsroom_file", "newsroom.toml"), ("prompts_file", "prompts.toml"), ("frontdesk_file", "frontdesk.toml")],
+    [("newsroom_file", "newsroom.toml"), ("prompts_file", "prompts.toml"), ("frontdesk_file", "frontdesk.toml"),
+     ("interview_file", "interview.toml")],
 )
 def test_config_file_default_sits_beside_the_roster(field, file_name):
     s = load_settings({})
@@ -107,6 +108,7 @@ def test_config_file_default_sits_beside_the_roster(field, file_name):
         ("newsroom_file", "AIPORTAL_NEWSROOM_FILE"),
         ("prompts_file", "AIPORTAL_PROMPTS_FILE"),
         ("frontdesk_file", "AIPORTAL_FRONTDESK_FILE"),
+        ("interview_file", "AIPORTAL_INTERVIEW_FILE"),
     ],
 )
 def test_config_file_can_be_set(field, name):
