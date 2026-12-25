@@ -105,14 +105,55 @@ def test_a_cookie_secure_that_is_not_a_bool_is_refused(tmp_path, value):
 
 
 @pytest.mark.parametrize(
-    "value", ['"127.0.0.1:31420"', '"ftp://host"', '"http://host/"', '"https://"', '""', "5"]
+    "value",
+    [
+        '"127.0.0.1:31420"',
+        '"ftp://host"',
+        '"ftp://x"',
+        '"http://host/"',
+        '"http://host/sub"',
+        '"https://"',
+        '"http://:8080"',
+        '"http://Example.org"',
+        '"HTTP://example.org"',
+        '"http://example.org:80"',
+        '"https://example.org:443"',
+        '"http://user@example.org"',
+        '"http://example.org?a=1"',
+        '"http://example.org#top"',
+        '"http://example.org:"',
+        '"http://example.org:08"',
+        '"http://example.org:65536"',
+        '"http://exa mple.org"',
+        '"http://bücher.example"',
+        '"http://127.1"',
+        '"http://[0:0:0:0:0:0:0:1]"',
+        '"http://[nonsense]"',
+        '""',
+        "5",
+    ],
 )
 def test_a_bad_site_url_is_refused(tmp_path, value):
-    _assert_refused(tmp_path, "site_url", value, "must start with http:// or https:// and have no trailing slash")
+    _assert_refused(
+        tmp_path, "site_url", value,
+        "must be the site's origin as a browser sends it, like https://example.org"
+        " (no path, no trailing slash, lower case)",
+    )
 
 
-def test_an_https_site_url_is_accepted(tmp_path):
-    assert _load(tmp_path, _set("site_url", '"https://example.org"')).site_url == "https://example.org"
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:31420",
+        "https://example.org",
+        "https://example.org:8443",
+        "http://example.org:443",
+        "https://example.org:80",
+        "http://[::1]:31420",
+    ],
+)
+def test_an_origin_is_accepted_as_site_url(tmp_path, url):
+    assert _load(tmp_path, _set("site_url", f'"{url}"')).site_url == url
 
 
 @pytest.mark.parametrize("value", ['""', "5"])

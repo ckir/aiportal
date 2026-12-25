@@ -1,5 +1,10 @@
+import base64
 import hashlib
+import hmac
+import json
 import re
+import zlib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -18,6 +23,21 @@ def flip(text):
     return text[:middle] + ("A" if text[middle] != "A" else "B") + text[middle + 1:]
 
 TOKEN = FormToken(matchup_id=7, order=(12, 10, 11), digest="d" * 64, reader="b" * 32)
+ENTRIES = (10, 11, 12)  # the matchup's entry ids, as the caller reads them
+
+
+def tag(entry_id, secret=b"secret-one", matchup=7, reader="b" * 32, issued=to_db(NOW)):
+    message = f"order:{matchup}:{reader}:{issued}:{entry_id}".encode()
+    return hmac.new(secret, message, "sha256").hexdigest()[:16]
+
+
+def payload_of(text):
+    """What anybody holding the token can read in it."""
+    part = text.rsplit(".", 1)[0]
+    packed = part.startswith(".")
+    part = part.removeprefix(".")
+    data = base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+    return json.loads(zlib.decompress(data) if packed else data)
 
 def test_one_range_gives_one_digest():
     assert range_digest("203.0.113.7", "salt", 24) == range_digest("203.0.113.250", "salt", 24)
@@ -37,15 +57,15 @@ def test_form_token_round_trip_and_its_refusals():
     signer = Signer("secret-one")
     text = signer.form_token(TOKEN, NOW)
     twelve = timedelta(hours=12)
-    assert signer.read_form_token(text, NOW + timedelta(hours=11, minutes=59), twelve) == TOKEN
-    assert signer.read_form_token(text, NOW + timedelta(hours=12, seconds=1), twelve) is None
-    assert signer.read_form_token(text, NOW - timedelta(seconds=1), twelve) is None
-    assert signer.read_form_token(flip(text), NOW, twelve) is None
-    assert signer.read_form_token(None, NOW, twelve) is None
-    assert Signer("secret-two").read_form_token(text, NOW, twelve) is None
-    assert signer.read_form_token(signer.reader_cookie("a" * 32), NOW, twelve) is None   # a cookie is not a token
+    assert signer.read_form_token(text, NOW + timedelta(hours=11, minutes=59), twelve, ENTRIES) == TOKEN
+    assert signer.read_form_token(text, NOW + timedelta(hours=12, seconds=1), twelve, ENTRIES) is None
+    assert signer.read_form_token(text, NOW - timedelta(seconds=1), twelve, ENTRIES) is None
+    assert signer.read_form_token(flip(text), NOW, twelve, ENTRIES) is None
+    assert signer.read_form_token(None, NOW, twelve, ENTRIES) is None
+    assert Signer("secret-two").read_form_token(text, NOW, twelve, ENTRIES) is None
+    assert signer.read_form_token(signer.reader_cookie("a" * 32), NOW, twelve, ENTRIES) is None   # a cookie is not a token
 
-GOOD_PAYLOAD = {"m": 7, "o": [12, 10, 11], "d": "d" * 64, "r": "b" * 32, "t": to_db(NOW)}
+GOOD_PAYLOAD = {"m": 7, "o": [tag(12), tag(10), tag(11)], "d": "d" * 64, "r": "b" * 32, "t": to_db(NOW)}
 
 @pytest.mark.parametrize(
     "payload",
@@ -57,7 +77,12 @@ GOOD_PAYLOAD = {"m": 7, "o": [12, 10, 11], "d": "d" * 64, "r": "b" * 32, "t": to
         {**GOOD_PAYLOAD, "m": "7"},
         {**GOOD_PAYLOAD, "m": True},
         {**GOOD_PAYLOAD, "o": "12"},
-        {**GOOD_PAYLOAD, "o": [12, "10"]},
+        {**GOOD_PAYLOAD, "o": [tag(12), 10, tag(11)]},
+        {**GOOD_PAYLOAD, "o": [tag(12), [], tag(11)]},
+        {**GOOD_PAYLOAD, "o": [12, 10, 11]},
+        {**GOOD_PAYLOAD, "o": [tag(12), tag(10)]},
+        {**GOOD_PAYLOAD, "o": [tag(12), tag(10), tag(10)]},
+        {**GOOD_PAYLOAD, "o": [tag(12), tag(10), tag(11), tag(11)]},
         {**GOOD_PAYLOAD, "d": 1},
         {**GOOD_PAYLOAD, "r": None},
         {**GOOD_PAYLOAD, "t": 0},
@@ -66,13 +91,38 @@ GOOD_PAYLOAD = {"m": 7, "o": [12, 10, 11], "d": "d" * 64, "r": "b" * 32, "t": to
 )
 def test_a_signed_payload_of_another_shape_is_no_form_token(payload):
     text = URLSafeSerializer("secret-one", salt="form").dumps(payload)
-    assert Signer("secret-one").read_form_token(text, NOW, timedelta(hours=12)) is None
+    assert Signer("secret-one").read_form_token(text, NOW, timedelta(hours=12), ENTRIES) is None
 
 def test_the_form_payload_and_its_last_moment():
     signer = Signer("secret-one")
     text = signer.form_token(TOKEN, NOW)
     assert URLSafeSerializer("secret-one", salt="form").loads(text) == GOOD_PAYLOAD
-    assert signer.read_form_token(text, NOW + timedelta(hours=12), timedelta(hours=12)) == TOKEN
+    assert signer.read_form_token(text, NOW + timedelta(hours=12), timedelta(hours=12), ENTRIES) == TOKEN
+
+def test_the_token_does_not_hold_entry_ids():
+    payload = payload_of(Signer("secret-one").form_token(TOKEN, NOW))
+    assert len(payload["o"]) == 3
+    for value, entry_id in zip(payload["o"], TOKEN.order):
+        assert re.fullmatch(r"[0-9a-f]{16}", value) and value != str(entry_id)
+
+
+def test_tags_differ_between_two_tokens():
+    signer = Signer("secret-one")
+    other = replace(TOKEN, reader="c" * 32)
+    first = payload_of(signer.form_token(TOKEN, NOW))["o"]
+    assert not set(first) & set(payload_of(signer.form_token(other, NOW))["o"])
+    later = payload_of(signer.form_token(TOKEN, NOW + timedelta(microseconds=1)))["o"]
+    assert not set(first) & set(later)
+    elsewhere = payload_of(signer.form_token(replace(TOKEN, matchup_id=8), NOW))["o"]
+    assert not set(first) & set(elsewhere)
+
+
+@pytest.mark.parametrize("entries", [(10, 11, 13), (10, 11), (10, 11, 12, 13)])
+def test_a_token_for_other_entries_is_refused(entries):
+    signer = Signer("secret-one")
+    text = signer.form_token(TOKEN, NOW)
+    assert signer.read_form_token(text, NOW, timedelta(hours=12), entries) is None
+
 
 def test_reader_cookie_round_trip_and_its_refusals():
     signer = Signer("secret-one")
@@ -92,7 +142,7 @@ def test_a_reader_cookie_that_is_no_text_is_refused():
     assert Signer("secret-one").read_reader("\udc80") is None
 
 def test_a_form_token_that_is_no_text_is_refused():
-    assert Signer("secret-one").read_form_token("\udc80", NOW, timedelta(hours=12)) is None
+    assert Signer("secret-one").read_form_token("\udc80", NOW, timedelta(hours=12), ENTRIES) is None
 
 def test_secret_file_is_created_private_and_reused(tmp_path):
     path = tmp_path / "conf" / "cookie.secret"

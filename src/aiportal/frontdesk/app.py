@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import Flask, abort, g, redirect, render_template, request, url_for
+from werkzeug.exceptions import HTTPException
 
 from aiportal.db import DatabaseError, open_db_frontdesk
 from aiportal.frontdesk.config import FrontDeskConfig
@@ -23,6 +24,7 @@ _COOKIE = "aiportal_reader"
 _COOKIE_SECONDS = 365 * 24 * 60 * 60
 _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
 _WINDOW = timedelta(seconds=60)
+_LARGEST_REQUEST = 16 * 1024  # bytes; a vote's form is a few hundred
 _HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';"
     " frame-ancestors 'none'; base-uri 'none'",
@@ -34,6 +36,13 @@ _UNAVAILABLE = "Voting is unavailable on your connection."
 _OUT_OF_DATE = "This page is out of date. Reload it and try again."
 _CANNOT_READ = "The site cannot read its records right now. Please try again later."
 _CANNOT_SAVE = "Your vote could not be saved. Please try again later."
+_WENT_WRONG = "Something went wrong on our side. Please try again later."
+_HTTP_MESSAGES = {
+    404: _NOT_FOUND,
+    405: "This address does not take that kind of request.",
+    413: "That request was too large.",
+    500: _WENT_WRONG,
+}
 
 
 class RateLimiter:
@@ -149,11 +158,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
                clock: Callable[[], datetime],
                shuffle: Callable[[list[int]], None] = random.shuffle) -> Flask:
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.add_template_filter(_paragraphs, "paragraphs")
     signer = Signer(secret)
     limiter = RateLimiter(config.reactions_per_minute, clock)
 
     def database() -> sqlite3.Connection:
+        g.used_database = True
         if "db" not in g:
             g.db = open_db_frontdesk(db_file)
         return g.db
@@ -168,17 +179,36 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         response.headers.update(_HEADERS)
         return response
 
-    @app.errorhandler(404)
-    def not_found(error):
-        return _message(404, _NOT_FOUND)
+    def log_failure(error: Exception) -> None:
+        # Never the address or the cookie.
+        app.logger.error("%s %s: %s", request.method, request.path, error)
+
+    def posted_matchup() -> int | None:
+        """The matchup a refused vote links back to."""
+        return (request.view_args or {}).get("matchup_id") if request.method == "POST" else None
+
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        page, status, headers = _message(error.code, _HTTP_MESSAGES.get(error.code, error.name), posted_matchup())
+        # The error's own headers, such as the methods a 405 allows.
+        headers.update((name, value) for name, value in error.get_headers() if name != "Content-Type")
+        return page, status, headers
+
+    @app.errorhandler(Exception)
+    def failed(error):
+        log_failure(error)
+        return _message(500, _WENT_WRONG, posted_matchup())
 
     @app.errorhandler(DatabaseError)
     @app.errorhandler(sqlite3.Error)
     def database_failed(error):
-        app.logger.error("%s %s: %s", request.method, request.path, error)
-        if request.method == "POST":
-            return _message(503, _CANNOT_SAVE, request.view_args["matchup_id"])
-        return _message(503, _CANNOT_READ)
+        log_failure(error)
+        return _message(503, _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ, posted_matchup())
+
+    @app.errorhandler(OSError)
+    def file_system_failed(error):
+        # The database's file can fail as a file (an unsearchable directory); other files are not it.
+        return database_failed(error) if g.get("used_database") else failed(error)
 
     @app.get("/matchup/<int:matchup_id>")
     def matchup(matchup_id: int):
@@ -230,13 +260,9 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             return refuse(403, _UNAVAILABLE)
         now = clock()
         max_age = timedelta(hours=config.form_token_hours)
-        token = signer.read_form_token(request.form.get("token"), now, max_age)
-        if (
-            token is None
-            or token.matchup_id != view.id
-            or token.digest != digest
-            or sorted(token.order) != [entry.id for entry in view.entries]
-        ):
+        entry_ids = [entry.id for entry in view.entries]
+        token = signer.read_form_token(request.form.get("token"), now, max_age, entry_ids)
+        if token is None or token.matchup_id != view.id or token.digest != digest:
             return refuse(400, _OUT_OF_DATE)
         # Looked up as text: only the exact positions the page offers are accepted.
         choices = {str(position): entry_id for position, entry_id in enumerate(token.order, 1)}

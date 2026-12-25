@@ -2,10 +2,12 @@
 digest, the reader cookie and the form token."""
 
 import hashlib
+import hmac
 import ipaddress
 import os
 import re
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -66,6 +68,7 @@ class FormToken:
 
 class Signer:
     def __init__(self, secret: str) -> None:
+        self._key = secret.encode()
         # Two salts, so that neither kind of text is accepted as the other.
         self._readers = URLSafeSerializer(secret, salt="reader")
         self._forms = URLSafeSerializer(secret, salt="form")
@@ -84,12 +87,22 @@ class Signer:
             return None
         return reader_id
 
+    def _tag(self, matchup_id: int, reader: str, issued_text: str, entry_id: int) -> str:
+        message = f"order:{matchup_id}:{reader}:{issued_text}:{entry_id}".encode()
+        return hmac.new(self._key, message, "sha256").hexdigest()[:16]
+
     def form_token(self, token: FormToken, now: datetime) -> str:
+        # A token is signed, not encrypted, and entry ids follow the order the answers were saved in:
+        # the columns are named by tags that only the holder of the secret can trace to an id.
+        issued_text = to_db(now)
+        tags = [self._tag(token.matchup_id, token.reader, issued_text, entry) for entry in token.order]
         return self._forms.dumps(
-            {"m": token.matchup_id, "o": list(token.order), "d": token.digest, "r": token.reader, "t": to_db(now)}
+            {"m": token.matchup_id, "o": tags, "d": token.digest, "r": token.reader, "t": issued_text}
         )
 
-    def read_form_token(self, text: str | None, now: datetime, max_age: timedelta) -> FormToken | None:
+    def read_form_token(self, text: str | None, now: datetime, max_age: timedelta,
+                        entries: Sequence[int]) -> FormToken | None:
+        """`entries`: the ids of the matchup being served; the token must order exactly these."""
         if text is None:
             return None
         try:
@@ -102,8 +115,7 @@ class Signer:
         if (
             type(matchup_id) is not int
             or type(order) is not list
-            or not all(type(entry) is int for entry in order)
-            or not all(type(value) is str for value in (digest, reader, issued_text))
+            or not all(type(value) is str for value in (*order, digest, reader, issued_text))
         ):
             return None
         try:
@@ -112,4 +124,7 @@ class Signer:
             return None
         if not timedelta(0) <= now - issued <= max_age:
             return None
-        return FormToken(matchup_id, tuple(order), digest, reader)
+        ids = {self._tag(matchup_id, reader, issued_text, entry): entry for entry in entries}
+        if len(order) != len(ids) or set(order) != ids.keys():
+            return None
+        return FormToken(matchup_id, tuple(ids[tag] for tag in order), digest, reader)

@@ -1,10 +1,16 @@
 """The front desk's settings file."""
 
+import ipaddress
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from aiportal.newsroom_config import read_settings
+
+# A host in lower case (a name, an IPv4 address or a bracketed IPv6 address), and a port.
+_ORIGIN = re.compile(r"(https?)://([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([1-9][0-9]{0,4}))?")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 @dataclass(frozen=True)
@@ -34,11 +40,33 @@ def load_frontdesk_config(path: Path) -> FrontDeskConfig:
     if type(values["cookie_secure"]) is not bool:
         raise refuse("cookie_secure", "must be true or false")
 
-    url = values["site_url"]
-    if not isinstance(url, str) or not url.startswith(("http://", "https://")) or url.endswith("/"):
-        raise refuse("site_url", "must start with http:// or https:// and have no trailing slash")
+    if not _is_origin(values["site_url"]):
+        raise refuse(
+            "site_url",
+            "must be the site's origin as a browser sends it, like https://example.org"
+            " (no path, no trailing slash, lower case)",
+        )
 
     if not isinstance(values["host"], str) or not values["host"]:
         raise refuse("host", "must be a string")
 
     return FrontDeskConfig(**values)
+
+
+def _is_origin(url: object) -> bool:
+    """True when a browser's Origin header can be exactly this text; votes are refused otherwise."""
+    found = _ORIGIN.fullmatch(url) if isinstance(url, str) else None
+    if found is None:
+        return False
+    scheme, host, port = found.groups()
+    if port is not None and not (int(port) <= 65535 and int(port) != _DEFAULT_PORTS[scheme]):
+        return False
+    try:
+        # A browser rewrites an address to one spelling; a name ending in a number is an IPv4 address.
+        if host.startswith("["):
+            return ipaddress.IPv6Address(host[1:-1]).compressed == host[1:-1]
+        if host.rstrip(".").rsplit(".", 1)[-1].isdigit():
+            return str(ipaddress.IPv4Address(host)) == host
+    except ValueError:
+        return False
+    return True

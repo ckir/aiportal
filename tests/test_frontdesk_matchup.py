@@ -1,6 +1,9 @@
+import base64
+import json
 import logging
 import re
 import sqlite3
+import zlib
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
@@ -133,12 +136,29 @@ def test_an_open_matchup_hides_authors_and_shows_no_shares(app, db):
     text = page.get_data(as_text=True)
     assert page.status_code == 200 and "Set-Cookie" not in page.headers
     assert page.headers["Cache-Control"] == "no-store"
-    for hidden in ("Alpha One", "alpha-1", "Alpha", "counted votes"):
-        assert hidden not in text
+    shown = text.replace(form(page)[0], "")
+    for hidden in ("Alpha One", "alpha-1", "Alpha", "Beta Two", "beta-2", "Beta",
+                   "Gamma Three", "gamma-3", "Gamma", "counted votes"):
+        assert hidden not in shown
     assert text.index("third text") < text.index("second text") < text.index("first text")   # list.reverse
     assert "Editor 1" in text and "This one" in text and "Skip and show me who wrote these" in text
     assert "Voting closes in 23h 0m" in text and "What would you change?" in text and "2026-12-25" in text
     assert "Everything on this site is written by AI models." in text
+
+
+def test_the_open_page_holds_no_entry_id_in_its_token(app, db):
+    add_matchup(db)  # so that the second matchup's ids are not also its positions
+    m = add_matchup(db)
+    token, _ = form(browser().get(f"/matchup/{m}"))
+    part = token.rsplit(".", 1)[0]
+    packed = part.startswith(".")
+    part = part.removeprefix(".")
+    data = base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+    order = json.loads(zlib.decompress(data) if packed else data)["o"]
+    ids = [str(entry_id) for entry_id in entry_ids(db, m).values()]
+    assert len(order) == 3
+    for value in order:
+        assert re.fullmatch(r"[0-9a-f]{16}", value) and value not in ids
 
 
 def test_a_vote_reveals_authors_to_that_reader_only(app, db):
@@ -291,6 +311,16 @@ def test_a_token_whose_order_is_not_the_matchup_s_entries_is_refused(app, db, cl
     wrong = {"short": ids[:2], "repeated": [*ids, ids[0]], "foreign": [*ids[:2], other[0]]}[order]
     digest = range_digest(ADDRESS, "s" * 32, 24)
     token = Signer(SECRET).form_token(FormToken(m, tuple(wrong), digest, "a" * 32), clock())
+    assert_refused(react(browser(), m, token, "1"), 400, OUT_OF_DATE, m)
+    assert reactions(db) == []
+
+
+def test_a_token_that_names_another_matchup_is_refused(app, db, clock):
+    # Its tags are right for these entries, so only the matchup id gives it away.
+    m = add_matchup(db)
+    other = add_matchup(db)
+    ids = tuple(sorted(entry_ids(db, m).values()))
+    token = Signer(SECRET).form_token(FormToken(other, ids, range_digest(ADDRESS, "s" * 32, 24), "a" * 32), clock())
     assert_refused(react(browser(), m, token, "1"), 400, OUT_OF_DATE, m)
     assert reactions(db) == []
 
@@ -516,3 +546,73 @@ def test_a_page_that_cannot_be_read_is_logged_without_the_address(app, db, caplo
     assert browser().get(f"/matchup/{m}").status_code == 503
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     assert f"GET /matchup/{m}" in record.getMessage() and ADDRESS not in record.getMessage()
+
+
+def assert_error_page(response, status, message):
+    text = text_of(response)
+    assert response.status_code == status and message in text and BANNER in text
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert "Content-Security-Policy" in response.headers and "Set-Cookie" not in response.headers
+
+
+def test_the_wrong_method_is_refused_on_the_site_s_own_page(app, db):
+    m = add_matchup(db)
+    response = browser().get(f"/matchup/{m}/react")
+    assert_error_page(response, 405, "This address does not take that kind of request.")
+    assert "POST" in response.headers["Allow"]
+
+
+def test_a_request_that_is_too_large_is_refused_and_writes_nothing(app, db):
+    m = add_matchup(db)
+    response = react(browser(), m, "x" * 20_000, "1")
+    assert_error_page(response, 413, "That request was too large.")
+    assert f'href="/matchup/{m}"' in text_of(response)
+    assert reactions(db) == []
+
+
+def test_another_http_error_is_named_on_the_site_s_own_page(app, db):
+    response = browser().get("/static/site.css", headers={"Range": "bytes=999999-"})
+    assert_error_page(response, 416, "Requested Range Not Satisfiable")
+
+
+def test_an_unexpected_error_is_a_plain_page_and_is_logged(app, db, monkeypatch, caplog):
+    m = add_matchup(db)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("something odd")
+
+    monkeypatch.setattr("aiportal.frontdesk.app.load_matchup", fail)
+    response = browser().get(f"/matchup/{m}")
+    assert_error_page(response, 500, "Something went wrong on our side. Please try again later.")
+    assert "something odd" not in text_of(response)
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert f"GET /matchup/{m}" in message and "something odd" in message and ADDRESS not in message
+
+
+@pytest.mark.parametrize("name", ["open_db_frontdesk", "load_matchup"])
+def test_a_file_system_error_at_the_database_is_a_503(app, db, monkeypatch, caplog, name):
+    m = add_matchup(db)
+    reader = browser()
+    token, _ = form(reader.get(f"/matchup/{m}"))
+
+    def fail(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(f"aiportal.frontdesk.app.{name}", fail)
+    assert_error_page(reader.get(f"/matchup/{m}"), 503,
+                      "The site cannot read its records right now. Please try again later.")
+    assert_refused(react(reader, m, token, "1"), 503, NOT_SAVED, m)
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(errors) == 2 and all("Permission denied" in line and ADDRESS not in line for line in errors)
+    assert reactions(db) == []
+
+
+def test_a_file_error_away_from_the_database_is_not_blamed_on_it(app, db, monkeypatch):
+    def fail(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(app, "send_static_file", fail)
+    assert_error_page(browser().get("/static/site.css"), 500,
+                      "Something went wrong on our side. Please try again later.")
