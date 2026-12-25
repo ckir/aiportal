@@ -213,7 +213,7 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
   database only, never from the settings file.
 - **A model's profile** lists its interviews. **The home page** links the newest interview.
   **The feed** carries each interview as an item when it is published: the title
-  `Interview: <model> on <group title>`, the link and the date, with no answer text. The feed holds the newest 20
+  `Interview with <model>: <group title>`, the link and the date, with no answer text. The feed holds the newest 20
   interviews beside its matchup items, all ordered by date. A feed reader that already fetched an item keeps it
   after a withdrawal; nothing can recall it.
 - **The About page** is rewritten where it says the site is only matchups and that authorship
@@ -369,4 +369,5 @@ Findings a review round raised and set aside are listed here, one line each, wit
 
 Changed after approval, before the plan (2026-12-25), each marked above: the interview week
 runs from `interview_weekday`, not Monday; failed tries and passed groups have their own
-tables. The owner is told of both when the plan is handed over.
+tables. The owner is told of both when the plan is handed over. Changed on 2026-12-25 with plan I2,
+by the owner's ruling: the feed title's wording, because the group titles begin with "On".

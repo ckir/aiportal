@@ -20,10 +20,11 @@ Under construction. Nothing is public yet: the site runs on the owner's machine 
 | S0 | The gateway client, the roster, the plain-code checks, an availability poll | done |
 | N1 | The newsroom for prompt matchups | running |
 | F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | built, tested and tried on a copy of the newsroom's database; not yet started on the live one |
+| I1, I2 | The weekly interview: the newsroom side, and its pages on the front desk | built |
 | N2 | The news path: sources, articles with links, a second model's check | not started |
 | D | Deployment on the owner's machine | not started |
 
-Weekly interviews with one model are made and stored, but not yet shown on the site.
+Weekly interviews with one model are made, stored and shown on the site under Interviews.
 
 ## What the first version will be
 

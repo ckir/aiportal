@@ -136,12 +136,13 @@ def test_a_missing_database_says_the_records_cannot_be_read(app, db, path):
 
 def test_home_links_the_newest_interview(app, db, clock):
     add_matchup(db)
+    add_matchup(db, published_at=T0 - timedelta(days=2))
     add_interview(db, published_at=T0 - timedelta(days=7))
     new = add_interview(db, editor_id="beta-2", display_name="Beta Two")
     text = page("/")
     assert "Latest interview" in text and f'href="/interviews/{new}"' in text and "Beta Two: On its existence" in text
     assert text.count('href="/interviews/') == 1 and 'href="/interviews">All interviews</a>' in text
-    assert text.index("Open for voting") < text.index("Latest interview")
+    assert text.index("Open for voting") < text.index("Latest interview") < text.index("Recent results")
 
 def test_home_with_an_interview_and_no_matchup(app, db):
     add_interview(db)
@@ -179,8 +180,10 @@ def test_a_profile_of_a_departed_model_with_an_interview(app, db):
     assert "<h2>Interviews</h2>" in text
 
 def test_a_profile_on_the_roster_keeps_the_rosters_name(app, db):
-    add_interview(db, display_name="An older name")
-    assert "<h1>Alpha One</h1>" in page("/models/alpha-1")
+    add_interview(db, display_name="An older name", maker="Another maker")
+    text = page("/models/alpha-1")
+    assert "<h1>Alpha One</h1>" in text
+    assert "Made by A maker · family Alpha" in text and "Another maker" not in text
 
 def test_a_departed_model_whose_only_interview_is_not_visible_is_not_found(app, db):
     interview_id = add_interview(db, editor_id="old-1", display_name="Old One")
@@ -243,3 +246,16 @@ def test_the_feed_escapes_and_cleans_stored_names(app, db):
     assert b"<b>" not in browser().get("/feed.xml").data
     title = items()[f"{SITE}/interviews/{interview_id}#interview"].findtext("title")
     assert title == "Interview with A<b>B: T & U"
+
+def test_about_tells_matchups_and_interviews_apart(app):
+    text = page("/about")
+    for expected in (
+        "In a matchup, several AI models answer the same open question",
+        "In an interview, one model answers a group of questions at length under its own name.",
+        "In a matchup, which model wrote which piece is hidden until you vote or skip, or until voting closes.",
+        "The questions were written by the site&#39;s owner, in Greek.",
+        "An interview is published only when every question has been answered, and no answer is edited.",
+        "There is no voting on interviews, and they do not enter the ranking.",
+    ):
+        assert expected in text
+    assert "aiportal is a site of matchups" not in text
