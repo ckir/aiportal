@@ -14,7 +14,7 @@ unattended every day and judged by readers, is something an AI enthusiast enjoys
 ## Status
 
 Under construction. Nothing is public yet: the site runs on the owner's machine only. It will be
-served at `https://kirgoussios.com`; that site is not up.
+served at `https://kirgoussios.com`; the portal is not served there yet.
 
 | Plan | What it builds | State |
 |---|---|---|
@@ -136,7 +136,7 @@ restarts it after a failure; its output goes to the journal
 
 ## Serving
 
-The public site is not up. What it needs from the code is here; installing it is plan D2's work.
+The portal is not public yet. What it needs from the code is here; installing it is plan D2's work.
 
 **gunicorn.** In public the front desk runs under gunicorn with `ops/public/gunicorn.conf.py`. It
 listens only on a Unix socket: the one systemd passes to it, or else the absolute path in
@@ -149,8 +149,8 @@ curl --unix-socket /tmp/aiportal.sock http://localhost/
 ```
 
 Such a run uses the same database and settings as the `frontdesk` command, and writes the page
-totals beside that database. With the settings in `config/`, pages can be read but a vote is
-refused, because the page's origin is not `site_url`.
+totals beside that database. With the settings in `config/`, pages can be read but every vote is
+refused: they name no address header, and a connection over a Unix socket has no address of its own.
 
 gunicorn alone does not keep answering when slow clients hold every thread; the proxy in front of
 it has to read requests whole, which is still to be proved.
