@@ -1,6 +1,7 @@
 """The front desk's web application: requests wired to the rules and to the store."""
 
 import ipaddress
+import logging
 import random
 import re
 import sqlite3
@@ -12,7 +13,16 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, abort, g, redirect, render_template, request, url_for
+from flask import (
+    Flask,
+    abort,
+    g,
+    has_request_context,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
 from werkzeug.exceptions import HTTPException
 
 from aiportal.db import DatabaseError, open_db_frontdesk
@@ -188,6 +198,8 @@ def _message(status: int, message: str, matchup_id: int | None = None):
 
 def _asked() -> str:
     """The method and route of this request, for the log: nothing in it is the reader's own text."""
+    if not has_request_context():
+        return "- -"
     method = request.method if request.method in _METHODS else "OTHER"
     return f"{method} {request.endpoint or '-'}"
 
@@ -199,16 +211,27 @@ def _raised_at(error: BaseException) -> str:
     return type(error).__name__ + where
 
 
-class _FrontDesk(Flask):
-    def log_exception(self, exc_info) -> None:
-        # Flask's own line quotes the path, and its traceback the error's text.
-        self.logger.error("%s: %s", _asked(), _raised_at(exc_info[1]))
+class _NoTraceback(logging.Filter):
+    """Rewrites every line that carries a traceback: Flask writes some of its own, which quote the path,
+    and a traceback holds the error's text."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info:
+            error = record.exc_info[1]  # None when logged with no error being handled
+            record.msg = f"{_asked()}: {'-' if error is None else _raised_at(error)}"
+            record.args = ()
+            record.exc_info = record.exc_text = None
+        return True
+
+
+_NO_TRACEBACK = _NoTraceback()
 
 
 def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
                clock: Callable[[], datetime],
                shuffle: Callable[[list[int]], None] = random.shuffle) -> Flask:
-    app = _FrontDesk(__name__)
+    app = Flask(__name__)
+    app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.add_template_filter(_paragraphs, "paragraphs")
     signer = Signer(secret)

@@ -759,6 +759,48 @@ def test_a_failure_outside_the_handlers_names_no_path(app, db, monkeypatch, capl
         assert "zq9marker" not in record.getMessage() and not record.exc_info
 
 
+def test_a_failure_outside_the_handlers_names_the_route(app, db, monkeypatch, caplog):
+    calls = []
+
+    def fail_once(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == 1:  # the "not found" page: Flask's own handling is what is left
+            raise RuntimeError("something odd")
+        return render_template(*args, **kwargs)
+
+    monkeypatch.setattr("aiportal.frontdesk.app.render_template", fail_once)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    assert browser().get("/models/zq9marker").status_code == 500
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert message.startswith("GET profile: ") and "zq9marker" not in message
+
+
+def test_a_failure_after_every_request_is_not_quoted(app, db, caplog):
+    add_matchup(db)
+
+    def fail(response):
+        raise RuntimeError("zq9marker")
+
+    app.after_request(fail)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    assert browser().get("/matchup/1").status_code == 500
+    records = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert records
+    for record in records:
+        assert "zq9marker" not in record.getMessage() and not record.exc_info
+
+
+def test_a_database_error_s_text_stays_on_one_line(app, db, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("a\nb\x1b")
+
+    monkeypatch.setattr("aiportal.frontdesk.app.load_matchup", fail)
+    assert browser().get("/matchup/1").status_code == 503
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert "ab" in message and "\n" not in message and "\x1b" not in message
+
 def test_an_unknown_method_is_not_logged_as_sent(app, db, caplog):
     def fail():
         raise RuntimeError("something odd")
