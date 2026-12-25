@@ -717,7 +717,7 @@ def test_a_departed_model_has_a_profile_once_a_matchup_has_closed(app, db, clock
 
 @pytest.mark.parametrize("path", ["/", "/models", "/models/old-1", "/matchup/1", "/feed.xml"])
 def test_a_departed_model_goes_by_its_stored_name(app, db, clock, path):
-    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
+    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"), texts=["One.", "Two.", "Three."])
     add_votes(db, m, {"old-1": 5})
     add_interview(db, editor_id="old-1", display_name="Older Name")
     add_interview(db, editor_id="old-1", display_name="Old One", group_id="g2", published_at=T0 + timedelta(days=1))
