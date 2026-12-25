@@ -773,7 +773,9 @@ def test_only_the_digits_0_to_9_make_a_number(app, db, path):
 Rules (design 5.4, decision 10).
 - `allow`: from the front of `_calls`, drop keys whose newest call is older than the window, stopping
   at the first that is not. An allowed call moves its key to the end. Above `max_keys`, the front key
-  is dropped; it starts afresh if it returns, which is accepted.
+  is dropped; it starts afresh if it returns, which is accepted. `_calls` is a `collections.OrderedDict`:
+  finding the first key of a plain `dict` steps over every entry removed before it (measured with 10,000
+  keys: 11 to 21 microseconds a call against 3, and 93 to 100 ms against 7 to 10 for the call that expires all).
 - `load_or_create_secret`: a missing file is written under a temporary name in the same folder,
   created with mode 600, and given its name by `os.link`, which fails when another process was first
   (that one's secret is then read). So a crash can no longer leave an empty file. A file that is
@@ -799,6 +801,11 @@ Rules (design 5.4, decision 10).
     `dict` subclass holding the same items whose `items`, `values`, `keys` and `copy` raise and whose
     iterator counts what it gives: one `allow("new")` takes at most 2.
   - `test_a_refused_call_does_not_keep_a_key_alive`: a key refused at 59 s is dropped at 61 s.
+  - `test_an_allowed_call_puts_its_key_last`: `allow` for `a`, `b`, `a` leaves the keys in the order `b`, `a`,
+    and `_calls` is an `OrderedDict`.
+  - `test_a_secret_file_that_cannot_be_read_is_not_replaced`: a secret in a file of mode 0: `SettingsError`
+    with `cookie secret file`; after chmod the file holds the same bytes, and the folder nothing else.
+  - in `tests/test_settings.py`, the gateway key's messages begin with `key file` or `cannot read key file`.
   - `test_an_empty_secret_file_is_replaced` (`""` and `" \n"`; modes 600 and 640 before): a secret of 64
     characters comes back, the file holds it, its mode is 600, the folder holds nothing else, one
     warning names the path, and the secret is in no record.
