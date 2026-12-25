@@ -19,6 +19,15 @@ FROZEN_ENV = {
 }
 
 
+@pytest.fixture(autouse=True)
+def no_settings_file(monkeypatch, tmp_path_factory):
+    """Never the owner's or the machine's settings file: it would change what a test run reads."""
+    nowhere = tmp_path_factory.mktemp("no-settings")
+    monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", nowhere / "user.toml")
+    monkeypatch.setattr("aiportal.settings.SYSTEM_SETTINGS_FILE", nowhere / "system.toml")
+    monkeypatch.delenv("AIPORTAL_SETTINGS_FILE", raising=False)
+
+
 @pytest.fixture
 def roster():
     """The frozen nine-editor roster the tests are written against."""

@@ -204,6 +204,14 @@ def _newsroom_run() -> int:
 def _db_upgrade() -> int:
     settings = load_settings()
     try:
+        # `open_db` would create it: after a wrong path that is an empty database nobody asked for.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print(f"there is no database at {settings.db_file}; the newsroom's first run creates it", file=sys.stderr)
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    try:
         # A run of older code that is still going would write rows without what the new version needs.
         with _newsroom_lock(settings.data_dir) as locked:
             if not locked:

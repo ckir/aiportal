@@ -119,3 +119,62 @@ def test_cookie_secret_file_has_a_default_and_can_be_set():
     assert load_settings({}).cookie_secret_file == Path.home() / ".config/aiportal/cookie.secret"
     s = load_settings({"AIPORTAL_COOKIE_SECRET_FILE": "~/s"})
     assert s.cookie_secret_file == Path.home() / "s"
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True); path.write_text(text, encoding="utf-8"); return path
+
+def test_the_named_file_gives_values_and_the_environment_wins(tmp_path):
+    f = write(tmp_path / "s.toml", 'AIPORTAL_DB_FILE = "/var/lib/aiportal/aiportal.db"\nAIPORTAL_DATA_DIR = "~/d"\n')
+    s = load_settings({"AIPORTAL_SETTINGS_FILE": str(f), "AIPORTAL_DATA_DIR": "/env"})
+    assert s.db_file == Path("/var/lib/aiportal/aiportal.db") and s.data_dir == Path("/env")
+    assert s.backup_dir == Path("/env/backups")
+
+def test_the_user_file_is_read_before_the_system_file_and_they_are_not_merged(tmp_path, monkeypatch):
+    user = write(tmp_path / "u.toml", 'AIPORTAL_DB_FILE = "/u.db"\n')
+    system = write(tmp_path / "e.toml", 'AIPORTAL_DB_FILE = "/e.db"\nAIPORTAL_GATEWAY_URL = "http://e:1"\n')
+    monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", user)
+    monkeypatch.setattr("aiportal.settings.SYSTEM_SETTINGS_FILE", system)
+    s = load_settings({})
+    assert s.db_file == Path("/u.db") and s.gateway_url == "http://127.0.0.1:31415"
+    user.unlink()
+    assert load_settings({}).db_file == Path("/e.db")
+
+def test_no_file_anywhere_is_as_before():
+    assert load_settings({}).db_file == Path.home() / ".local/share/aiportal/aiportal.db"
+
+@pytest.mark.parametrize("text, reason", [
+    ("AIPORTAL_DB_FILE = [", "is not valid TOML"),
+    ('AIPORTAL_NOPE = "x"\n', "AIPORTAL_NOPE"),
+    ('AIPORTAL_SETTINGS_FILE = "/x"\n', "AIPORTAL_SETTINGS_FILE"),
+    ("AIPORTAL_DB_FILE = 3\n", "AIPORTAL_DB_FILE"),
+    ('AIPORTAL_DB_FILE = " "\n', "AIPORTAL_DB_FILE"),
+    ('[table]\nAIPORTAL_DB_FILE = "x"\n', "table"),
+])
+def test_a_bad_file_stops_the_command(tmp_path, text, reason):
+    f = write(tmp_path / "s.toml", text)
+    with pytest.raises(SettingsError) as raised:
+        load_settings({"AIPORTAL_SETTINGS_FILE": str(f)})
+    assert str(f) in str(raised.value) and reason in str(raised.value)
+
+def test_a_named_file_that_is_missing_or_unreadable_stops_the_command(tmp_path):
+    with pytest.raises(SettingsError, match="does not exist"):
+        load_settings({"AIPORTAL_SETTINGS_FILE": str(tmp_path / "none.toml")})
+    f = write(tmp_path / "s.toml", 'AIPORTAL_DB_FILE = "/x"\n'); f.chmod(0)
+    with pytest.raises(SettingsError, match="cannot read"):
+        load_settings({"AIPORTAL_SETTINGS_FILE": str(f)})
+
+def test_a_fixed_place_that_cannot_be_looked_at_stops_the_command(tmp_path, monkeypatch):
+    user = write(tmp_path / "shut" / "u.toml", 'AIPORTAL_DB_FILE = "/u.db"\n')
+    monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", user)
+    user.parent.chmod(0)
+    try:
+        with pytest.raises(SettingsError, match="cannot read"):
+            load_settings({})
+    finally:
+        user.parent.chmod(0o700)
+
+def test_a_bad_file_in_a_fixed_place_is_not_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", write(tmp_path / "u.toml", "x = ["))
+    with pytest.raises(SettingsError):
+        load_settings({})

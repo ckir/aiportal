@@ -567,6 +567,8 @@ def test_db_upgrade_holds_the_newsroom_lock_while_it_upgrades(monkeypatch, tmp_p
                 held.append(False)
         return open_db(path)
 
+    (tmp_path / "data").mkdir()
+    version_1_file(tmp_path / "data" / "aiportal.db")
     monkeypatch.setattr(cli, "open_db", opener)
 
     assert cli.main(["db-upgrade"]) == 0
@@ -583,6 +585,21 @@ def test_db_upgrade_reports_a_database_it_cannot_reach(monkeypatch, tmp_path, ca
     assert captured.out == ""
     assert captured.err.startswith("cannot use ") and len(captured.err.splitlines()) == 1
     assert "Traceback" not in captured.err
+
+
+def test_db_upgrade_refuses_a_database_that_is_not_there(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "none.db"))
+    assert cli.main(["db-upgrade"]) == 1
+    assert not (tmp_path / "none.db").exists()
+    # not `open_db_frontdesk`'s wording: this command could have created it
+    assert capsys.readouterr().err == f"there is no database at {tmp_path / 'none.db'}; the newsroom's first run creates it\n"
+
+
+def test_a_command_reads_the_settings_file(monkeypatch, tmp_path, capsys):
+    f = tmp_path / "s.toml"; f.write_text("AIPORTAL_DB_FILE = [", encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_SETTINGS_FILE", str(f))
+    assert cli.main(["newsroom-status"]) == 1
+    assert str(f) in capsys.readouterr().err
 
 
 def test_the_command_needs_neither_flask_nor_werkzeug():

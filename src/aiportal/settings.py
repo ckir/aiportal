@@ -1,11 +1,34 @@
-"""Where the gateway, key file, roster file, data directory and database are; reading the key."""
+"""Where the gateway, key file, roster file, data directory and database are; reading the key.
+
+The environment says, then the settings file, then the built-in defaults.
+"""
 
 import os
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+
+# Where the settings file is looked for when `AIPORTAL_SETTINGS_FILE` names none.
+USER_SETTINGS_FILE = Path("~/.config/aiportal/settings.toml").expanduser()
+SYSTEM_SETTINGS_FILE = Path("/etc/aiportal/settings.toml")
+
+# What a settings file may hold: the environment's own names.
+SETTING_NAMES = frozenset({
+    "AIPORTAL_GATEWAY_URL",
+    "AIPORTAL_GATEWAY_KEY_FILE",
+    "AIPORTAL_DATA_DIR",
+    "AIPORTAL_ROSTER_FILE",
+    "AIPORTAL_DB_FILE",
+    "AIPORTAL_NEWSROOM_FILE",
+    "AIPORTAL_PROMPTS_FILE",
+    "AIPORTAL_FRONTDESK_FILE",
+    "AIPORTAL_INTERVIEW_FILE",
+    "AIPORTAL_COOKIE_SECRET_FILE",
+    "AIPORTAL_BACKUP_DIR",
+})
 
 
 class SettingsError(Exception):
@@ -24,11 +47,51 @@ class Settings:
     frontdesk_file: Path
     interview_file: Path
     cookie_secret_file: Path
+    backup_dir: Path
+
+
+def _read_settings_file(path: Path) -> dict[str, str] | None:
+    """The file's values, or None where there is no file. A file that is there is used or refused."""
+    # Raised after the `try`, as for the key file: the error must not carry the file's contents.
+    failure = None
+    try:
+        with path.open("rb") as file:
+            values = tomllib.load(file)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        failure = f"cannot read settings file {path}: {error.strerror}"
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        failure = f"settings file {path} is not valid TOML"
+    if failure is not None:
+        raise SettingsError(failure)
+    for name, value in values.items():
+        if name not in SETTING_NAMES:
+            raise SettingsError(f"settings file {path} may not set {name!r}")
+        if not isinstance(value, str) or not value.strip():
+            raise SettingsError(f"settings file {path}: {name} must be a string that is not empty")
+    return values
+
+
+def _settings_file_values(named: str | None) -> dict[str, str]:
+    """What the one settings file gives: the named one, else the first of the fixed places."""
+    if named is not None:
+        path = Path(named).expanduser()
+        values = _read_settings_file(path)
+        if values is None:
+            raise SettingsError(f"settings file {path}, named by AIPORTAL_SETTINGS_FILE, does not exist")
+        return values
+    for path in (USER_SETTINGS_FILE, SYSTEM_SETTINGS_FILE):
+        values = _read_settings_file(path)
+        if values is not None:
+            return values
+    return {}
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     # An empty variable is unset: an empty path would mean the current directory.
     env = {name: value for name, value in env.items() if value.strip()}
+    env = _settings_file_values(env.get("AIPORTAL_SETTINGS_FILE")) | env
 
     def path(name: str, default: str | Path) -> Path:
         return Path(env.get(name, default)).expanduser()
@@ -46,6 +109,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         frontdesk_file=path("AIPORTAL_FRONTDESK_FILE", _REPOSITORY_ROOT / "config" / "frontdesk.toml"),
         interview_file=path("AIPORTAL_INTERVIEW_FILE", _REPOSITORY_ROOT / "config" / "interview.toml"),
         cookie_secret_file=path("AIPORTAL_COOKIE_SECRET_FILE", "~/.config/aiportal/cookie.secret"),
+        backup_dir=path("AIPORTAL_BACKUP_DIR", data_dir / "backups"),
     )
 
 
