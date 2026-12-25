@@ -476,38 +476,13 @@ def standings(results: Sequence[Result], *, min_votes: int, min_matchups: int, p
 
 - A result qualifies when its counted votes total `min_votes` or more. Only qualifying results are used, for every figure.
 - In a qualifying result each vote for entry `a` is one win of `a` over every other entry of that matchup (6.8).
-- `fit` maximises `sum over pairs of wins[a, b] * log(sigmoid(theta[a] - theta[b])) - prior / 2 * sum(theta ** 2)`. The method is fixed so results are reproducible:
-
-```python
-def fit(wins, prior):
-    ids = sorted({editor for pair in wins for editor in pair})
-    theta = dict.fromkeys(ids, 0.0)
-    for _ in range(200):
-        largest = 0.0
-        for a in ids:
-            gradient, curvature = -prior * theta[a], -prior
-            for b in ids:
-                games = wins.get((a, b), 0) + wins.get((b, a), 0)
-                if a == b or games == 0:
-                    continue
-                expected = 1 / (1 + math.exp(theta[b] - theta[a]))
-                gradient += wins.get((a, b), 0) - games * expected
-                curvature -= games * expected * (1 - expected)
-            step = max(-1.0, min(1.0, -gradient / curvature))
-            theta[a] += step
-            largest = max(largest, abs(step))
-        for group in groups:          # the sets of models joined, directly or not, by any pair in `wins`
-            mean = sum(theta[a] for a in group) / len(group)
-            for a in group:
-                theta[a] -= mean
-            largest = max(largest, abs(mean))
-        if largest < 1e-10:
-            break
-    return theta
-```
-
-- The centring step is part of the method, not a refinement. At the optimum each connected group of models has mean zero, and without it the steps remove a shift shared by a whole group only as fast as the prior pulls, which is very slowly once votes outnumber the prior. Measured: 300 matchups of 20 votes needed 4,853 sweeps and were up to 11 rating points off at the 200-sweep cap, enough to swap two close models; with centring every case tried converged in 11 to 13 sweeps to the fully converged values, and the small pinned cases do not change.
-
+- `fit` maximises `sum over pairs of wins[a, b] * log(sigmoid(theta[a] - theta[b])) - prior / 2 * sum(theta ** 2)`. With `prior > 0` this has exactly one maximum, and `fit` must reach it: at the returned `theta` every model's gradient, `sum over b of (wins[a, b] - games[a, b] * sigmoid(theta[a] - theta[b])) - prior * theta[a]`, is below `1e-9` in absolute value. The method is Newton's, on all models at once, so that it is reproducible and fast whatever the shape of the data:
+  1. Start with every `theta` at 0, models in sorted order.
+  2. Compute the gradient `g` and the matrix `H` with `H[a][a] = prior + sum over b of c[a, b]` and `H[a][b] = -c[a, b]`, where `c[a, b] = games[a, b] * p * (1 - p)` and `p = sigmoid(theta[a] - theta[b])`.
+  3. Stop when the largest `abs(g)` is below `1e-9`, or after 100 rounds.
+  4. Solve `H d = g` by Gaussian elimination (`H` is symmetric and positive definite, so no pivoting is needed; no library).
+  5. Take `theta + scale * d` with `scale` starting at 1 and halved until the objective is not lower than before; repeat from 2.
+- Two earlier forms of this method were wrong and are recorded so they are not tried again. Updating one model at a time for at most 200 sweeps stops far from the maximum once votes are many (300 matchups of 20 votes: up to 11 rating points off). Re-centring each connected group after each sweep cures that case but not two well-voted sets of models joined by a single matchup (13 points off). Newton's method reaches the maximum in 4 to 12 rounds on every case measured, including those two, a 2,000-to-0 sweep and 3,000 matchups among 12 models, and gives exactly the small-case numbers pinned below.
 - The shown rating is `round(1500 + 400 * theta / math.log(10))`, for every model in the fit; `Standing.rating` is that number only when the model has `min_matchups` or more qualifying matchups.
 - Order of `standings`: rated models by rating, highest first; then unrated models by `matchups`, most first; ties by `editor_id`. A model that appears only in results that do not qualify is listed last with `matchups == 0` and zeros.
 
