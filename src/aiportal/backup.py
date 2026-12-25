@@ -28,10 +28,17 @@ def _problem(copy: sqlite3.Connection, version: int) -> str | None:
     """Why the copy cannot be trusted, or None."""
     found = [row[0] for row in copy.execute("PRAGMA integrity_check")]
     if found != ["ok"]:
-        return "; ".join(found)
+        # SQLite's report may run over several lines; the error is one.
+        return "; ".join(line for row in found for line in row.splitlines())
     copied = copy.execute("PRAGMA user_version").fetchone()[0]
     if copied != version:
         return f"it has schema version {copied}, the database has {version}"
+    # `integrity_check` can pass a file cut short in its last page.
+    pages = copy.execute("PRAGMA page_count").fetchone()[0]
+    size = copy.execute("PRAGMA page_size").fetchone()[0]
+    length = os.stat(copy.execute("PRAGMA database_list").fetchone()[2]).st_size
+    if length != pages * size:
+        return f"it is {length} bytes long, its {pages} pages of {size} make {pages * size}"
     return None
 
 
@@ -66,8 +73,12 @@ def _copy(source: sqlite3.Connection, partial: Path, version: int) -> None:
         if mode != "delete":
             raise BackupError(f"the copy stays in journal mode {mode}")
     # A new connection: the one that wrote the copy answers from its memory, and passes a damaged file.
-    with closing(sqlite3.connect(f"{partial.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)) as copy:
-        problem = _problem(copy, version)
+    try:
+        with closing(sqlite3.connect(f"{partial.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)) as copy:
+            problem = _problem(copy, version)
+    except sqlite3.Error as error:
+        # Said of the copy: SQLite's own words would read as if the database were damaged.
+        raise BackupError(f"the copy failed the check: {error}") from error
     if problem is not None:
         raise BackupError(f"the copy failed the check: {problem}")
 

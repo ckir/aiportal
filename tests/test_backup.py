@@ -102,10 +102,62 @@ def test_a_damaged_copy_is_refused(source, folder, monkeypatch):
 
     monkeypatch.setattr(backup, "_problem", damage_then_check)
 
-    with pytest.raises(backup.BackupError):
+    # SQLite raises here, and its words alone would read as if the database itself were damaged.
+    with pytest.raises(backup.BackupError, match="^the copy failed the check: "):
         backup.run(source, folder, NOW + timedelta(days=14))
 
     assert len(before) == 14 and names(folder) == before
+
+
+def test_what_the_check_reports_is_believed(source, folder, monkeypatch):
+    check = backup._problem
+    reported = []
+
+    def damage_then_check(copy, version):
+        [partial] = folder.glob("*.partial")
+        with closing(open_db_readonly(source)) as db:
+            page = db.execute("SELECT rootpage FROM sqlite_master WHERE name = 'matchup_edition_kind'").fetchone()[0]
+            size = db.execute("PRAGMA page_size").fetchone()[0]
+        with partial.open("r+b") as file:
+            file.seek((page - 1) * size)
+            assert file.read(1) == b"\x0a"  # a leaf page of an index
+            # The page's header after its type: with the type gone too, SQLite raises and reports nothing.
+            file.seek((page - 1) * size + 1)
+            file.write(bytes(7))
+        reported.extend(row[0] for row in copy.execute("PRAGMA integrity_check"))
+        return check(copy, version)
+
+    monkeypatch.setattr(backup, "_problem", damage_then_check)
+
+    with pytest.raises(backup.BackupError) as refused:
+        backup.run(source, folder, NOW)
+
+    assert reported != ["ok"] and any("\n" in row for row in reported)
+    assert str(refused.value).startswith("the copy failed the check: ")
+    assert len(str(refused.value).splitlines()) == 1
+    assert names(folder) == []
+
+
+def test_a_copy_cut_short_is_refused(source, folder, monkeypatch):
+    # A long text, stored last: the file then ends in a page of text, which the integrity check passes cut short.
+    with closing(open_db(source)) as db:
+        db.execute("UPDATE matchup SET instructions = ?", ("α" * 9000,))
+    check = backup._problem
+    reported = []
+
+    def cut_then_check(copy, version):
+        [partial] = folder.glob("*.partial")
+        os.truncate(partial, partial.stat().st_size - 100)
+        reported.extend(row[0] for row in copy.execute("PRAGMA integrity_check"))
+        return check(copy, version)
+
+    monkeypatch.setattr(backup, "_problem", cut_then_check)
+
+    with pytest.raises(backup.BackupError, match="^the copy failed the check: .* bytes long"):
+        backup.run(source, folder, NOW)
+
+    assert reported == ["ok"]
+    assert names(folder) == []
 
 
 def test_a_copy_of_another_version_is_refused(source, folder):
