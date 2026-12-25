@@ -24,6 +24,7 @@ from flask import (
     url_for,
 )
 from werkzeug.exceptions import HTTPException
+from werkzeug.routing import IntegerConverter
 
 from aiportal.db import DatabaseError, open_db_frontdesk
 from aiportal.frontdesk import feed
@@ -35,6 +36,7 @@ from aiportal.frontdesk.interview_store import (
     interviews_of,
     list_interviews,
     load_interview,
+    stored_names,
 )
 from aiportal.frontdesk.rating import Standing, standings
 from aiportal.frontdesk.server import printable
@@ -76,6 +78,8 @@ _HTTP_MESSAGES = {
 }
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"})
 _LONGEST_ERROR_TEXT = 300  # characters of a database's or a file's own error
+# Control characters but for tab, newline and carriage return.
+_CONTROLS = dict.fromkeys((*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0x7F, 0xA0)))
 
 
 class RateLimiter:
@@ -100,6 +104,15 @@ class RateLimiter:
                 return False
             calls.append(now)
             return True
+
+
+class _AsciiInteger(IntegerConverter):
+    regex = "[0-9]+"  # Werkzeug's own also takes the digits of other scripts
+
+
+def _without_controls(value: object) -> object:
+    """Applied to everything a template prints. `translate` keeps escaped text marked as escaped."""
+    return value.translate(_CONTROLS) if isinstance(value, str) else value
 
 
 @dataclass(frozen=True)
@@ -144,13 +157,14 @@ def _in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], N
     return [entries[entry_id] for entry_id in order]
 
 
-def _columns(view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster) -> list[_Column]:
+def _columns(view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster,
+             stored: dict[str, str]) -> list[_Column]:
     authors, shares = _visible(view, now)
     total = sum(entry.votes for entry in view.entries)
     chosen = None if view.reaction is None else view.reaction.entry_id
     return [
         _Column(
-            heading=display_name(roster, entry.editor_id) if authors else f"Editor {position}",
+            heading=display_name(roster, entry.editor_id, stored) if authors else f"Editor {position}",
             link=url_for("profile", editor_id=entry.editor_id) if authors else None,
             text=entry.text,
             share=f"{entry.votes} of {total} counted votes" if shares else None,
@@ -231,6 +245,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
                clock: Callable[[], datetime],
                shuffle: Callable[[list[int]], None] = random.shuffle) -> Flask:
     app = Flask(__name__)
+    app.url_map.converters["int"] = _AsciiInteger  # before the routes that use it
+    app.jinja_env.finalize = _without_controls
     app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.add_template_filter(_paragraphs, "paragraphs")
@@ -312,13 +328,14 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         closed = [view for view in views if _visible(view, now)[1]]
         closed.sort(key=lambda view: view.voting_closes_at, reverse=True)
         latest = next(iter(list_interviews(database(), 1)), None)
+        stored = stored_names(database())
         return _page(
             "home.html",
             published=bool(views) or latest is not None,
             latest=latest,
             open_matchups=[(view, _time_left(view, now)) for view in views if not _visible(view, now)[1]],
             recent=[
-                (view, [display_name(roster, entry.editor_id) for entry in view.entries])
+                (view, [display_name(roster, entry.editor_id, stored) for entry in view.entries])
                 for view in closed[:_RECENT_RESULTS]
             ],
         )
@@ -333,7 +350,9 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def models():
         now = clock()
         table = _standings(list_matchups(database()), now, config)
-        return _page("models.html", rows=[(standing, display_name(roster, standing.editor_id)) for standing in table])
+        stored = stored_names(database())
+        rows = [(standing, display_name(roster, standing.editor_id, stored)) for standing in table]
+        return _page("models.html", rows=rows)
 
     @app.get("/models/<editor_id>")
     def profile(editor_id: str):
@@ -341,8 +360,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         views = list_matchups(database())
         editor = roster.get(editor_id)
         lines = interviews_of(database(), editor_id)
-        if (editor is None and not lines
-                and not any(entry.editor_id == editor_id for view in views for entry in view.entries)):
+        entries = closed_entries_of(database(), editor_id, now)
+        if editor is None and not entries and not lines:
             abort(404)
         newest = lines[0] if lines else None
         standing = next(
@@ -351,12 +370,12 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         )
         return _page(
             "model.html",
-            name=newest.display_name if editor is None and newest else display_name(roster, editor_id),
+            name=display_name(roster, editor_id, stored_names(database())),
             editor=editor or newest,  # both carry a maker and a family
             interviews=lines,
             standing=standing,
             reliability=attempts_by_editor(database(), now).get(editor_id),
-            entries=closed_entries_of(database(), editor_id, now),
+            entries=entries,
         )
 
     @app.get("/about")
@@ -393,6 +412,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def rss():
         now = clock()
         document = feed.build(list_matchups(database()), config=config, roster=roster, now=now,
+                              stored=stored_names(database()),
                               interviews=list_interviews(database(), feed.INTERVIEWS))
         headers = {"Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "no-store"}
         return document, headers
@@ -418,7 +438,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             "matchup.html",
             view=view,
             date=view.published_at.date().isoformat(),
-            columns=_columns(view, entries, now, roster),
+            columns=_columns(view, entries, now, roster, stored_names(database())),
             token=token,
             time_left=_time_left(view, now) if open_to_reader else None,
             unavailable=_UNAVAILABLE if open_to_reader and token is None else None,

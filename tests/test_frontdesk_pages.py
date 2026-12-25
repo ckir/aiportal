@@ -4,7 +4,7 @@ from datetime import timedelta
 from email.utils import format_datetime
 
 import pytest
-from frontdesk_data import T0, add_matchup, add_votes
+from frontdesk_data import T0, add_interview, add_matchup, add_votes
 from test_frontdesk_matchup import (
     BANNER,
     CONFIG,
@@ -321,3 +321,30 @@ def test_a_missing_database_says_the_records_cannot_be_read(app, db, path):
     assert response.status_code == 503
     assert "The site cannot read its records right now." in text_of(response)
 
+
+
+def test_a_departed_model_has_a_profile_once_a_matchup_has_closed(app, db, clock):
+    add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
+    assert browser().get("/models/old-1").status_code == 404
+    clock.now = T0 + timedelta(hours=24)
+    assert browser().get("/models/old-1").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/", "/models", "/models/old-1", "/matchup/1", "/feed.xml"])
+def test_a_departed_model_goes_by_its_stored_name(app, db, clock, path):
+    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"), texts=["One.", "Two.", "Three."])
+    add_votes(db, m, {"old-1": 5})
+    add_interview(db, editor_id="old-1", display_name="Older Name")
+    add_interview(db, editor_id="old-1", display_name="Old One", group_id="g2", published_at=T0 + timedelta(days=1))
+    add_interview(db, editor_id="old-1", display_name="Hidden", group_id="g3", published_at=T0 + timedelta(days=2),
+                  withdrawn=True)   # one published interview per model and group: a unique index
+    clock.now = T0 + timedelta(days=3)
+    text = text_of(browser().get(path))
+    assert "Old One" in text and "Hidden" not in text
+    assert "old-1" not in text.replace("/models/old-1", "")   # today: "old-1, Alpha One" at home, "Written by old-1" in the feed
+
+
+def test_a_departed_model_without_an_interview_goes_by_its_id(app, db, clock):
+    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
+    clock.now = T0 + timedelta(hours=24)
+    assert ">old-1</a>" in text_of(browser().get(f"/matchup/{m}"))
