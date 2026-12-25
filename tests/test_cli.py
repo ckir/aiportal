@@ -1,10 +1,12 @@
 import fcntl
 import json
+import logging
 import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
+import flask
 import pytest
 from conftest import FROZEN_ENV, KEY
 from test_db import version_1_file
@@ -13,6 +15,19 @@ from aiportal import cli
 from aiportal.db import open_db, to_db
 from aiportal.gateway import GatewayClient
 from aiportal.settings import load_settings
+
+
+FRONTDESK_TOML = """\
+host = "127.0.0.1"
+port = 31420
+site_url = "http://127.0.0.1:31420"
+min_votes_per_matchup = 5
+min_matchups_for_rating = 3
+rating_prior = 1.0
+reactions_per_minute = 10
+form_token_hours = 12
+cookie_secure = false
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -499,3 +514,67 @@ def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
     assert captured.err == ""
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+@pytest.fixture
+def frontdesk_files(monkeypatch, tmp_path):
+    """The front desk's settings and secret under tmp_path, never the owner's; returns the secret's path."""
+    settings = tmp_path / "frontdesk.toml"
+    settings.write_text(FRONTDESK_TOML, encoding="utf-8")
+    secret = tmp_path / "config" / "cookie.secret"
+    monkeypatch.setenv("AIPORTAL_FRONTDESK_FILE", str(settings))
+    monkeypatch.setenv("AIPORTAL_COOKIE_SECRET_FILE", str(secret))
+    return secret
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """What `Flask.run` was asked to do; nothing is served."""
+    calls = []
+    monkeypatch.setattr(flask.Flask, "run", lambda self, **options: calls.append(options))
+    logger = logging.getLogger("werkzeug")
+    level = logger.level
+    yield calls
+    logger.setLevel(level)
+
+
+def test_frontdesk_refuses_a_missing_database(frontdesk_files, server, capsys):
+    assert cli.main(["frontdesk"]) == 1
+    captured = capsys.readouterr()
+    assert "does not exist" in captured.err and "Traceback" not in captured.err
+    assert not frontdesk_files.exists() and server == []
+    assert not load_settings().db_file.exists()
+
+
+def test_frontdesk_starts_the_server(frontdesk_files, server, capsys):
+    open_db(load_settings().db_file).close()
+    assert cli.main(["frontdesk"]) == 0
+    assert server == [{"host": "127.0.0.1", "port": 31420, "threaded": True, "debug": False}]
+    assert capsys.readouterr().out == "front desk at http://127.0.0.1:31420\n"
+    assert frontdesk_files.stat().st_mode & 0o777 == 0o600
+    assert logging.getLogger("werkzeug").level == logging.ERROR
+
+
+def test_frontdesk_reports_a_database_it_cannot_reach(frontdesk_files, server, monkeypatch, capsys, tmp_path):
+    (tmp_path / "plain").write_text("a file, not a directory", encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "plain" / "a.db"))
+    assert cli.main(["frontdesk"]) == 1
+    error = capsys.readouterr().err
+    assert error.startswith("cannot use ") and "Traceback" not in error
+    assert not frontdesk_files.exists() and server == []
+
+
+def test_frontdesk_reports_a_secret_it_cannot_create(frontdesk_files, server, monkeypatch, capsys, tmp_path):
+    open_db(load_settings().db_file).close()
+    (tmp_path / "plain").write_text("a file, not a directory", encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_COOKIE_SECRET_FILE", str(tmp_path / "plain" / "cookie.secret"))
+    assert cli.main(["frontdesk"]) == 1
+    assert "cannot create cookie secret file" in capsys.readouterr().err and server == []
+
+
+def test_frontdesk_reports_a_site_url_that_is_no_origin(frontdesk_files, server, capsys, tmp_path):
+    (tmp_path / "frontdesk.toml").write_text(
+        FRONTDESK_TOML.replace('31420"', '31420/"'), encoding="utf-8"
+    )
+    assert cli.main(["frontdesk"]) == 1
+    assert "site_url" in capsys.readouterr().err and server == []

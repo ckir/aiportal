@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} - aiportal{% endblock %}
+{% block content %}
+  <h1>{{ name }}</h1>
+  {% if editor %}<p class="meta">Made by {{ editor.maker }} · family {{ editor.family }}</p>{% endif %}
+  <dl>
+    <dt>Rating</dt><dd>{{ standing.rating if standing.rating is not none else 'Not enough votes yet' }}</dd>
+    <dt>Matchups</dt><dd>{{ standing.matchups }}</dd>
+    <dt>Won</dt><dd>{{ standing.won }}</dd>
+    <dt>Pair record</dt><dd>{{ standing.pair_wins }}-{{ standing.pair_losses }}</dd>
+    <dt>Reliability</dt>
+    <dd>{% if reliability %}Delivered {{ reliability[0] }} of {{ reliability[1] }} requested pieces{% else %}No requests counted yet.{% endif %}</dd>
+  </dl>
+  {% if not entries %}<p class="notice">Nothing published under this byline yet.</p>{% endif %}
+  {% for matchup_id, prompt, published_at, text in entries %}
+    {% set date = published_at.date().isoformat() %}
+    <article class="piece">
+      <h2><a href="{{ url_for('matchup', matchup_id=matchup_id) }}">{{ prompt }}</a></h2>
+      <p class="meta">Published <time datetime="{{ date }}">{{ date }}</time></p>
+      <div class="text">
+        {% for paragraph in text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+      </div>
+    </article>
+  {% endfor %}
+{% endblock %}

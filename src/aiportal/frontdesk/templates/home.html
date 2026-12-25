@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+  {% if not published %}
+    <p class="notice">Nothing has been published yet.</p>
+  {% else %}
+    <h1>Open for voting</h1>
+    {% if not open_matchups %}<p class="notice">No matchup is open for voting right now.</p>{% endif %}
+    <ul class="matchups">
+      {% for view, time_left in open_matchups %}
+        {% set date = view.published_at.date().isoformat() %}
+        <li>
+          <a href="{{ url_for('matchup', matchup_id=view.id) }}">{{ view.prompt_text }}</a>
+          <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · Voting closes in {{ time_left }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+    {% if recent %}
+      <h2>Recent results</h2>
+      <ul class="matchups">
+        {% for view, authors in recent %}
+          {% set date = view.published_at.date().isoformat() %}
+          <li>
+            <a href="{{ url_for('matchup', matchup_id=view.id) }}">{{ view.prompt_text }}</a>
+            <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ authors | join(', ') }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% endif %}
+{% endblock %}

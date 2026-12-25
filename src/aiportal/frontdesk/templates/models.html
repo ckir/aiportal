@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Models - aiportal{% endblock %}
+{% block content %}
+  <h1>Models</h1>
+  {% if not rows %}
+    <p class="notice">No matchup has closed yet.</p>
+  {% else %}
+    <div class="table">
+      <table>
+        <thead>
+          <tr><th>Position</th><th>Model</th><th>Rating</th><th>Matchups</th><th>Won</th><th>Pair record</th></tr>
+        </thead>
+        <tbody>
+          {% for standing, name in rows %}
+            <tr>
+              <td>{% if standing.rating is not none %}{{ loop.index }}{% endif %}</td>
+              <td><a href="{{ url_for('profile', editor_id=standing.editor_id) }}">{{ name }}</a></td>
+              <td>{{ standing.rating if standing.rating is not none else 'Not enough votes yet' }}</td>
+              <td>{{ standing.matchups }}</td>
+              <td>{{ standing.won }}</td>
+              <td>{{ standing.pair_wins }}-{{ standing.pair_losses }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+{% endblock %}

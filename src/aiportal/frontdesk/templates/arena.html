@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Arena - aiportal{% endblock %}
+{% block content %}
+  <h1>Arena</h1>
+  {% if not matchups %}<p class="notice">Nothing has been published yet.</p>{% endif %}
+  <ul class="matchups">
+    {% for view, closed in matchups %}
+      {% set date = view.published_at.date().isoformat() %}
+      <li>
+        <a href="{{ url_for('matchup', matchup_id=view.id) }}">{{ view.prompt_text }}</a>
+        <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ 'closed' if closed else 'open' }}</span>
+      </li>
+    {% endfor %}
+  </ul>
+{% endblock %}

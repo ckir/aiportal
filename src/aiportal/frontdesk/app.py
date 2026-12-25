@@ -15,15 +15,27 @@ from flask import Flask, abort, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
 from aiportal.db import DatabaseError, open_db_frontdesk
+from aiportal.frontdesk import feed
 from aiportal.frontdesk.config import FrontDeskConfig
+from aiportal.frontdesk.feed import display_name
 from aiportal.frontdesk.identity import FormToken, Signer, new_reader_id, range_digest
-from aiportal.frontdesk.store import EntryView, MatchupView, load_matchup, record_reaction
+from aiportal.frontdesk.rating import Standing, standings
+from aiportal.frontdesk.store import (
+    EntryView,
+    MatchupView,
+    attempts_by_editor,
+    closed_entries_of,
+    list_matchups,
+    load_matchup,
+    record_reaction,
+)
 from aiportal.roster import Roster
 
 _COOKIE = "aiportal_reader"
 _COOKIE_SECONDS = 365 * 24 * 60 * 60
 _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
 _WINDOW = timedelta(seconds=60)
+_RECENT_RESULTS = 10
 _LARGEST_REQUEST = 16 * 1024  # bytes; a vote's form is a few hundred
 _HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';"
@@ -68,11 +80,6 @@ class RateLimiter:
                 return False
             calls.append(now)
             return True
-
-
-def display_name(roster: Roster, editor_id: str) -> str:
-    editor = roster.get(editor_id)
-    return editor_id if editor is None else editor.display_name
 
 
 @dataclass(frozen=True)
@@ -150,6 +157,22 @@ def _time_left(view: MatchupView, now: datetime) -> str:
     return f"{minutes // 60}h {minutes % 60}m"
 
 
+def _standings(views: list[MatchupView], now: datetime, config: FrontDeskConfig) -> list[Standing]:
+    """From the closed matchups only: an open one moves nothing."""
+    results = [{entry.editor_id: entry.votes for entry in view.entries} for view in views if _visible(view, now)[1]]
+    return standings(
+        results,
+        min_votes=config.min_votes_per_matchup,
+        min_matchups=config.min_matchups_for_rating,
+        prior=config.rating_prior,
+    )
+
+
+def _page(template: str, **values):
+    # What a page shows changes when voting closes.
+    return render_template(template, **values), {"Cache-Control": "no-store"}
+
+
 def _message(status: int, message: str, matchup_id: int | None = None):
     page = render_template("message.html", message=message, matchup_id=matchup_id)
     return page, status, {"Cache-Control": "no-store"}
@@ -217,6 +240,65 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def file_system_failed(error):
         # The database's file can fail as a file (an unsearchable directory); other files are not it.
         return database_failed(error) if g.get("used_database") else failed(error)
+
+    @app.get("/")
+    def home():
+        now = clock()
+        views = list_matchups(database())
+        closed = [view for view in views if _visible(view, now)[1]]
+        closed.sort(key=lambda view: view.voting_closes_at, reverse=True)
+        return _page(
+            "home.html",
+            published=bool(views),
+            open_matchups=[(view, _time_left(view, now)) for view in views if not _visible(view, now)[1]],
+            recent=[
+                (view, [display_name(roster, entry.editor_id) for entry in view.entries])
+                for view in closed[:_RECENT_RESULTS]
+            ],
+        )
+
+    @app.get("/arena")
+    def arena():
+        now = clock()
+        views = list_matchups(database())
+        return _page("arena.html", matchups=[(view, _visible(view, now)[1]) for view in views])
+
+    @app.get("/models")
+    def models():
+        now = clock()
+        table = _standings(list_matchups(database()), now, config)
+        return _page("models.html", rows=[(standing, display_name(roster, standing.editor_id)) for standing in table])
+
+    @app.get("/models/<editor_id>")
+    def profile(editor_id: str):
+        now = clock()
+        views = list_matchups(database())
+        editor = roster.get(editor_id)
+        if editor is None and not any(entry.editor_id == editor_id for view in views for entry in view.entries):
+            abort(404)
+        standing = next(
+            (standing for standing in _standings(views, now, config) if standing.editor_id == editor_id),
+            Standing(editor_id, None, 0, 0, 0, 0),
+        )
+        return _page(
+            "model.html",
+            name=display_name(roster, editor_id),
+            editor=editor,
+            standing=standing,
+            reliability=attempts_by_editor(database(), now).get(editor_id),
+            entries=closed_entries_of(database(), editor_id, now),
+        )
+
+    @app.get("/about")
+    def about():
+        return _page("about.html", config=config)
+
+    @app.get("/feed.xml")
+    def rss():
+        now = clock()
+        document = feed.build(list_matchups(database()), config=config, roster=roster, now=now)
+        headers = {"Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "no-store"}
+        return document, headers
 
     @app.get("/matchup/<int:matchup_id>")
     def matchup(matchup_id: int):

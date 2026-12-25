@@ -13,13 +13,13 @@ unattended every day and judged by readers, is something an AI enthusiast enjoys
 
 ## Status
 
-Under construction. Nothing a reader can see exists yet.
+Under construction. Nothing is public yet: the site runs on the owner's machine only.
 
 | Plan | What it builds | State |
 |---|---|---|
 | S0 | The gateway client, the roster, the plain-code checks, an availability poll | done |
-| N1 | The newsroom for prompt matchups | built and tested against a stand-in gateway; not yet run against the real one |
-| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | not started |
+| N1 | The newsroom for prompt matchups | running |
+| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | built and tested; not yet tried on a copy of the newsroom's database |
 | N2 | The news path: sources, articles with links, a second model's check | not started |
 | D | Deployment on the owner's machine | not started |
 
@@ -79,6 +79,8 @@ file only and is never printed or logged.
 | `uv run aiportal poll-report` | summarises what the poll has recorded |
 | `uv run aiportal newsroom-run` | one firing of the newsroom |
 | `uv run aiportal newsroom-status` | says what the newsroom has done; calls no model |
+| `uv run aiportal db-upgrade` | moves the database to the schema version of this code |
+| `uv run aiportal frontdesk` | serves the site on this machine |
 
 Settings, each an environment variable with a default:
 
@@ -91,10 +93,17 @@ Settings, each an environment variable with a default:
 | `AIPORTAL_ROSTER_FILE` | `config/roster.toml` |
 | `AIPORTAL_NEWSROOM_FILE` | `config/newsroom.toml` |
 | `AIPORTAL_PROMPTS_FILE` | `config/prompts.toml` |
+| `AIPORTAL_FRONTDESK_FILE` | `config/frontdesk.toml` |
+| `AIPORTAL_COOKIE_SECRET_FILE` | `~/.config/aiportal/cookie.secret` |
 
 The newsroom's own settings (the owner's time zone, the hour an edition may start, the deadline,
 the length of an answer, the call cap, the editor-in-chief candidates) are in
 `config/newsroom.toml`.
+
+The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
+machine only until plan D. Open it as `http://127.0.0.1:31420`, not as `localhost`, which may use
+IPv6, where voting is refused. It refuses a database that the newsroom has not yet moved to
+schema version 2.
 
 The timer files in `ops/dev/` are for development on one machine. They run a frozen checkout
 under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a
@@ -105,8 +114,10 @@ running timer.
 | Path | Holds |
 |---|---|
 | `src/aiportal/` | the code |
+| `src/aiportal/frontdesk/` | the web application: pages, votes, ranking, feed |
 | `tests/` | the tests |
 | `config/` | the roster, the prompt bank, the newsroom's settings |
+| `config/frontdesk.toml` | the front desk's settings |
 | `ops/dev/` | development timer files |
 | `docs/superpowers/specs/` | the design |
 | `docs/superpowers/plans/` | the build plans |

@@ -105,3 +105,17 @@ button {
 }
 
 button.skip { background: transparent; color: var(--accent); }
+
+.matchups { padding: 0; list-style: none; }
+.matchups li { padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
+.matchups .meta { display: block; }
+
+.table { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; overflow-wrap: normal; }
+th, td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); text-align: left; }
+
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+
+.piece { margin: 1rem 0; }

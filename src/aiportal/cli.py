@@ -3,6 +3,7 @@
 import argparse
 import fcntl
 import json
+import logging
 import os
 import sqlite3
 import subprocess
@@ -13,7 +14,10 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_readonly, to_db
+from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_frontdesk, open_db_readonly, to_db
+from aiportal.frontdesk.app import create_app
+from aiportal.frontdesk.config import load_frontdesk_config
+from aiportal.frontdesk.identity import load_or_create_secret
 from aiportal.gateway import GatewayClient, GatewayUnreachable
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
@@ -180,6 +184,28 @@ def _db_upgrade() -> int:
     return 0
 
 
+def _frontdesk() -> int:
+    settings = load_settings()
+    roster = load_roster(settings.roster_file)
+    config = load_frontdesk_config(settings.frontdesk_file)
+    try:
+        open_db_frontdesk(settings.db_file).close()  # a missing or old file ends the command here
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    app = create_app(
+        db_file=settings.db_file,
+        config=config,
+        roster=roster,
+        secret=load_or_create_secret(settings.cookie_secret_file),
+        clock=_now,
+    )
+    print(f"front desk at http://{config.host}:{config.port}", flush=True)
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)  # its request log prints each reader's address
+    # Not left to FLASK_DEBUG: the debugger would run whatever code a page's visitor typed.
+    app.run(host=config.host, port=config.port, threaded=True, debug=False)
+    return 0
+
+
 def _counts(values: list[str]) -> str:
     return ", ".join(f"{value}={number}" for value, number in sorted(Counter(values).items())) or "none"
 
@@ -311,6 +337,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("newsroom-run", help="run one firing of the newsroom")
     commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
     commands.add_parser("db-upgrade", help="move the database to this program's schema version")
+    commands.add_parser("frontdesk", help="serve the site on this machine")
     args = parser.parse_args(argv)
     try:
         if args.command == "poll-once":
@@ -323,6 +350,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _newsroom_status()
         if args.command == "db-upgrade":
             return _db_upgrade()
+        if args.command == "frontdesk":
+            return _frontdesk()
         settings = load_settings()
         roster = load_roster(settings.roster_file)
         if args.command == "models":
