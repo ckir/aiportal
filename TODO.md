@@ -150,3 +150,16 @@ Stale statements found while preparing plan N2:
 - [ ] `config/trial_sources.toml` calls the planted "212 members of the research staff" false by
   omission; the saved source says 94 researchers answered, so that plant is contradicted, not
   omitted. S0's result for that source measures a contradicted figure.
+
+## From building plan I1 (interviews, newsroom side), 2026-12-25
+
+- [ ] `uv run ruff check .` reports 96 findings on the tree as of `270d67c` (70 of them in
+  `tests/test_frontdesk_pages.py`; ruff 0.17.8 from `PATH`, no ruff section in `pyproject.toml`).
+  The gate in use is "no new finding in the files a task touches"; "All checks passed!" is not
+  reachable until these are cleared or a ruff configuration is added.
+- [ ] The `rtk` output filter condenses `uv run ruff check` to rule counts per file, without line
+  numbers; a before-and-after comparison needs `rtk bypass` or `--output-format concise`.
+- [ ] The refusal wait is tested only with the default of 60 minutes, so a hardcoded 60 in place of
+  `interview_refusal_wait_minutes` would pass (`src/aiportal/interview.py`, `_ask`).
+- [ ] `printable()` in `src/aiportal/interview_admin.py` is tested on answer and suggestion text
+  only, not on a display name, maker, group title or question.
