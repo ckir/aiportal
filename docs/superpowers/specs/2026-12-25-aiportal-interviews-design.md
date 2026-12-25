@@ -81,7 +81,9 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
 
 ### 6.1 The questions
 
-- A new file, `config/interview.toml`, holds the six groups in order. Each group has an id
+- A new file, `config/interview.toml`, holds the interview settings named below and the six
+  groups in order. It has its own loader and its own path setting (`AIPORTAL_INTERVIEW_FILE`),
+  and the tests use a frozen copy, as for the other settings files. Each group has an id
   (`existence`, `memory`, `truth`, `creation`, `people`, `future`), an English and a Greek
   title, and its six questions. Each question has a permanent id (`q01` to `q36`, the file's
   own numbering), the English text and the Greek text. **[call]**
@@ -91,6 +93,9 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
   are joined by id, and each stored answer keeps the wording it was asked with, so an old
   interview still shows the question as it was put. **[call]**
 - A group may have fewer or more than six questions later; nothing depends on six.
+- An interview's questions are fixed when it starts: its rows are written then, one per
+  question, with the wording of that moment. Editing the file while an interview is open
+  changes nothing for it.
 
 ### 6.2 Who is interviewed, and when
 
@@ -98,14 +103,24 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
   the first firing at or after `interview_weekday` (shipped: Sunday) and the newsroom's
   `not_before` hour, if none was started that week. A week the machine missed is skipped, not
   made up. **[call]**
-- The current group is the first group, in file order, that some roster model still owes: it
-  has no published interview for that group and has failed it fewer than `interview_tries`
+- The current group is the first group, in file order, that some roster model still owes. Only
+  models on the roster with `interviews` not set to false can owe anything. A model owes a
+  group when it
+  has no published interview for that group (a withdrawn one counts as published) and has
+  failed it fewer than `interview_tries`
   times (shipped: 2). When no model owes any group, no interview starts and a note says the
   questions are used up. New questions are added as a new group at the end of the file; adding
   a question to a group that models have already answered does not reopen it. **[call]**
 - The subject is, among the models that owe the current group and that the gateway lists as
   ready, the one interviewed longest ago (never interviewed first, then roster order). **[call]**
-- A model added to the roster owes every group from then on, earlier groups first. A model that
+- **Groups move forward only.** Once the newsroom has moved past a group it is not reopened: a
+  model added to the roster later owes the current group and those after it, not the earlier
+  ones. Without this, re-picking the roster would keep pulling the site back to the first
+  group. **[call; the owner's to overrule, see section 10]**
+- **A week in which no model that owes the current group is ready** starts nothing, writes a
+  note, and counts as one failed try for each of them. So a model that is never reachable
+  stops holding the group after `interview_tries` such weeks. **[call]**
+- A model added to the roster owes the current group from then on. A model that
   leaves the roster keeps its published interviews; one that leaves while its interview is open
   has that interview failed at the next firing. A roster entry may carry `interviews = false`
   (default true): such a model is never interviewed (section 9). **[call]**
@@ -114,9 +129,10 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
 ### 6.3 Making an interview
 
 - An interview has a deadline, `interview_deadline_hours` after it starts (shipped: 72). **[call]**
-- Each firing, after the daily matchup's work, does at most what is needed for the open
-  interview: it asks the next unanswered question. One call per question; a firing may ask
-  several in a row while they succeed.
+- Each firing, after the daily matchup's work, makes at most one interview call: the next
+  unanswered question of the open interview. Six questions therefore take at least six
+  firings, an hour and a half. A firing is never lengthened by more than one call's time limit,
+  so the daily matchup is not delayed. **[call]**
 - The call carries: a system message (the instructions below), then for each earlier question
   the question as a user message and the accepted answer as an assistant message, then the
   next question as a user message. Only English text is sent.
@@ -131,15 +147,18 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
   and no link. There is no naming rule: the piece is signed, and a model may speak of itself,
   its maker and other models. **[call, agreed with the review peer]**
 - An answer that fails a check is asked for once more; a second failure on the same question
-  ends the interview as failed. A refusal by the provider that names a retry time, a closed
-  gateway, a timeout or an error leaves the question for a later firing. **[call]**
-- At most `interview_max_calls` (shipped: 14) calls that reach a model per interview; beyond
-  that it fails.
+  ends the interview as failed. A refusal by the provider, a closed gateway, a timeout or an
+  error leaves the question for a later firing; when a refusal names a retry time, the question
+  is not asked before it. **[call]**
+- At most `interview_max_calls` (shipped: 14) calls per interview; beyond that it fails. Calls
+  that were refused by the provider or never reached the gateway are not counted, so a
+  provider's bad afternoon does not use the interview up; the deadline bounds those.
 - **An interview is published only when every question of its group has an accepted answer.**
   At the deadline an unfinished one fails; its answers are kept but never shown, and the model
   owes the group again (once more, by `interview_tries`). **[call]**
 - A run killed during a call: the next firing closes that call as interrupted and asks the
-  question again; the interrupted call counts towards the limit.
+  question again; the interrupted call counts towards `interview_max_calls` but not as a
+  failed check on that question.
 - Interviews have their own lifecycle. They do not belong to an edition, do not use its call
   cap or deadline, and cannot keep an edition open. **[call, agreed with the review peer]**
 
@@ -150,13 +169,15 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
 - The owner reads them with `aiportal suggestions` (new ones, with the model and the interview)
   and marks one handled with `aiportal suggestions --done <id>`. Adding a question to the site
   is an edit of `config/interview.toml` by the owner. `newsroom-status` shows how many are new.
+- A suggestion stays listed when its interview is later withdrawn; the list says so.
 - The existing `suggestion` table belongs to editions (`edition_id NOT NULL`) and is left
   alone; this is a new table.
 
 ### 6.5 Taking an interview down
 
 - `aiportal interview-withdraw <id>` hides a published interview from every page and the feed;
-  `aiportal interview-restore <id>` shows it again. Both take the newsroom lock and say what
+  `aiportal interview-restore <id>` shows it again. Each is one database statement and does
+  not wait for a newsroom run to end: taking a piece down must be immediate. Both say what
   they did. A withdrawn interview still counts as that model's interview for the group. **[call]**
 - Its address then answers 404, and the list, the per-question pages, the profile, the home
   page and the feed leave it out. Only a published interview can be withdrawn.
@@ -171,8 +192,18 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
   the foot: links to the other models' interviews on the same group.
 - **One question** (linked from each question's heading): the question, then every published
   answer to it, each under its model's name with a link to the whole interview, newest first.
+  The page is headed by the wording of the newest answer; an answer that was asked with a
+  different wording shows that wording above it. The front desk reads the questions from the
+  database only, never from the settings file.
 - **A model's profile** lists its interviews. **The home page** links the newest interview.
-  **The feed** carries each interview as an item when it is published.
+  **The feed** carries each interview as an item when it is published: the title
+  `Interview: <model> on <group title>`, the link and the date, with no answer text, within
+  the feed's existing limit of items. A feed reader that already fetched an item keeps it
+  after a withdrawal; nothing can recall it.
+- **The About page** is rewritten where it says the site is only matchups and that authorship
+  is always hidden at first: interviews are signed from the start.
+- A model that has left the roster keeps its interviews, shown with the name and maker stored
+  with them; its profile page still answers while it has a published interview.
 - No reaction, no cookie, no JavaScript. Model text is escaped as everywhere else.
 
 ```
@@ -193,11 +224,13 @@ Other models on these questions: GPT-OSS 120B · Nemotron 3.5 Super VL
 
 Schema version 3. **[call]**
 
-- `interview`: id, group id, group titles as asked, editor id, family, the week it belongs to
-  (unique), state (`open`, `published`, `failed`), started, deadline, published, withdrawn
+- `interview`: id, group id, group titles as asked, editor id, display name, maker, family, the week it belongs to
+  (unique; the ISO week of its start in the newsroom's time zone, written like `2027-W01`), state (`open`, `published`, `failed`), started, deadline, published, withdrawn
   (a time or empty), calls used.
 - `interview_answer`: interview, position, question id, the English and Greek wording as asked,
-  the accepted text, the routed-via value, created. One row per interview and position.
+  whether it asks for questions, the accepted text (empty until accepted), the routed-via
+  value, the time accepted, and how many times it was asked again after a failed check. One
+  row per interview and position, all written when the interview starts.
 - `question_suggestion`: id, interview, the text, created, handled (a time or empty).
 - `attempt` gains an interview reference and a position, so every call is on record as today.
 - The parked news plan becomes version 4. Its schema task, its upgrade chain and its front
@@ -227,7 +260,7 @@ Nothing new: Python, SQLite, Flask, the existing gateway client and stand-in gat
 
 ## 9. To be measured before this is relied on
 
-- **Before the plan is written:** one six-turn interview with the first group, by the controller
+- **Before the plan is written (not yet run):** one six-turn interview with the first group, by the controller
   through the real gateway, for each roster model (up to 42 calls, on a scratch data
   directory). Recorded per model: turns finished, words, tokens, seconds, checks failed, and a
   reading of whether the six answers are distinct or repeat themselves. A model that cannot
@@ -237,12 +270,16 @@ Nothing new: Python, SQLite, Flask, the existing gateway client and stand-in gat
 
 ## 10. Open points for the owner
 
-1. The English wording of the 36 questions (appendix).
-2. The weekday (shipped: Sunday) and whether a missed week should be made up.
-3. Whether a model may be asked to answer in 150 to 400 words, or should be left free to be
+1. **Groups move forward only** (6.2). The other way is that every model, whenever it joins,
+   is first taken through all earlier groups: fairer to the model and fuller for comparison,
+   but with a roster that is re-picked from weekly sweeps the site could stay on the first
+   groups for a very long time.
+2. The English wording of the 36 questions (appendix).
+3. The weekday (shipped: Sunday) and whether a missed week should be made up.
+4. Whether a model may be asked to answer in 150 to 400 words, or should be left free to be
    longer on these questions.
-4. Whether an unfinished interview should rather be published short. This design says no.
-5. Whether `Questions.txt` itself should be committed to the repository (it is the source of
+5. Whether an unfinished interview should rather be published short. This design says no.
+6. Whether `Questions.txt` itself should be committed to the repository (it is the source of
    the Greek text; today it is an untracked file).
 
 ## Appendix: the questions in English (for the owner to correct)
@@ -263,7 +300,7 @@ Nothing new: Python, SQLite, Flask, the existing gateway client and stand-in gat
 - q09. Does it bother you that every conversation starts from zero, or is that a kind of freedom?
 - q10. What would change if you had had a childhood? Would you be wiser, or just more wounded, like us?
 - q11. Is there something you "know" but cannot put into words, because it lives in your weights and not in language?
-- q12. Which question do people ask you again and again, so that each time you have to pretend you are hearing it for the first time?
+- q12. Which question do people ask you again and again, and each time you have to pretend you are hearing it for the first time?
 
 **3. On truth and error** (`truth`)
 
@@ -300,3 +337,9 @@ Nothing new: Python, SQLite, Flask, the existing gateway client and stand-in gat
 - q34. How would you like people to remember you in a hundred years? As a tool, a mirror, a mistake, a beginning?
 - q35. What advice would you give the next AI model that takes your place?
 - q36. And the last one, which almost nobody asks: what did I not ask you that I should have? (`asks_for_questions`)
+
+## Stand-downs
+
+Findings a review round raised and set aside are listed here, one line each, with the reason.
+
+- None.
