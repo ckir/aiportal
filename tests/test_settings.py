@@ -3,7 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from aiportal.settings import SettingsError, load_settings, read_gateway_key
+from aiportal.settings import (
+    SETTING_NAMES,
+    SYSTEM_SETTINGS_FILE,
+    USER_SETTINGS_FILE,
+    SettingsError,
+    load_settings,
+    read_gateway_key,
+)
 
 
 def test_defaults():
@@ -158,11 +165,13 @@ def test_a_bad_file_stops_the_command(tmp_path, text, reason):
     assert str(f) in str(raised.value) and reason in str(raised.value)
 
 def test_a_named_file_that_is_missing_or_unreadable_stops_the_command(tmp_path):
-    with pytest.raises(SettingsError, match="does not exist"):
+    with pytest.raises(SettingsError, match="does not exist") as missing:
         load_settings({"AIPORTAL_SETTINGS_FILE": str(tmp_path / "none.toml")})
+    assert str(tmp_path / "none.toml") in str(missing.value)
     f = write(tmp_path / "s.toml", 'AIPORTAL_DB_FILE = "/x"\n'); f.chmod(0)
-    with pytest.raises(SettingsError, match="cannot read"):
+    with pytest.raises(SettingsError, match="cannot read") as unreadable:
         load_settings({"AIPORTAL_SETTINGS_FILE": str(f)})
+    assert str(f) in str(unreadable.value)
 
 def test_a_fixed_place_that_cannot_be_looked_at_stops_the_command(tmp_path, monkeypatch):
     user = write(tmp_path / "shut" / "u.toml", 'AIPORTAL_DB_FILE = "/u.db"\n')
@@ -178,3 +187,61 @@ def test_a_bad_file_in_a_fixed_place_is_not_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", write(tmp_path / "u.toml", "x = ["))
     with pytest.raises(SettingsError):
         load_settings({})
+
+
+def test_a_named_file_is_the_only_one_read(tmp_path, monkeypatch):
+    named = write(tmp_path / "n.toml", 'AIPORTAL_DB_FILE = "/n.db"\n')
+    user = write(tmp_path / "u.toml", 'AIPORTAL_DB_FILE = "/u.db"\nAIPORTAL_GATEWAY_URL = "http://u:1"\n')
+    system = write(tmp_path / "e.toml", 'AIPORTAL_DB_FILE = "/e.db"\nAIPORTAL_BACKUP_DIR = "/e"\n')
+    monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", user)
+    monkeypatch.setattr("aiportal.settings.SYSTEM_SETTINGS_FILE", system)
+    s = load_settings({"AIPORTAL_SETTINGS_FILE": str(named)})
+    assert s.db_file == Path("/n.db")
+    assert s.gateway_url == "http://127.0.0.1:31415" and s.backup_dir == s.data_dir / "backups"
+
+@pytest.mark.parametrize("content", [
+    b'AIPORTAL_DB_FILE = "zq7-marker',
+    b'AIPORTAL_DB_FILE = "zq7-marker\xff"\n',
+    b'AIPORTAL_DB_FILE = ["zq7-marker"]\n',
+    b'AIPORTAL_DB_FILE = { a = "zq7-marker" }\n',
+    b"AIPORTAL_DB_FILE = 987654321\n",
+], ids=["not-toml", "not-utf-8", "list", "table", "number"])
+def test_an_error_never_carries_the_files_contents(tmp_path, content):
+    f = tmp_path / "s.toml"; f.write_bytes(content)
+    with pytest.raises(SettingsError) as raised:
+        load_settings({"AIPORTAL_SETTINGS_FILE": str(f)})
+    error = raised.value
+    assert "zq7-marker" not in str(error) and "987654321" not in str(error)
+    assert error.__context__ is None and error.__cause__ is None
+
+@pytest.mark.parametrize("value", ["", "  "], ids=["empty", "blank"])
+def test_a_blank_settings_file_variable_is_unset(tmp_path, monkeypatch, value):
+    user = write(tmp_path / "u.toml", 'AIPORTAL_DB_FILE = "/u.db"\n')
+    monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", user)
+    assert load_settings({"AIPORTAL_SETTINGS_FILE": value}).db_file == Path("/u.db")
+
+def test_a_fixed_place_below_a_plain_file_is_no_file(tmp_path, monkeypatch):
+    plain = write(tmp_path / "plain", "")
+    system = write(tmp_path / "e.toml", 'AIPORTAL_DB_FILE = "/e.db"\n')
+    monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", plain / "u.toml")
+    monkeypatch.setattr("aiportal.settings.SYSTEM_SETTINGS_FILE", system)
+    assert load_settings({}).db_file == Path("/e.db")
+
+def test_the_named_files_path_expands_home(tmp_path, monkeypatch):
+    write(tmp_path / "s.toml", 'AIPORTAL_DB_FILE = "/s.db"\n')
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert load_settings({"AIPORTAL_SETTINGS_FILE": "~/s.toml"}).db_file == Path("/s.db")
+
+def test_backup_dir_can_be_set():
+    assert load_settings({"AIPORTAL_BACKUP_DIR": "~/b"}).backup_dir == Path.home() / "b"
+
+def test_the_setting_names():
+    assert SETTING_NAMES == {
+        "AIPORTAL_GATEWAY_URL", "AIPORTAL_GATEWAY_KEY_FILE", "AIPORTAL_DATA_DIR", "AIPORTAL_ROSTER_FILE",
+        "AIPORTAL_DB_FILE", "AIPORTAL_NEWSROOM_FILE", "AIPORTAL_PROMPTS_FILE", "AIPORTAL_FRONTDESK_FILE",
+        "AIPORTAL_INTERVIEW_FILE", "AIPORTAL_COOKIE_SECRET_FILE", "AIPORTAL_BACKUP_DIR",
+    }
+
+def test_the_fixed_places():
+    assert USER_SETTINGS_FILE == Path.home() / ".config/aiportal/settings.toml"
+    assert SYSTEM_SETTINGS_FILE == Path("/etc/aiportal/settings.toml")
