@@ -113,7 +113,7 @@ def answers_to(db: sqlite3.Connection, question_id: str) -> list[QuestionAnswer]
 def interviews_of(db: sqlite3.Connection, editor_id: str) -> list[InterviewLine]
 ```
 
-  "Newest first" is `ORDER BY interview.published_at DESC, interview.id DESC` everywhere. `list_interviews`, `answers_to` and `interviews_of` are one statement each. `load_interview` runs its statements inside one read snapshot (`BEGIN` ... `ROLLBACK`, ended in a `finally`), and returns None for an id no visible interview has.
+  "Newest first" is `ORDER BY interview.published_at DESC, interview.id DESC` everywhere. `list_interviews`, `answers_to` and `interviews_of` are one statement each. `load_interview` runs its statements inside one read snapshot: `db.execute("BEGIN")` first, outside the `try`, then the reads in a `try` whose `finally` runs `ROLLBACK`. (A `BEGIN` that fails must raise its own error; a `ROLLBACK` after it would raise "no transaction is active" and hide it.) It returns None for an id no visible interview has.
 - Produces, in `tests/frontdesk_data.py`:
 
 ```python
@@ -133,7 +133,7 @@ def add_interview(db, *, editor_id: str = "alpha-1", display_name: str = "Alpha 
     to `published_at` and needs state "published"."""
 ```
 
-- [ ] **Step 1: Add `add_interview` and `QUESTIONS` to `tests/frontdesk_data.py`** as specified. The rows must satisfy the table's CHECK constraints (`db.py:145-147`, `166`): `started_at` and `deadline_at` set to `published_at`, `accepted_at` set with every text, `asks_for_questions` 0, `routed_via` `'host/up'`.
+- [ ] **Step 1: Add `add_interview` and `QUESTIONS` to `tests/frontdesk_data.py`** as specified. The rows must satisfy the table's CHECK constraints (`db.py:146-148`, `166`): `started_at` and `deadline_at` set to `published_at`, `accepted_at` set with every text, `asks_for_questions` 0, `routed_via` `'host/up'`.
 
 - [ ] **Step 2: Write the failing tests** in `tests/test_frontdesk_interview_store.py`. Use a `db` fixture like `tests/test_frontdesk_matchup.py:56-59` (`open_db(tmp_path / "a.db")`).
 
@@ -205,6 +205,8 @@ def test_interviews_of_a_model(db):
     second = add_interview(db, group_id="memory", group_title="On memory and continuity")
     add_interview(db, editor_id="beta-2")
     add_interview(db, group_id="truth", withdrawn=True)
+    add_interview(db, group_id="creation", state="failed")
+    add_interview(db, group_id="people", state="open")
     assert [line.id for line in interviews_of(db, "alpha-1")] == [second, first]
     assert interviews_of(db, "nobody") == []
 ```
@@ -240,7 +242,7 @@ What each page holds (spec 6.6):
 - **Navigation** (`base.html`): `<a href="/interviews">Interviews</a>` between Arena and Models.
 - **`site.css`**, appended: `.greek { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.85rem; }`. Nothing else is needed: `.label`, `.meta`, `.piece`, `.text`, `.matchups` and `.notice` exist (`site.css:59-121`).
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_frontdesk_interviews.py`. Import `app`, `db`, `clock`, `browser`, `text_of`, `remove_database`, `NOT_FOUND`, `BANNER` from `test_frontdesk_matchup` and `page` from `test_frontdesk_pages`, the way `tests/test_frontdesk_pages.py:7-21` imports its fixtures.
+- [ ] **Step 1: Write the failing tests** in `tests/test_frontdesk_interviews.py`. Import `app`, `db`, `clock`, `browser`, `text_of`, `remove_database`, `NOT_FOUND`, `BANNER` from `test_frontdesk_matchup` and `page` from `test_frontdesk_pages`, the way `tests/test_frontdesk_pages.py:7-21` imports its fixtures; `T0` and `add_interview` from `frontdesk_data`; `timedelta` from `datetime`; and `pytest`.
 
 ```python
 def test_the_list_with_nothing_published(app, db):
@@ -418,10 +420,13 @@ def test_a_profile_lists_the_models_interviews(app, db):
     second = add_interview(db, group_id="memory", group_title="On memory and continuity")
     add_interview(db, editor_id="beta-2", display_name="Beta Two", group_id="truth", group_title="On truth and error")
     add_interview(db, group_id="creation", group_title="On creation", withdrawn=True)
+    add_interview(db, group_id="people", group_title="On its relationship with people", state="failed")
+    add_interview(db, group_id="future", group_title="On the future and desire", state="open")
     text = page("/models/alpha-1")
     assert "<h2>Interviews</h2>" in text
     assert text.index(f'href="/interviews/{second}"') < text.index(f'href="/interviews/{first}"')
     assert "On memory and continuity" in text and "On truth and error" not in text and "On creation" not in text
+    assert "On its relationship with people" not in text and "On the future and desire" not in text
     assert "Nothing published under this byline yet." not in text
     assert "<h2>Interviews</h2>" not in page("/models/gamma-3")
     assert "Nothing published under this byline yet." in page("/models/gamma-3")
@@ -445,6 +450,25 @@ def test_a_departed_model_whose_only_interview_is_not_visible_is_not_found(app, 
     assert browser().get("/models/old-1").status_code == 404
     add_interview(db, editor_id="old-2", state="failed")
     assert browser().get("/models/old-2").status_code == 404
+    add_interview(db, editor_id="old-3", state="open")
+    assert browser().get("/models/old-3").status_code == 404
+
+@pytest.mark.parametrize("how", [{"state": "open"}, {"state": "failed"}, {"withdrawn": True}])
+def test_home_and_feed_leave_out_what_a_reader_may_not_see(app, db, how):
+    shown = add_interview(db, editor_id="beta-2", display_name="Beta Two", published_at=T0 - timedelta(days=7))
+    hidden = add_interview(db, **how)
+    text = page("/")
+    assert f'href="/interviews/{shown}"' in text and "Alpha One" not in text
+    assert [guid for guid in items() if "/interviews/" in guid] == [f"{SITE}/interviews/{shown}#interview"]
+    assert f"/interviews/{hidden}" not in text
+
+def test_stored_names_are_escaped_on_the_home_page_and_the_profile(app, db):
+    bad = '<script>alert("x")</script>'
+    add_interview(db, editor_id="old-1", display_name=bad, maker=bad, group_title=bad, group_title_el=bad)
+    for path in ("/", "/models/old-1"):
+        text = page(path)
+        assert "<script>" not in text and "&lt;script&gt;" in text
+    assert "Made by &lt;script&gt;" in page("/models/old-1")
 
 def test_the_feed_carries_an_interview_item(app, db, clock):
     interview_id = add_interview(db, texts=["A secret answer.", "Another."])
@@ -562,3 +586,9 @@ No subagent runs this. It makes no gateway call and uses no port.
 ## Rollout (the owner's to order; not part of execution)
 
 No backup and no upgrade: the database is not changed. Move the runtime checkout to the merged commit (`git -C ~/.local/share/aiportal-runtime/newsroom checkout --detach <sha>` then `uv sync`; the checkout's local edit to `config/interview.toml` stays, since this plan does not touch that file), restart `aiportal-frontdesk.service`, and fetch `/interviews` and `/about` on `http://127.0.0.1:31420`. Going back is moving the checkout back and restarting. While interviews are switched off there, `/interviews` says that none has been published.
+
+## Stand-downs
+
+Findings a review round raised and set aside, one line each, with the reason.
+
+- Round 1: the snapshot test pins the exact statements `BEGIN` and `ROLLBACK`, so an equally correct `BEGIN DEFERRED` would fail it. Kept: Task 1 names those two statements, so there is one way to write it, and the test has nothing else to hold on to.
