@@ -545,6 +545,7 @@ def run_once(newsroom: Newsroom) -> dict:
             if started is not None:
                 edition_id = started
                 state = _work(newsroom, edition_id)
+        edition_note = notes[-1] if notes else None
         interview_state = work_interview(newsroom) if newsroom.interview is not None else None
         # Every call has its attempt row; one that did not reach the gateway is not counted.
         calls = newsroom.db.execute(
@@ -554,7 +555,8 @@ def run_once(newsroom: Newsroom) -> dict:
             "edition": edition_id,
             "matchup": state,
             "calls": calls,
-            "note": notes[-1] if notes else None,
+            # The edition's note comes first: the interview's is reported only when there is none.
+            "note": edition_note or (notes[-1] if notes else None),
             "interview": interview_state,
         }
         # Last, and not in the `finally`: a killed run leaves no such note.

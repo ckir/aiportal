@@ -37,9 +37,14 @@ def week_of(now: datetime, timezone: ZoneInfo, weekday: int) -> str:
     return (today - timedelta(days=(today.weekday() - weekday) % 7)).isoformat()
 
 
+def _may_be_interviewed(editor: Editor) -> bool:
+    """Without upstream ids authorship cannot be checked."""
+    return bool(editor.interviews and editor.upstream_ids)
+
+
 def _eligible(roster: Roster) -> list[Editor]:
-    """Those who may be interviewed: without upstream ids authorship cannot be checked."""
-    return [editor for editor in roster.editors if editor.interviews and editor.upstream_ids]
+    """Those who may be interviewed, in roster order."""
+    return [editor for editor in roster.editors if _may_be_interviewed(editor)]
 
 
 def owing(
@@ -100,7 +105,7 @@ def start_interview(newsroom: Newsroom) -> int | None:
             break
         db.execute("INSERT INTO interview_group (group_id, passed_at) VALUES (?, ?)", (group.id, to_db(now)))
     else:
-        _write_note(newsroom, "interview_questions_used_up", "every model has answered every group")
+        _write_note(newsroom, "interview_questions_used_up", "no roster model owes any group")
         return None
 
     try:
@@ -187,7 +192,7 @@ def work_interview(newsroom: Newsroom) -> str | None:
 
     editor = newsroom.roster.get(interview["editor_id"])
     now = newsroom.clock()
-    if editor is None or not editor.interviews:
+    if editor is None or not _may_be_interviewed(editor):
         reason = "left_roster"
     elif unanswered is None:
         with transaction(db):

@@ -231,3 +231,39 @@ def test_the_shipped_file_holds_the_owners_questions():
     assert [group.title_el for group in config.groups] == [title for title, _ in owners]
     assert [[(q.id, q.text_el) for q in group.questions] for group in config.groups] == [items for _, items in owners]
     assert [len(items) for _, items in owners] == [6] * 6
+
+
+BOUNDS = {
+    "interview_tries": 10,
+    "interview_deadline_hours": 720,
+    "interview_max_tokens": 100000,
+    "interview_timeout_s": 600,
+    "interview_min_words": 10000,
+    "interview_max_words": 10000,
+    "interview_max_calls": 100,
+    "interview_refusal_wait_minutes": 10080,
+}
+
+
+def _set(key, value):
+    line = next(line for line in GOOD.splitlines() if line.startswith(f"{key} = "))
+    return _change(line, f"{key} = {value}")
+
+
+@pytest.mark.parametrize(("key", "bound"), BOUNDS.items())
+def test_a_number_above_its_bound_is_refused(tmp_path, key, bound):
+    message = _refusal(tmp_path, _set(key, bound + 1))
+    assert message.endswith(f"{key} must be a whole number, {bound} or less")
+
+
+# The minimum words cannot load at its bound: it must also be below the maximum, bounded by the same number.
+@pytest.mark.parametrize(("key", "bound"), [item for item in BOUNDS.items() if item[0] != "interview_min_words"])
+def test_a_number_at_its_bound_loads(tmp_path, key, bound):
+    path = tmp_path / "interview.toml"
+    path.write_text(_set(key, bound), encoding="utf-8")
+    assert getattr(load_interview_config(path), key) == bound
+
+
+def test_the_minimum_words_at_its_bound_passes_the_bound_check(tmp_path):
+    message = _refusal(tmp_path, _set("interview_min_words", BOUNDS["interview_min_words"]))
+    assert message.endswith("interview_min_words must be below interview_max_words")

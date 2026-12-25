@@ -112,7 +112,9 @@ the length of an answer, the call cap, the editor-in-chief candidates) are in
 The interview questions and the interview settings are in `config/interview.toml`;
 `AIPORTAL_INTERVIEW_FILE` names another file. With `interviews_enabled = false` no new interview
 is started, and an open one is still continued to its end. The ids of groups and questions are
-permanent: stored interviews are matched to them, so never change or reuse one.
+permanent: stored interviews are matched to them, so never change or reuse one. A model is kept
+out of interviews with `interviews = false` on its entry in `config/roster.toml`, and setting it
+while that model's interview is open ends that interview as failed.
 
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
 machine only until plan D. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
@@ -133,7 +135,7 @@ restarts it after a failure; its output goes to the journal
 | `src/aiportal/` | the code |
 | `src/aiportal/frontdesk/` | the web application: pages, votes, ranking, feed |
 | `tests/` | the tests |
-| `config/` | the roster, the prompt bank, the newsroom's settings |
+| `config/` | the roster, the prompt bank, the newsroom's settings, the interview questions and settings |
 | `config/frontdesk.toml` | the front desk's settings |
 | `ops/dev/` | development unit files: the timers and the front desk |
 | `docs/superpowers/specs/` | the design |

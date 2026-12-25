@@ -8,12 +8,14 @@ from zoneinfo import ZoneInfo
 import pytest
 from conftest import FROZEN_ENV
 from newsroom_data import (
+    CHIEF,
     GOOD,
     START,
     WRITERS,
     Clock,
     answers,
     check_invariants,
+    chooses,
     completions,
     note_kinds,
     on_duty,
@@ -29,6 +31,7 @@ from aiportal.interview import (
     owing,
     start_interview,
     week_of,
+    work_interview,
 )
 from aiportal.interview_config import load_interview_config
 from aiportal.newsroom import Newsroom, _open_attempt, eligible_editors, run_once
@@ -346,7 +349,7 @@ def test_when_nobody_owes_anything_a_note_says_so(newsroom, g):
     assert passed(newsroom) == ["existence", "future"]
     note = one(newsroom, "SELECT * FROM note")
     assert note["kind"] == "interview_questions_used_up"
-    assert "every model has answered every group" in note["detail"]
+    assert "no roster model owes any group" in note["detail"]
 
 
 def test_no_group_is_passed_while_no_model_is_eligible(newsroom, g):
@@ -759,3 +762,58 @@ def test_surrogates_in_an_answer_are_replaced_before_storing(newsroom, g):
     answers(g, A, f"\ud800 {GOOD}")
     fire(newsroom)
     assert answered(newsroom)[0]["text"] == f"? {GOOD}"
+
+
+def test_the_interview_call_follows_the_editions_with_its_row_written_and_no_transaction(newsroom, g):
+    db = newsroom.db
+    on_duty(g, A)
+    start_interview(newsroom)
+    on_duty(g, CHIEF, *WRITERS[:2])
+    chooses(g, CHIEF, WRITERS[:2])
+    for writer in WRITERS[:2]:
+        answers(g, writer)
+    seen = []
+
+    def look(request):
+        # A writes for the edition too: only the interview's call carries its instructions.
+        if json.loads(request.content)["messages"][0]["content"] != INTERVIEW_INSTRUCTIONS:
+            return
+        attempts = db.execute("SELECT outcome FROM attempt WHERE purpose = 'interview' ORDER BY id")
+        calls_used = db.execute("SELECT calls_used FROM interview").fetchone()[0]
+        seen.append((db.in_transaction, calls_used, [row[0] for row in attempts]))
+
+    g.on_request(A, look)
+    result = run_once(newsroom)
+
+    assert seen == [(False, 1, [None])]
+    asked = [json.loads(request.content)["messages"][0]["content"] for request in completions(g)]
+    edition_calls = len(asked) - 1
+    assert edition_calls >= 1
+    assert [system == INTERVIEW_INSTRUCTIONS for system in asked] == [False] * edition_calls + [True]
+    assert result["calls"] == edition_calls + 1
+    assert result["interview"] == "open"
+
+
+def test_the_editions_note_is_reported_before_the_interviews(newsroom, g):
+    everybody_published(newsroom, "existence", "2026-01-04")
+    everybody_published(newsroom, "future", "2026-04-05")
+    on_duty(g, A)
+    result = run_once(newsroom)
+    assert note_kinds(newsroom)[:2] == ["too_few_editors", "interview_questions_used_up"]
+    assert result["note"] == "too_few_editors"
+
+
+def test_the_interviews_note_is_reported_when_the_edition_wrote_none(newsroom, g):
+    everybody_published(newsroom, "existence", "2026-01-04")
+    everybody_published(newsroom, "future", "2026-04-05")
+    on_duty(g, A)
+    assert fire(newsroom)["note"] == "interview_questions_used_up"
+
+
+def test_a_model_whose_upstream_ids_were_emptied_fails_its_open_interview_without_a_call(newsroom, g):
+    on_duty(g, A)
+    start_interview(newsroom)
+    left = with_editors(newsroom, **{A: {"upstream_ids": ()}})
+    assert work_interview(left) == "failed"
+    assert completions(g) == []
+    assert_failed(left, "left_roster")

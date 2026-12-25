@@ -11,6 +11,16 @@ _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "su
 _GROUP_ID = re.compile(r"[a-z0-9-]+")
 _QUESTION_ID = re.compile(r"q[0-9]{2,}")
 _QUESTION_TEXT_LIMIT = 500
+_UPPER_BOUNDS = {
+    "interview_tries": 10,
+    "interview_deadline_hours": 720,
+    "interview_max_tokens": 100_000,
+    "interview_timeout_s": 600,
+    "interview_min_words": 10_000,
+    "interview_max_words": 10_000,
+    "interview_max_calls": 100,
+    "interview_refusal_wait_minutes": 10_080,
+}
 
 _Refuse = Callable[[str, str], ConfigError]
 
@@ -68,6 +78,9 @@ def load_interview_config(path: Path) -> InterviewConfig:
     if values["interview_weekday"] not in _DAYS:
         raise refuse("interview_weekday", "must be a day of the week in English, lower case")
     values["interview_weekday"] = _DAYS.index(values["interview_weekday"])
+    for key, bound in _UPPER_BOUNDS.items():
+        if values[key] > bound:
+            raise refuse(key, f"must be a whole number, {bound} or less")
     if values["interview_min_words"] >= values["interview_max_words"]:
         raise refuse("interview_min_words", "must be below interview_max_words")
     if type(values["interviews_enabled"]) is not bool:

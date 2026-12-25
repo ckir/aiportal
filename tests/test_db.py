@@ -497,11 +497,20 @@ def test_a_version_2_file_is_upgraded_and_keeps_its_rows(tmp_path):
 def test_an_upgrade_from_2_that_cannot_finish_leaves_version_2(tmp_path):
     path = tmp_path / "a.db"
     version_2_file(path)
+
+    def shape(raw):
+        tables = raw.execute("SELECT type, name FROM sqlite_master ORDER BY type, name").fetchall()
+        return tables, [column[1] for column in raw.execute("PRAGMA table_info(attempt)")]
+
     with closing(sqlite3.connect(path, isolation_level=None)) as raw:
-        raw.execute("CREATE TABLE interview (x)")
-    with pytest.raises(DatabaseError, match="cannot be moved to schema version 3"):
+        # The upgrade's last statement adds this column, so everything before it has run when it fails.
+        raw.execute("ALTER TABLE attempt ADD COLUMN position INTEGER")
+        before = shape(raw)
+    with pytest.raises(DatabaseError, match="cannot be moved to schema version 3: duplicate column name: position"):
         open_db(path)
     with closing(sqlite3.connect(path)) as raw:
+        assert shape(raw) == before
+        assert ("table", "interview") not in before[0] and "interview_id" not in before[1]
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
