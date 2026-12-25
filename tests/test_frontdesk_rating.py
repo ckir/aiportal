@@ -1,4 +1,7 @@
-from aiportal.frontdesk.rating import standings
+import math
+import random
+
+from aiportal.frontdesk.rating import fit, standings
 
 
 def ratings(results, **settings):
@@ -68,3 +71,50 @@ def test_a_result_with_one_entry_counts_for_nothing():
 
 def test_an_empty_result_is_ignored():
     assert standings([{}], min_votes=1, min_matchups=1, prior=1.0) == []
+
+
+def simulated_wins(ids, *, seed, matchups):
+    rng = random.Random(seed)
+    strength = {editor: rng.gauss(0, 1) for editor in ids}
+    wins = {}
+    for _ in range(matchups):
+        entries = rng.sample(ids, 3)
+        for a in rng.choices(entries, weights=[math.exp(strength[e]) for e in entries], k=20):
+            for b in entries:
+                if a != b:
+                    wins[a, b] = wins.get((a, b), 0) + 1
+    return wins
+
+
+def assert_at_optimum(wins, theta):
+    for a in theta:
+        gradient = -1.0 * theta[a]
+        for b in theta:
+            games = wins.get((a, b), 0) + wins.get((b, a), 0)
+            gradient += wins.get((a, b), 0) - games / (1 + math.exp(theta[b] - theta[a]))
+        assert abs(gradient) < 1e-6, (a, gradient)
+
+
+def test_the_fit_reaches_the_optimum_with_many_votes():
+    wins = simulated_wins("abcdef", seed=1, matchups=300)
+    assert_at_optimum(wins, fit(wins, 1.0))
+
+
+def test_two_groups_that_never_meet_each_reach_the_optimum():
+    wins = simulated_wins("abcdef", seed=3, matchups=300) | simulated_wins("ABCDEF", seed=4, matchups=200)
+    assert_at_optimum(wins, fit(wins, 1.0))
+
+
+def test_pair_counts_in_a_three_way_matchup():
+    table = standings([{"a": 5, "b": 3, "c": 2}], min_votes=1, min_matchups=1, prior=1.0)
+    assert {s.editor_id: (s.pair_wins, s.pair_losses) for s in table} == {"a": (10, 5), "b": (6, 7), "c": (4, 8)}
+
+
+def test_a_three_way_tie_for_first_is_nobody_s_win():
+    table = standings([{"a": 3, "b": 3, "c": 1}], min_votes=1, min_matchups=1, prior=1.0)
+    assert {s.editor_id: s.won for s in table} == {"a": 0, "b": 0, "c": 0}
+
+
+def test_unrated_models_are_ordered_by_matchups():
+    table = standings([{"a": 5, "b": 0}, {"b": 5, "c": 0}], min_votes=1, min_matchups=3, prior=1.0)
+    assert [(s.editor_id, s.rating, s.matchups) for s in table] == [("b", None, 2), ("a", None, 1), ("c", None, 1)]

@@ -1,7 +1,7 @@
 """The rating fit and the standings, from counted votes the caller passes in."""
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 Result = Mapping[str, int]  # one closed matchup: editor_id -> counted votes, every entry present
@@ -20,6 +20,7 @@ class Standing:
 def fit(wins: Mapping[tuple[str, str], int], prior: float) -> dict[str, float]:
     ids = sorted({editor for pair in wins for editor in pair})
     theta = dict.fromkeys(ids, 0.0)
+    groups = _connected_groups(wins)
     for _ in range(200):
         largest = 0.0
         for a in ids:
@@ -34,9 +35,25 @@ def fit(wins: Mapping[tuple[str, str], int], prior: float) -> dict[str, float]:
             step = max(-1.0, min(1.0, -gradient / curvature))
             theta[a] += step
             largest = max(largest, abs(step))
+        # One model at a time, a shift shared by a whole group fades only as fast as the prior
+        # pulls; at the maximum each group's mean is zero, so it is removed outright.
+        for group in groups:
+            mean = sum(theta[a] for a in group) / len(group)
+            for a in group:
+                theta[a] -= mean
+            largest = max(largest, abs(mean))
         if largest < 1e-10:
             break
     return theta
+
+
+def _connected_groups(pairs: Iterable[tuple[str, str]]) -> list[list[str]]:
+    group_of: dict[str, set[str]] = {}
+    for a, b in pairs:
+        joined = group_of.get(a, {a}) | group_of.get(b, {b})
+        for editor in joined:
+            group_of[editor] = joined
+    return sorted(sorted(group) for group in {id(group): group for group in group_of.values()}.values())
 
 
 def standings(results: Sequence[Result], *, min_votes: int, min_matchups: int, prior: float) -> list[Standing]:
