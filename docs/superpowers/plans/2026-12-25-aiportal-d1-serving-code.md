@@ -639,7 +639,7 @@ def test_every_name_in_the_configuration_is_gunicorn_s(monkeypatch): ...
 ### Task 4: The application's own log lines
 
 **Files:**
-- Modify: `src/aiportal/frontdesk/app.py` (`log_failure`, `failed`, a `log_exception` override),
+- Modify: `src/aiportal/frontdesk/app.py` (`log_failure`, `failed`, a filter on its logger),
   `src/aiportal/frontdesk/server.py` (the length limit)
 - Test: `tests/test_frontdesk_matchup.py`, `tests/test_cli.py`, `tests/test_frontdesk_served.py`
 
@@ -648,9 +648,11 @@ Rules (design 5.3, decision 8). A line is `<METHOD> <endpoint> : ...` with `-` w
 - `DatabaseError`, `sqlite3.Error`, `OSError` at the database: `GET matchup: DatabaseError: <text>`,
   the text through `printable` and cut at 300 characters.
 - Any other exception: `GET matchup: RuntimeError (at <file name>:<line>)`, without its text.
-- Flask's `Exception on <path>` line, written when something fails outside the error handlers (in
-  `add_headers` or in an error handler itself), is replaced by overriding `Flask.log_exception` in a
-  small subclass in `app.py`; it writes the second form.
+- Flask writes two lines of its own with a traceback: `Exception on <path>` (`flask/app.py:875`), when
+  something fails outside the error handlers, and `Request finalizing failed ...` (`:948`), when an
+  `after_request` function fails on the error page too. One `logging.Filter`, a single module-level
+  instance on `app.logger`, turns every record that carries `exc_info` into the second form and clears
+  `exc_info`, so any other such line is covered as well.
 - `METHOD` is written only when it is GET, HEAD, POST, PUT, DELETE, PATCH or OPTIONS, else `OTHER`: a
   client chooses that word too.
 - `server.py`: `request failed outside the application: <ErrorType>`, without the error's text, which
@@ -670,7 +672,11 @@ Rules (design 5.3, decision 8). A line is `<METHOD> <endpoint> : ...` with `-` w
   `app.config["PROPAGATE_EXCEPTIONS"] = False`; `GET /matchup/1?q=zq9marker`: status 500, two records, neither
   with `zq9marker` in its message or with `exc_info`. Prototyped: today the second is `Exception on
   /matchup/1 [GET]` with a traceback), `test_an_unknown_method_is_not_logged_as_sent` (the test registers a
-  `before_request` that raises; method `ZQ9MARKER` on `/matchup/1`: the line starts `OTHER -: `). Remove the `xfail`
+  `before_request` that raises; method `ZQ9MARKER` on `/matchup/1`: the line starts `OTHER -: `), `test_a_failure_outside_the_handlers_names_the_route` (`render_template` fails once, `GET
+  /models/zq9marker`: one record, it starts `GET profile: `, no `zq9marker`), `test_a_failure_after_every_request_is_not_quoted`
+  (the test registers an `after_request` that always raises `RuntimeError("zq9marker")`: no record has `zq9marker` or
+  `exc_info`), `test_a_database_error_s_text_stays_on_one_line` (`sqlite3.OperationalError("a\nb\x1b")`: `ab` in the
+  line, neither character). Remove the `xfail`
   of Task 3.
 - [ ] **Step 2: Run them, see them fail. Step 3: implement. Step 4: the whole suite passes, none xfailed.**
 - [ ] **Step 5: Commit** `Front desk: log lines name the route, never the path`.
