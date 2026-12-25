@@ -135,7 +135,8 @@ def test_a_total_sweep_among_many_models_is_finite():
 
 
 def test_the_fit_stops_well_before_its_round_limit(monkeypatch):
-    wins = simulated_wins("abcdefghijkl", seed=100, matchups=3000)
+    # Seed 12 ran all 100 rounds while the line search judged a step by the objective alone.
+    wins = simulated_wins("abcdefghijkl", seed=12, matchups=3000)
     original, calls = rating._derivatives, []
 
     def counted(*arguments):
