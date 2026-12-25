@@ -1,0 +1,123 @@
+glm-5.3	GLM 5.3	800000
+glm-5.3-flash	GLM 5.3 Flash	800000
+qwen3.8-flash-next	Qwen3.8 Flash Next	104857
+deepseek-v4.1-flash-1017	DeepSeek V4.1 Flash 1017	104857
+qwen3.8-27b	Qwen3.8 27B	209715
+gemma-4-26b-a4b	Gemma 4 26B A4B	209715
+glyph-cluster	Glyph Cluster	104857
+gpt-oss-120b	GPT Oss 120B	104857
+gpt-oss-20b	GPT Oss 20B	104857
+gpt-oss-safeguard-20b	GPT OSS Safeguard 20B	104857
+laguna-xs-2.1	Laguna XS 2.1	104857
+minimax-m3.1-flash	MiniMax M3.1 Flash	800000
+nemotron-3-nano-omni-30b-a3b-reasoning	Nemotron 3 Nano Omni 30B A3B Reasoning	209715
+nemotron-3.5-bolt-e4b	Nemotron 3.5 Bolt E4B	104857
+nemotron-3.5-lightning	Nemotron 3.5 Lightning	800000
+nemotron-3.5-super-vl	Nemotron 3.5 Super VL	800000
+qwen3.6-27b	Qwen3.6 27B	104857
+step-5-preview	Step 5 Preview	6553
+nemotron-3-ultra-550b	Nemotron 3 Ultra 550B	800000
+lfm3-1.7b	LFM3 1.7B	209715
+gemma-4-31b	Gemma 4 31B	209600
+qwen3.5-397b	Qwen3.5 397B	209715
+qwen3.6-35b-a3b	Qwen3.6 35B A3B	209715
+gemma-4-31b-heretic	Gemma 4 31B Heretic	3276
+poolside-laguna-xs-2.1	Poolside Laguna XS 2.1	104857
+gemma-4-12b-it	Gemma 4 12B IT	null
+kilo-auto	Kilo Auto	204800
+qwen3.5-9b	Qwen3.5 9B	209715
+olala-v1.0-mini-7a1b	Olala-v1.0-mini-7A1B	null
+free-router	Free Router	160000
+nemotron-3.5-lightning-30b-a3b	Nemotron 3.5 Lightning 30B A3B	800000
+nemotron-3-nano-30b-reasoning	Nemotron 3 Nano 30B Reasoning	209715
+nemotron-3-nano-omni-reasoning	Nemotron 3 Nano Omni Reasoning	204800
+qwen3-coder-next	Qwen3-Coder Next	209715
+ising-calibration-1.5-31b	Ising Calibration 1.5 31B	104857
+llama-3.3-70b	Llama 3.3 70B	104857
+mistral-small-3.2-24b	Mistral Small 3.2 24B	102400
+qwen3-14b	Qwen3 14B	32768
+qwen2.5-vl-72b	Qwen2.5 VL 72B	26214
+gemma-4-e4b-uncensored-aggressive	Gemma 4 E4B Uncensored Aggressive	3276
+gemma-4-e4b-uncensored-hauhaucs-aggressive-q4-k-m	Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q4 K M	null
+llama-3.2-3b	Llama 3.2 3B	102400
+llama-3-2-3b-instruct	Llama-3 2-3B-Instruct	104857
+llama-3-2-3b-instruct-q4-k-m	Llama-3 2-3B-Instruct-Q4 K M	null
+qwen3-4b-nymphaea-rp-i1-q4-k-s	Qwen3-4B-Nymphaea-RP i1-Q4 K S	null
+qwen3.5-0.8b	Qwen3.5 0.8B	3276
+qwen3guard-gen-8b	Qwen3Guard Gen 8B	26214
+llama-3.2-1b-unsloth	Llama 3.2 1B Unsloth	3276
+llama-3-2-1b-instruct	Llama-3 2-1B-Instruct	104857
+qwen2.5-coder-3b-instruct	Qwen2.5 Coder 3B Instruct	26214
+qwen3-0.6b-iq4	Qwen3 0.6B IQ4	3276
+qwen3guard-gen-0.6b	Qwen3Guard Gen 0.6B	26214
+apertus-v1.5-8b	Apertus v1.5 8B	52428
+impish-llama-4b	Impish LLAMA 4B	null
+llama-3-stheno-8b-v3.2	Llama 3 Stheno 8B v3.2	3276
+llama-3-super-nova-rp-8b	Llama 3 Super Nova RP 8B	3276
+ctx65536-magidonia-24b-heretic	[ctx:65536] Magidonia-24B-heretic-	null
+allam-2-7b	ALLaM 2 7B	3276
+behemoth-x-123b-v2-1	Behemoth-X-123B-v2 1	null
+riva-translate-4b-instruct-v2	Riva Translate 4B Instruct v2	26214
+thedrummer-behemoth-128b-v3-q4-k-m	TheDrummer Behemoth-128B-v3-Q4 K M	null
+cydonia-24b-v4.3	Cydonia 24B v4.3	6553
+llama-3.1-nemoguard-8b-topic-control	Llama 3.1 NemoGuard 8B Topic Control	104857
+llama-3.1-nemotron-safety-guard-8b-v3	Llama 3.1 Nemotron Safety Guard 8B v3	104857
+skyfall-31b-v4.2	Skyfall 31B v4.2	3276
+angelic-eclipse-12b	Angelic Eclipse 12B	3276
+forgotten-safeword-22b	Forgotten-Safeword-22B	null
+impish-bloodmoon-12b	Impish Bloodmoon 12B	null
+l3-8b-stheno-v3-2-q5-k-m	L3-8B-Stheno-v3 2-Q5 K M	null
+llama-prompt-guard-2-22m	Llama Prompt Guard 2 22M	409
+llama-prompt-guard-2-86m	Llama Prompt Guard 2 86M	409
+mini-magnum-12b-v1.1	Mini Magnum 12B v1.1	3276
+mn-violet-lotus-12b-q8-0	MN-Violet-Lotus-12B Q8 0	null
+thea-rp-3b-25r	thea-rp-3b-25r	null
+cydonia-24b-v4zg-q4km	Cydonia-24B-v4zg-Q4_K_M	9830
+debug-vesper-26b-a4b-nocturne.i1-q4kmhb16	debug-Vesper-26B-A4B-Nocturne.i1-Q4_K_M_hb16	6553
+g4-meromero-26b-a4b-it-uncensored-heretic	G4-MeroMero-26B-A4B-it-uncensored-heretic	52428
+gemma-3-4b-it-q4km	gemma-3-4b-it-Q4_K_M	9830
+gemma-4-e4b-it	gemma-4-E4B-it	6553
+llama-3-lumimaid-8b-v0.1	Llama-3-Lumimaid-8B-v0.1	6553
+llama-3.2-3b-instruct	Llama-3.2-3B-Instruct	1638
+orion-26b-a4b-v1.1	Orion 26B A4B v1.1	null
+qwen3-0.6b	Qwen3-0.6B	1638
+qwen3-1.7b	Qwen3-1.7B	1638
+sao10kl3-8b-stheno-v3.2	Sao10K/L3-8B-Stheno-v3.2	6553
+thedrummerbehemoth-128b-v3	TheDrummer/Behemoth-128B-v3	13107
+gemma-4-e2b-queen-q4km	Gemma 4 E2B Queen Q4_K_M	null
+rocinante-x-12b-v1	Rocinante X 12B v1	null
+rocinante-xl-16b-v1	Rocinante XL 16B v1	null
+cerebras-gpt-111m-instruct	Cerebras GPT 111M Instruct	3276
+pythia-70m-deduped	Pythia 70M Deduped	3276
+hauhaucsqwen3.5-9b-uncensored-hauhaucs-aggressive	HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive	null
+nemotron3-nano-30b	nemotron3-nano-30b	209715
+nemotron3-omni-30b	nemotron3-omni-30b	104857
+phi-3.5-mini-instruct	Phi-3.5-mini-instruct	null
+qwen3-vl-30b-a3b	qwen3-vl-30b-a3b	26214
+qwen3.5-9b-uncensored-hauhaucs-aggressive	Qwen3.5-9B-Uncensored-HauhauCS-Aggressive	null
+qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive	Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive	6553
+artemis-31b-v1.2	Artemis-31B-v1.2	52428
+gemma-4-e2b-it-ara-abliterated	Gemma 4 E2B IT ARA Abliterated	null
+gemma-4-e4b-uncensored-hauhaucs-aggressive-q2-k-p	Gemma 4 E4B Uncensored HauhauCS Aggressive Q2 K P	null
+intellect-4	INTELLECT-4	null
+koboldcppcydonia-24b-v4zg-q3km	koboldcpp/Cydonia-24B-v4zg-Q3_K_M	null
+koboldcpphamzah0asadullahschauspieler-1b	koboldcpp/hamzah0asadullah/Schauspieler-1B	null
+koboldcppl3-8b-lunaris-v1.i1-q4km	koboldcpp/L3-8B-Lunaris-v1.i1-Q4_K_M	null
+koboldcppl3-8b-stheno-v3.2-q4ks	koboldcpp/L3-8B-Stheno-v3.2-Q4_K_S	null
+koboldcpplfm3-1.7b-q80.gguf	koboldcpp/LFM3-1.7B-Q8_0.gguf	null
+koboldcppllama-3.2-1b-instruct-uncensored	koboldcpp/Llama-3.2-1B-Instruct-Uncensored	null
+koboldcppmradermacherqwen3.5-9b-claude-4.6-highiq-thinking-heretic-uncensored-i1	koboldcpp/mradermacher/Qwen3.5-9B-Claude-4.6-HighIQ-THINKING-HERETIC-UNCENSORED-i1	null
+koboldcppqwen2.5-1.5b-instruct	koboldcpp/Qwen2.5-1.5B-Instruct	null
+lfm-3-coder-claude-distill	LFM-3 Coder Claude Distill	null
+lunaris-v1-8b-iq4-xs	Lunaris v1 8B IQ4 XS	null
+ms3.2-the-omega-directive-24b-unslop-v2.0	MS3.2 The Omega Directive 24B Unslop v2.0	null
+nanbeige-4.3-3b	Nanbeige 4.3 3B	null
+qwen-3.5-4b	Qwen 3.5 4B	null
+qwen2.5-0.5b-instruct	Qwen2.5 0.5B Instruct	null
+qwen2.5-1.5b-instruct-q4km	Qwen2.5 1.5B Instruct Q4_K_M	null
+qwen3.5-35b-a3b-heretic-v2	Qwen3.5 35B A3B Heretic v2	null
+qwen4-35b-a3b	Qwen4 35B A3B	null
+recursive-flint-v1.1	Recursive Flint v1.1	null
+rpbizkit-gemma4-v2-26b-a4b	RPBizkit Gemma4 V2 26B A4B	null
+thedrummer-orion-26b-a4b-v1.1-iq4-xs	TheDrummer Orion-26B-A4B-v1.1-IQ4 XS	6553
+wicked-stuff-26b-a4b-v3.0-final	Wicked-Stuff-26B-A4B-v3.0-Final	104857
