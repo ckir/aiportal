@@ -4,7 +4,7 @@ from datetime import timedelta
 from email.utils import format_datetime
 
 import pytest
-from frontdesk_data import T0, add_interview, add_matchup
+from frontdesk_data import QUESTIONS, T0, add_interview, add_matchup
 from test_frontdesk_matchup import (
     BANNER,
     NOT_FOUND,
@@ -276,3 +276,35 @@ def test_feed_items_of_one_date_keep_the_order_they_were_built_in(app, db, clock
         *[f"{SITE}/matchup/{m}#open" for m in reversed(ids)],
         f"{SITE}/interviews/{interview_id}#interview",
     ]
+
+
+def test_only_the_english_wording_differs(app, db):
+    add_interview(db, published_at=T0 - timedelta(days=7),
+                  questions=(("q01", "The old wording?", "Πρώτη ερώτηση;"),))
+    add_interview(db, editor_id="beta-2", display_name="Beta Two")
+    text = page("/questions/q01")
+    assert "Asked as: The old wording?" in text and text.count("Asked as:") == 1
+
+
+def test_the_other_models_are_separated_and_the_last_has_nothing_after_it(app, db):
+    mine = add_interview(db)
+    second = add_interview(db, editor_id="beta-2", display_name="Beta Two")
+    third = add_interview(db, editor_id="gamma-3", display_name="Gamma Three")
+    text = page(f"/interviews/{mine}")
+    assert (f'<a href="/interviews/{third}">Gamma Three</a> · <a href="/interviews/{second}">Beta Two</a></p>'
+            in text)
+
+
+def test_a_question_page_splits_an_answer_into_paragraphs(app, db):
+    add_interview(db, questions=QUESTIONS[:1], texts=["First paragraph.\n\nSecond paragraph."])
+    text = page("/questions/q01")
+    assert "<p>First paragraph.</p><p>Second paragraph.</p>" in text
+
+
+def test_a_question_page_shows_the_group_and_the_date_of_each_answer(app, db):
+    add_interview(db, published_at=T0 - timedelta(days=7))
+    add_interview(db, editor_id="beta-2", display_name="Beta Two", group_title="On memory")
+    text = page("/questions/q01")
+    old, new = (T0 - timedelta(days=7)).date().isoformat(), T0.date().isoformat()
+    assert f'<p class="meta">On memory · <time datetime="{new}">{new}</time></p>' in text
+    assert f'<p class="meta">On its existence · <time datetime="{old}">{old}</time></p>' in text
