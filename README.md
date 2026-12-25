@@ -101,8 +101,9 @@ the length of an answer, the call cap, the editor-in-chief candidates) are in
 `config/newsroom.toml`.
 
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
-machine only until plan D. Open it as `http://127.0.0.1:31420`, not as `localhost`, which may use
-IPv6, where voting is refused. It refuses a database that the newsroom has not yet moved to
+machine only until plan D. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
+would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes
+are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that the newsroom has not yet moved to
 schema version 2.
 
 The timer files in `ops/dev/` are for development on one machine. They run a frozen checkout

@@ -3,7 +3,6 @@
 import argparse
 import fcntl
 import json
-import logging
 import os
 import sqlite3
 import subprocess
@@ -13,6 +12,8 @@ from collections.abc import Sequence
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from werkzeug.serving import WSGIRequestHandler
 
 from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_frontdesk, open_db_readonly, to_db
 from aiportal.frontdesk.app import create_app
@@ -184,6 +185,22 @@ def _db_upgrade() -> int:
     return 0
 
 
+class SilentRequestHandler(WSGIRequestHandler):
+    """Writes no request or error line: every one of them starts with the reader's address."""
+
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        pass
+
+    def log(self, type: str, message: str, *args: object) -> None:
+        pass  # `log_error` and `log_message` write through here
+
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except Exception:
+            pass  # one let through is printed by the server, under the reader's address
+
+
 def _frontdesk() -> int:
     settings = load_settings()
     roster = load_roster(settings.roster_file)
@@ -200,9 +217,9 @@ def _frontdesk() -> int:
         clock=_now,
     )
     print(f"front desk at http://{config.host}:{config.port}", flush=True)
-    logging.getLogger("werkzeug").setLevel(logging.ERROR)  # its request log prints each reader's address
     # Not left to FLASK_DEBUG: the debugger would run whatever code a page's visitor typed.
-    app.run(host=config.host, port=config.port, threaded=True, debug=False)
+    app.run(host=config.host, port=config.port, threaded=True, debug=False,
+            request_handler=SilentRequestHandler)
     return 0
 
 

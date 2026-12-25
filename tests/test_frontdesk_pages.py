@@ -106,6 +106,25 @@ def test_arena_lists_every_published_matchup_newest_first(app, db, clock):
     assert not any(name in text for name in NAMES)
 
 
+def test_the_pages_turn_at_the_closing_instant(app, db, clock):
+    m = add_matchup(db, prompt="Which one?")
+    closes = T0 + timedelta(hours=24)
+
+    clock.now = closes - timedelta(microseconds=1)
+    before, _, after = page("/").partition("Recent results")
+    assert "Open for voting" in before and "Which one?" in before and after == ""
+    assert "· open</span>" in page("/arena")
+    assert "No matchup has closed yet." in page("/models")
+    assert list(items()) == [f"{SITE}/matchup/{m}#open"]
+
+    clock.now = closes
+    before, after = page("/").split("Recent results")
+    assert "Which one?" not in before and "Which one?" in after
+    assert "Alpha One, Beta Two, Gamma Three" in after
+    assert "· closed</span>" in page("/arena")
+    assert list(items()) == [f"{SITE}/matchup/{m}#open", f"{SITE}/matchup/{m}#results"]
+
+
 def test_models_before_any_matchup_closes(app, db):
     assert "No matchup has closed yet." in page("/models")
     add_matchup(db)
@@ -184,9 +203,10 @@ def test_an_unknown_model_is_not_found(app, db):
 
 
 def test_about_states_the_rules(app):
-    # contains "written by an AI model", "24 hours", "one counted vote per network", "cookie", "5" and "3"
+    # contains "written by an AI model", no voting period in hours, "one counted vote per network", "cookie", "5" and "3"
     text = page("/about")
-    for expected in ("written by an AI model", "24 hours", "one counted vote per network", "cookie",
+    assert "24 hours" not in text  # the voting period is a newsroom setting
+    for expected in ("written by an AI model", "or until voting closes", "one counted vote per network", "cookie",
                      f"at least {CONFIG.min_votes_per_matchup} counted votes",
                      f"at least {CONFIG.min_matchups_for_rating} such matchups",
                      "To report a problem, write to the site&#39;s operator."):
@@ -253,6 +273,13 @@ def test_feed_escapes_text(app, db, clock):
     found = items()
     assert found[f"{SITE}/matchup/{m}#open"].findtext("title") == "New matchup: A & B <c>"
     assert found[f"{SITE}/matchup/{m}#results"].findtext("title") == "Results: A & B <c>"
+
+
+def test_feed_leaves_out_what_xml_forbids(app, db, clock):
+    m = add_matchup(db, prompt="A\x0bB\x00C\ufffeD\uffffE\tF", published_at=TWO_DAYS_AGO)
+    found = items()
+    assert found[f"{SITE}/matchup/{m}#open"].findtext("title") == "New matchup: ABCDE\tF"
+    assert found[f"{SITE}/matchup/{m}#results"].findtext("title") == "Results: ABCDE\tF"
 
 
 def test_model_text_is_escaped(app, db, clock):

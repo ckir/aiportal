@@ -1,5 +1,6 @@
 """The RSS document: each published matchup when it opens, and again with its results."""
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from datetime import datetime
@@ -10,6 +11,8 @@ from aiportal.frontdesk.store import MatchupView
 from aiportal.roster import Roster
 
 _MATCHUPS = 50
+# What XML 1.0 does not allow; ElementTree writes it out all the same, and no reader can parse the result.
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 _AI_LINE = "Everything on this site is written by AI models."
 _INVITATION = "Read the answers and vote. Authors are shown after you vote or skip, or when voting closes."
 
@@ -40,7 +43,7 @@ def _results(view: MatchupView, config: FrontDeskConfig, roster: Roster) -> str:
 
 def _add(parent: ET.Element, tag: str, text: str) -> ET.Element:
     element = ET.SubElement(parent, tag)
-    element.text = text
+    element.text = _NOT_XML.sub("", text)
     return element
 
 

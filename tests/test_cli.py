@@ -2,7 +2,9 @@ import fcntl
 import json
 import logging
 import re
+import socket
 import sqlite3
+import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
@@ -10,9 +12,12 @@ import flask
 import pytest
 from conftest import FROZEN_ENV, KEY
 from test_db import version_1_file
+from werkzeug.serving import make_server
 
 from aiportal import cli
 from aiportal.db import open_db, to_db
+from aiportal.frontdesk.app import create_app
+from aiportal.frontdesk.config import load_frontdesk_config
 from aiportal.gateway import GatewayClient
 from aiportal.settings import load_settings
 
@@ -532,10 +537,7 @@ def server(monkeypatch):
     """What `Flask.run` was asked to do; nothing is served."""
     calls = []
     monkeypatch.setattr(flask.Flask, "run", lambda self, **options: calls.append(options))
-    logger = logging.getLogger("werkzeug")
-    level = logger.level
-    yield calls
-    logger.setLevel(level)
+    return calls
 
 
 def test_frontdesk_refuses_a_missing_database(frontdesk_files, server, capsys):
@@ -549,10 +551,12 @@ def test_frontdesk_refuses_a_missing_database(frontdesk_files, server, capsys):
 def test_frontdesk_starts_the_server(frontdesk_files, server, capsys):
     open_db(load_settings().db_file).close()
     assert cli.main(["frontdesk"]) == 0
-    assert server == [{"host": "127.0.0.1", "port": 31420, "threaded": True, "debug": False}]
+    assert server == [
+        {"host": "127.0.0.1", "port": 31420, "threaded": True, "debug": False,
+         "request_handler": cli.SilentRequestHandler}
+    ]
     assert capsys.readouterr().out == "front desk at http://127.0.0.1:31420\n"
     assert frontdesk_files.stat().st_mode & 0o777 == 0o600
-    assert logging.getLogger("werkzeug").level == logging.ERROR
 
 
 def test_frontdesk_reports_a_database_it_cannot_reach(frontdesk_files, server, monkeypatch, capsys, tmp_path):
@@ -578,3 +582,45 @@ def test_frontdesk_reports_a_site_url_that_is_no_origin(frontdesk_files, server,
     )
     assert cli.main(["frontdesk"]) == 1
     assert "site_url" in capsys.readouterr().err and server == []
+
+
+def send(port, request):
+    """Sends the bytes and reads until the server closes; returns the answer's start."""
+    answer = b""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        try:
+            connection.sendall(request)
+            while data := connection.recv(4096):
+                answer += data
+        except ConnectionError:  # closed with part of an over-long request unread
+            pass
+    return answer
+
+
+def test_the_server_logs_no_address(frontdesk_files, roster, tmp_path, capsys, caplog):
+    caplog.set_level(logging.DEBUG)
+    open_db(tmp_path / "a.db").close()
+    app = create_app(
+        db_file=tmp_path / "a.db",
+        config=load_frontdesk_config(load_settings().frontdesk_file),
+        roster=roster,
+        secret="test-secret",
+        clock=lambda: NOW,
+    )
+    server = make_server("127.0.0.1", 0, app, request_handler=cli.SilentRequestHandler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        ordinary = send(server.server_port, b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        send(server.server_port, b"GET / HTTP/9.9\r\n\r\n")
+        send(server.server_port, b"garbage\r\n\r\n")
+        send(server.server_port, b"GET /" + b"a" * 70_000 + b" HTTP/1.1\r\n\r\n")
+        # A target that cannot be split into a URL fails outside the application.
+        send(server.server_port, b"GET http://[ HTTP/1.1\r\n\r\n")
+        after = send(server.server_port, b"GET /about HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    finally:
+        server.shutdown()
+        thread.join()
+    assert b" 200 OK" in ordinary and b" 200 OK" in after
+    logged = capsys.readouterr().err + caplog.text
+    assert "127.0.0.1" not in logged and "code 505" not in logged
