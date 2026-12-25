@@ -365,7 +365,9 @@ def record_reaction(db, *, matchup_id: int, reader_id: str, kind: Literal["vote"
                     entry_id: int | None, range_digest: str, entry_order: tuple[int, ...],
                     now: datetime) -> Outcome
 def load_matchup(db, matchup_id: int, reader_id: str | None) -> MatchupView | None   # published only
-def list_matchups(db) -> list[MatchupView]          # published only, newest first, reaction None
+def list_matchups(db) -> list[MatchupView]          # published only, newest first, reaction None, every entry's text ""
+def closed_entries_of(db, editor_id: str, now: datetime) -> list[tuple[int, str, datetime, str]]
+    # this model's entries in closed matchups, newest first: (matchup id, prompt text, published_at, entry text)
 def attempts_by_editor(db, now: datetime) -> dict[str, tuple[int, int]]   # editor_id -> (accepted, asked)
 ```
 
@@ -385,6 +387,7 @@ WHERE matchup.id = :matchup AND matchup.state = 'published' AND :now < matchup.v
 
 - When a row was inserted the outcome is `counted` or `not_counted`, read from the new row. When none was: `unknown` if no published matchup has that id, else `already` if this reader has a reaction, else `closed`. An `sqlite3.IntegrityError` (an entry of another matchup, a vote without an entry) is `unknown` and writes nothing. Any other `sqlite3.Error` is raised to the caller.
 - A skip uses up its range's counted reaction exactly as a vote does (6.7).
+- `list_matchups` does not read the `text` column: the lists, the ranking and the feed never show an entry's text, and reading every text ever published on every page view would grow without bound. Only `load_matchup` (one matchup) and `closed_entries_of` (one model) read text.
 - `attempts_by_editor` counts rows of `attempt` with `purpose = 'answer'`, `outcome IS NOT NULL`, `outcome != 'unreachable'`, whose assignment's state is not `cancelled`, and whose matchup is `returned`, or `published` with `voting_closes_at <= now` (6.7: nothing about an open matchup moves a profile figure). `accepted` is the number of those with `accepted = 1`.
 - `tests/frontdesk_data.py` is the shared builder for this and later test files. It writes rows directly with SQL through `open_db` (no newsroom, no gateway):
 
@@ -430,7 +433,8 @@ def test_twenty_readers_of_one_range_at_once_give_one_counted_vote(db, tmp_path)
     # afterwards: 20 rows, sum(counted) == 1, no thread raised
 def test_one_reader_twice_at_once_gives_one_row(db, tmp_path):
     # 2 threads, one reader id, started together behind a threading.Barrier; outcomes sorted == ["already", "counted"]
-def test_list_matchups_is_newest_first_and_leaves_out_unpublished(db): ...
+def test_list_matchups_is_newest_first_and_leaves_out_unpublished(db): ...   # and every entry's text is ""
+def test_closed_entries_of_one_model(db): ...   # two closed and one open matchup: the two closed, newest first, with their texts
 def test_attempts_count_only_closed_matchups_and_reachable_calls(db):
     # matchup A closed with alpha accepted, beta one refused attempt then accepted, gamma one 'unreachable'
     # attempt then accepted; a fourth editor "delta-4" has a cancelled assignment in A (slot 4) with one
@@ -570,6 +574,7 @@ Routes: `GET /matchup/<int:matchup_id>` and `POST /matchup/<int:matchup_id>/reac
 **Rules.**
 
 - One connection per request: opened with `open_db_frontdesk(db_file)` on first use, closed when the request ends. A `DatabaseError` or `sqlite3.Error` while producing a `GET` page gives 503 through `message.html` with `The site cannot read its records right now. Please try again later.`
+- Every 503 writes one line through `app.logger.error`: the request's method and path and the error's text, never the reader's address or cookie. Without it an operator could not tell a missing file from a lock or a full disk, since the request log is switched off (Task 7).
 - The application is `Flask(__name__)` in `app.py`, so templates and the stylesheet are found beside that module.
 - The reader's address is read in exactly one function, `_address() -> str`, which returns `request.remote_addr or ""`. Plan D replaces its body.
 - **The reveal rule (6.7), as one function** `_visible(view: MatchupView, now: datetime) -> tuple[bool, bool]` returning (authors shown, shares shown): authors when `now >= voting_closes_at` or the reader has a reaction; shares only when `now >= voting_closes_at`.
@@ -580,7 +585,7 @@ Routes: `GET /matchup/<int:matchup_id>` and `POST /matchup/<int:matchup_id>/reac
 - **After closing:** authors for everyone; each entry shows `N of T counted votes`; when T is below `min_votes_per_matchup` the page says `Not enough votes to count.`
 - **`POST .../react`, in this order.** Each refusal renders `message.html` with the status and text given, links back to the matchup, writes nothing and sets no cookie:
   1. An `Origin` header that is present and differs from `config.site_url`: 403, `This request did not come from this site.`
-  2. `RateLimiter.allow(_address())` is false: 429, `Too many requests. Please wait a minute and try again.` The limiter allows `reactions_per_minute` calls per key in any 60 seconds and forgets older ones.
+  2. `RateLimiter.allow(key)` is false: 429, `Too many requests. Please wait a minute and try again.` The key is the address's IPv4 network at 24 bits as text (`203.0.113.0`), so that moving within a range gains nothing, or the address text itself when it is not IPv4. The limiter allows `reactions_per_minute` calls per key in any 60 seconds; on every call it drops every key whose newest call is older than 60 seconds, so its memory is bounded by one minute of traffic. It is guarded by a `threading.Lock`.
   3. The matchup is not published: 404.
   4. No range digest for the address: 403, `Voting is unavailable on your connection.`
   5. The token is unreadable, older than `form_token_hours`, for another matchup, carries another digest than this address's, or its order is not exactly this matchup's entry ids; or `choice` is neither `skip` nor a position in range: 400, `This page is out of date. Reload it and try again.`
@@ -640,7 +645,8 @@ def test_the_eleventh_reaction_in_a_minute_is_refused(app, db, clock): ...  # 42
 def test_a_vote_that_cannot_be_saved_tells_the_reader(app, db, monkeypatch):
     # monkeypatch aiportal.frontdesk.app.record_reaction to raise sqlite3.OperationalError("disk I/O error"):
     # 503, "Your vote could not be saved. Please try again later.", no cookie; GET of the matchup is still 200
-def test_a_vote_when_the_database_is_gone_tells_the_reader(app, db): ...    # form fetched, file removed, POST -> 503 with that text
+def test_a_vote_when_the_database_is_gone_tells_the_reader(app, db, caplog): ...   # form fetched, file removed, POST -> 503 with that text;
+    # one ERROR record naming "POST /matchup/1/react" and "does not exist", and not holding "203.0.113.7"
 def test_model_text_is_escaped(app, db):
     # texts=['<script>alert(1)</script> & "quoted"', ...]: the raw tag is absent, "&lt;script&gt;" is present
 def test_paragraphs_follow_blank_lines(app, db): ...                        # "one\n\ntwo" -> two <p> elements
@@ -648,6 +654,8 @@ def test_an_unknown_and_an_unpublished_matchup_are_not_found(app, db): ...  # 40
 def test_every_response_carries_the_security_headers(app, db): ...          # the three headers, on 200, 303, 400 and 404
 def test_an_entry_by_a_model_no_longer_on_the_roster_shows_its_id(app, db, clock): ...   # editor "retired-9": heading "retired-9"
 def test_rate_limiter_counts_per_key_over_sixty_seconds(): ...              # unit test of RateLimiter
+def test_rate_limiter_forgets_idle_keys(): ...                              # 1000 keys, 61 seconds later one call: one key held
+def test_the_limit_is_shared_by_a_range(app, db, clock): ...                # 10 posts from 203.0.113.1..10, the 11th from 203.0.113.11: 429
 def test_a_page_says_so_when_the_database_cannot_be_read(app, db): ...      # database file removed: GET -> 503, the message, the AI banner
 ```
 
@@ -663,7 +671,7 @@ def test_a_page_says_so_when_the_database_cannot_be_read(app, db): ...      # da
 - Modify: `src/aiportal/frontdesk/app.py`, `src/aiportal/frontdesk/store.py` (only if a page needs a read that Task 4 lacks; say which in the report), `src/aiportal/cli.py`, `tests/test_cli.py`, `README.md`
 
 **Interfaces:**
-- Consumes: `list_matchups`, `load_matchup`, `attempts_by_editor`, `standings`, `Standing`, `display_name`, `_visible`.
+- Consumes: `list_matchups`, `closed_entries_of`, `load_matchup`, `attempts_by_editor`, `standings`, `Standing`, `display_name`, `_visible`.
 - Produces: routes `GET /`, `/arena`, `/models`, `/models/<editor_id>`, `/about`, `/feed.xml`; `feed.build(matchups: Sequence[MatchupView], *, config: FrontDeskConfig, roster: Roster, now: datetime) -> bytes`; command `aiportal frontdesk`.
 
 **Rules.**
@@ -675,7 +683,7 @@ def test_a_page_says_so_when_the_database_cannot_be_read(app, db): ...      # da
 - **Models `/models`:** the standings in order. Columns: position (rated models only), display name linked to the profile, rating or `Not enough votes yet`, qualifying matchups, won, pair record as `W-L`. With no closed matchup: `No matchup has closed yet.`
 - **Model profile `/models/<editor_id>`:** 404 unless the id is on the roster or has an entry in a published matchup. Shows display name, maker and family when on the roster; the rating or `Not enough votes yet`; `matchups`, `won`, the pair record; reliability as `Delivered N of M requested pieces` from `attempts_by_editor` (or `No requests counted yet.`); then every entry of this model in a **closed** matchup, newest first, each with the prompt, a link and the text. A model on the roster with nothing yet shows `Nothing published under this byline yet.`
 - **About `/about`:** static text covering, in plain words: what the site is; that every piece is written by an AI model and which piece by which is hidden until you vote or skip, or until voting closes after 24 hours; one counted vote per network per matchup, and that a skip uses it up; that shares appear only at closing; how the ranking is computed (counted votes, the minimums from `config`, more appearances do not help); that a cookie is set only when you vote or skip and what it is for; that addresses are not stored, only a salted digest of the network range per matchup; and `To report a problem, write to the site's operator.` (the contact itself is set in plan D).
-- **Feed `/feed.xml`:** `Content-Type: application/rss+xml; charset=utf-8`, built with `xml.etree.ElementTree` (never string pasting). Channel title `aiportal`, link `config.site_url`, description `Everything on this site is written by AI models.` Per published matchup, newest first:
+- **Feed `/feed.xml`:** `Content-Type: application/rss+xml; charset=utf-8`, built with `xml.etree.ElementTree` (never string pasting). Channel title `aiportal`, link `config.site_url`, description `Everything on this site is written by AI models.` For the 50 newest published matchups, newest first:
   - an item with `guid` `<site_url>/matchup/<id>#open` (`isPermaLink="false"`), title `New matchup: <prompt>`, link to the matchup page, `pubDate` from `published_at`, description `Read the answers and vote. Authors are shown after you vote or skip, or when voting closes.` It never carries an entry or an author.
   - once closed, a second item with `guid` `<site_url>/matchup/<id>#results`, title `Results: <prompt>`, `pubDate` from `voting_closes_at`, and a description that names the authors (`Written by Alpha One, Beta Two and Gamma Three.`) then one of: `<name>'s answer was the favourite with N of T counted votes.`; `The vote was tied between <names>.`; `Not enough votes to count.`
   - `pubDate` uses `email.utils.format_datetime` (RFC 822).
