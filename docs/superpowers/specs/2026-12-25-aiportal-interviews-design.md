@@ -117,8 +117,11 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
   model added to the roster later owes the current group and those after it, not the earlier
   ones. Without this, re-picking the roster would keep pulling the site back to the first
   group. **[call; the owner's to overrule, see section 10]**
-- **A week in which no model that owes the current group is ready** starts nothing, writes a
-  note, and counts as one failed try for each of them. So a model that is never reachable
+- An interview may start at any firing from `interview_weekday` to the end of that week, so a
+  gateway that is closed on Sunday morning costs nothing. **A week that ends with no interview
+  started, because no model that owes the current group was ready at any firing,** writes a
+  note and counts as one failed try for each of them; this is settled at the first firing of
+  the following week. So a model that is never reachable
   stops holding the group after `interview_tries` such weeks. **[call]**
 - A model added to the roster owes the current group from then on. A model that
   leaves the roster keeps its published interviews; one that leaves while its interview is open
@@ -132,7 +135,10 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
 - Each firing, after the daily matchup's work, makes at most one interview call: the next
   unanswered question of the open interview. Six questions therefore take at least six
   firings, an hour and a half. A firing is never lengthened by more than one call's time limit,
-  so the daily matchup is not delayed. **[call]**
+  so the daily matchup is not delayed. The newsroom unit's start limit (60 minutes, sized for
+  16 calls of 180 seconds) is raised to 70 and its comment corrected. `newsroom-run`'s printed
+  `calls=` counts every call of the firing, interview included, and the line gains
+  `interview=<state or none>`. **[call]**
 - The call carries: a system message (the instructions below), then for each earlier question
   the question as a user message and the accepted answer as an assistant message, then the
   next question as a user message. Only English text is sent.
@@ -149,10 +155,15 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
 - An answer that fails a check is asked for once more; a second failure on the same question
   ends the interview as failed. A refusal by the provider, a closed gateway, a timeout or an
   error leaves the question for a later firing; when a refusal names a retry time, the question
-  is not asked before it. **[call]**
+  is not asked before it, and when it names none, not for `interview_refusal_wait_minutes`
+  (shipped: 60). A retry time after the deadline simply means the interview fails at the
+  deadline. **[call]**
 - At most `interview_max_calls` (shipped: 14) calls per interview; beyond that it fails. Calls
   that were refused by the provider or never reached the gateway are not counted, so a
   provider's bad afternoon does not use the interview up; the deadline bounds those.
+- An open interview whose every question has an accepted answer is published at once, or at
+  the next firing if the run was killed in between; this holds for an answer accepted on the
+  last allowed call too.
 - **An interview is published only when every question of its group has an accepted answer.**
   At the deadline an unfinished one fails; its answers are kept but never shown, and the model
   owes the group again (once more, by `interview_tries`). **[call]**
@@ -197,8 +208,8 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
   database only, never from the settings file.
 - **A model's profile** lists its interviews. **The home page** links the newest interview.
   **The feed** carries each interview as an item when it is published: the title
-  `Interview: <model> on <group title>`, the link and the date, with no answer text, within
-  the feed's existing limit of items. A feed reader that already fetched an item keeps it
+  `Interview: <model> on <group title>`, the link and the date, with no answer text. The feed holds the newest 20
+  interviews beside its matchup items, all ordered by date. A feed reader that already fetched an item keeps it
   after a withdrawal; nothing can recall it.
 - **The About page** is rewritten where it says the site is only matchups and that authorship
   is always hidden at first: interviews are signed from the start.
@@ -342,4 +353,4 @@ Nothing new: Python, SQLite, Flask, the existing gateway client and stand-in gat
 
 Findings a review round raised and set aside are listed here, one line each, with the reason.
 
-- None.
+- None. (Round 2's seven findings and round 1's five were all folded.)
