@@ -930,23 +930,37 @@ Rules (design 5.6, decision 13), in this order:
    (`fcntl.flock` on its descriptor, without waiting) until the run ends; a second run is refused:
    `a backup is in progress`. Only then is a `.partial` left by a killed run removed.
 3. The final name is `aiportal-<20261225T183000Z>.db`; if it exists, refused, nothing changed.
-4. The copy is made by `source.backup(copy, pages=16, progress=_copied)` into the final name plus `.partial`, created with mode
-   600, and set to `PRAGMA journal_mode = DELETE`, so that it is one file.
-5. The check: `PRAGMA integrity_check` gives the one row `ok`, and `user_version` is the source's.
-6. `os.rename` to the final name; then all but the newest `keep` files matching
-   `aiportal-????????T??????Z.db` are deleted, by name. No other file is touched.
+4. The copy is made by `source.backup(copy, pages=-1, progress=_copied)` into the final name plus `.partial`, created with mode
+   600, and set to `PRAGMA journal_mode = DELETE`, so that it is one file. In one step: between steps a write to
+   the source starts the copy again, so under steady votes a copy in steps never ends. In WAL mode the one step
+   holds up no writer. The connection that wrote the copy is then closed.
+5. The check, on a new connection to the `.partial` opened with `mode=ro` (the one that wrote it answers from its
+   memory, and passes a file whose first page is damaged): `PRAGMA integrity_check` gives the one row `ok`, and `user_version` is the source's.
+6. `os.rename` to the final name and `os.fsync` of the folder; then all but the newest `keep` files matching
+   `aiportal-????????T??????Z.db` are deleted, by name, but never the copy just made (after a clock set back its
+   name can be the oldest, and fifteen stay). No other file is touched.
 
 A failure at 4 or 5 removes the `.partial` file and its companions, deletes nothing else and raises
 `BackupError`. Both connections are closed before a rename or a removal. `aiportal
-db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr and returns 1.
+db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr and returns 1. A missing database's
+message names its path: the command runs from a timer, where a wrong path must be seen.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_backup.py`:
   - `test_a_backup_is_a_whole_database`: its rows equal the source's; file mode 600, folder 700; the
     folder holds that one file.
-  - `test_a_vote_cast_during_the_copy`: five matchups of 9,000-character texts (over 60 pages), and
-    `_copied` replaced by one that, on its first call, records a reaction through a second connection
-    and notes how many pages remained: some did. The copy passes `PRAGMA integrity_check`; the
-    reaction is in it or in the next one. (Prototyped 2026-12-25: SQLite takes the change in.)
+  - `test_votes_during_the_copy_do_not_hold_it_up`: five matchups of 9,000-character texts (over 60 pages), and
+    `_copied` replaced by one that records a reaction of a new reader through a second connection at each call and
+    raises after twenty calls. The run ends; the copy passes `PRAGMA integrity_check`; every reaction is in it or
+    in the next one. (Tried 2026-12-25: with `pages=16` the copy starts again at every call.)
+  - `test_a_damaged_copy_is_refused`: with fourteen copies present, `_problem` replaced by one that first writes
+    zeros over bytes 100 to 3999 of the `.partial` and then calls the real one: `BackupError`, the same fourteen
+    names. It must fail when the check uses the connection that wrote the copy, and when `integrity_check` is skipped.
+  - `test_a_copy_of_another_version_is_refused`: the real `_problem` on a good copy gives `None` for its version and
+    a text naming both versions for another.
+  - `test_the_copy_has_no_final_name_until_it_is_checked`: seen from a `_problem` that calls the real one, the
+    folder holds only `<final name>.partial`, mode 600.
+  - `test_the_name_is_utc`: `now` at UTC+5 gives the UTC name; a naive `now` raises `ValueError`, no folder made.
+  - `test_after_a_clock_set_back_the_new_copy_stays`: fourteen later names present: the new copy is there too.
   - `test_fourteen_are_kept`: fifteen runs a day apart leave the newest fourteen, and leave
     `notes.txt`, `aiportal-v2-backup-20261225T110118Z.db` and a folder named
     `aiportal-20200101T000000Z.db.d` alone.
@@ -959,7 +973,7 @@ db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr a
     and the `.partial` is still there.
 
   In `tests/test_cli.py`: `test_db_backup_prints_where` and `test_db_backup_reports_a_missing_database`
-  (the message on stderr, 1, no database created).
+  (the message on stderr with the path in it, 1, no database created).
 - [ ] **Step 2: Run them, see them fail. Step 3: implement. Step 4: the whole suite passes.**
 - [ ] **Step 5: Commit** `A backup command that checks its copy and keeps fourteen`.
 
