@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Matchup {{ view.id }} - aiportal{% endblock %}
+{% block content %}
+  <header>
+    <p class="label">PROMPT</p>
+    <h1>{{ view.prompt_text }}</h1>
+    <p class="meta">Published <time datetime="{{ date }}">{{ date }}</time></p>
+  </header>
+  {% if reaction_line %}<p class="notice">{{ reaction_line }}</p>{% endif %}
+  {% if unavailable %}<p class="notice">{{ unavailable }}</p>{% endif %}
+  {% if too_few %}<p class="notice">Not enough votes to count.</p>{% endif %}
+  {% if token %}
+    <form method="post" action="{{ url_for('react', matchup_id=view.id) }}">
+      <input type="hidden" name="token" value="{{ token }}">
+  {% endif %}
+  <div class="columns">
+    {% for column in columns %}
+      <article{% if column.chosen %} class="chosen"{% endif %}>
+        <h2>{% if column.link %}<a href="{{ column.link }}">{{ column.heading }}</a>{% else %}{{ column.heading }}{% endif %}</h2>
+        {% if column.chosen %}<p class="label">Your choice</p>{% endif %}
+        {% if column.share %}<p class="meta">{{ column.share }}</p>{% endif %}
+        <div class="text">
+          {% for paragraph in column.text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+        </div>
+        {% if token %}<button name="choice" value="{{ loop.index }}">This one</button>{% endif %}
+      </article>
+    {% endfor %}
+  </div>
+  {% if token %}
+      <p><button class="skip" name="choice" value="skip">Skip and show me who wrote these</button></p>
+    </form>
+  {% endif %}
+  {% if time_left %}<p class="meta">Voting closes in {{ time_left }}</p>{% endif %}
+{% endblock %}

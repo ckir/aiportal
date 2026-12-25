@@ -1,0 +1,274 @@
+"""The front desk's web application: requests wired to the rules and to the store."""
+
+import ipaddress
+import random
+import re
+import sqlite3
+import threading
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from flask import Flask, abort, g, redirect, render_template, request, url_for
+
+from aiportal.db import DatabaseError, open_db_frontdesk
+from aiportal.frontdesk.config import FrontDeskConfig
+from aiportal.frontdesk.identity import FormToken, Signer, new_reader_id, range_digest
+from aiportal.frontdesk.store import EntryView, MatchupView, load_matchup, record_reaction
+from aiportal.roster import Roster
+
+_COOKIE = "aiportal_reader"
+_COOKIE_SECONDS = 365 * 24 * 60 * 60
+_LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
+_WINDOW = timedelta(seconds=60)
+_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';"
+    " frame-ancestors 'none'; base-uri 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+_NOT_FOUND = "There is no such page."
+_UNAVAILABLE = "Voting is unavailable on your connection."
+_OUT_OF_DATE = "This page is out of date. Reload it and try again."
+_CANNOT_READ = "The site cannot read its records right now. Please try again later."
+_CANNOT_SAVE = "Your vote could not be saved. Please try again later."
+
+
+class RateLimiter:
+    """At most `per_minute` allowed calls for a key in any 60 seconds; kept in memory."""
+
+    def __init__(self, per_minute: int, clock: Callable[[], datetime]) -> None:
+        self._per_minute = per_minute
+        self._clock = clock
+        self._calls: dict[str, deque[datetime]] = {}  # allowed calls only, oldest first
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        with self._lock:
+            now = self._clock()
+            horizon = now - _WINDOW
+            for idle in [name for name, calls in self._calls.items() if calls[-1] < horizon]:
+                del self._calls[idle]
+            calls = self._calls.setdefault(key, deque())
+            while calls and calls[0] < horizon:
+                calls.popleft()
+            if len(calls) >= self._per_minute:
+                return False
+            calls.append(now)
+            return True
+
+
+def display_name(roster: Roster, editor_id: str) -> str:
+    editor = roster.get(editor_id)
+    return editor_id if editor is None else editor.display_name
+
+
+@dataclass(frozen=True)
+class _Column:
+    heading: str
+    link: str | None  # to the author's profile, once the author is shown
+    text: str
+    share: str | None
+    chosen: bool
+
+
+def _address() -> str:
+    return request.remote_addr or ""
+
+
+def _rate_key(address: str) -> str:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    # A mapped address is IPv4 to `range_digest`, so it shares that range's limit.
+    if isinstance(parsed, ipaddress.IPv6Address):
+        parsed = parsed.ipv4_mapped
+        if parsed is None:
+            return address
+    return str(ipaddress.ip_network((parsed, 24), strict=False).network_address)
+
+
+def _paragraphs(text: str) -> list[str]:
+    return [part for part in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()) if part]
+
+
+def _visible(view: MatchupView, now: datetime) -> tuple[bool, bool]:
+    """(authors shown, shares shown): the reveal rule."""
+    closed = now >= view.voting_closes_at
+    return closed or view.reaction is not None, closed
+
+
+def _in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], None]) -> list[EntryView]:
+    entries = {entry.id: entry for entry in view.entries}
+    if view.reaction is not None:
+        return [entries[entry_id] for entry_id in view.reaction.order]
+    order = list(entries)
+    if now < view.voting_closes_at:
+        shuffle(order)
+    return [entries[entry_id] for entry_id in order]
+
+
+def _columns(view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster) -> list[_Column]:
+    authors, shares = _visible(view, now)
+    total = sum(entry.votes for entry in view.entries)
+    chosen = None if view.reaction is None else view.reaction.entry_id
+    return [
+        _Column(
+            heading=display_name(roster, entry.editor_id) if authors else f"Editor {position}",
+            link=f"/models/{entry.editor_id}" if authors else None,
+            text=entry.text,
+            share=f"{entry.votes} of {total} counted votes" if shares else None,
+            chosen=entry.id == chosen,
+        )
+        for position, entry in enumerate(entries, 1)
+    ]
+
+
+def _reaction_line(view: MatchupView) -> str | None:
+    if view.reaction is None:
+        return None
+    if not view.reaction.counted:
+        return "A vote from your network was already recorded for this matchup, so yours was not counted."
+    return "Your vote was counted." if view.reaction.kind == "vote" else "You skipped this matchup."
+
+
+def _time_left(view: MatchupView, now: datetime) -> str:
+    minutes = max(0, int((view.voting_closes_at - now).total_seconds() // 60))
+    return f"{minutes // 60}h {minutes % 60}m"
+
+
+def _message(status: int, message: str, matchup_id: int | None = None):
+    page = render_template("message.html", message=message, matchup_id=matchup_id)
+    return page, status, {"Cache-Control": "no-store"}
+
+
+def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
+               clock: Callable[[], datetime],
+               shuffle: Callable[[list[int]], None] = random.shuffle) -> Flask:
+    app = Flask(__name__)
+    app.add_template_filter(_paragraphs, "paragraphs")
+    signer = Signer(secret)
+    limiter = RateLimiter(config.reactions_per_minute, clock)
+
+    def database() -> sqlite3.Connection:
+        if "db" not in g:
+            g.db = open_db_frontdesk(db_file)
+        return g.db
+
+    @app.teardown_request
+    def close_database(error: BaseException | None) -> None:
+        if "db" in g:
+            g.pop("db").close()
+
+    @app.after_request
+    def add_headers(response):
+        response.headers.update(_HEADERS)
+        return response
+
+    @app.errorhandler(404)
+    def not_found(error):
+        return _message(404, _NOT_FOUND)
+
+    @app.errorhandler(DatabaseError)
+    @app.errorhandler(sqlite3.Error)
+    def database_failed(error):
+        app.logger.error("%s %s: %s", request.method, request.path, error)
+        if request.method == "POST":
+            return _message(503, _CANNOT_SAVE, request.view_args["matchup_id"])
+        return _message(503, _CANNOT_READ)
+
+    @app.get("/matchup/<int:matchup_id>")
+    def matchup(matchup_id: int):
+        if matchup_id > _LARGEST_ID:
+            abort(404)
+        now = clock()
+        reader = signer.read_reader(request.cookies.get(_COOKIE))
+        view = load_matchup(database(), matchup_id, reader)
+        if view is None:
+            abort(404)
+        entries = _in_order(view, now, shuffle)
+        open_to_reader = now < view.voting_closes_at and view.reaction is None
+        token = None
+        if open_to_reader:
+            digest = range_digest(_address(), view.range_salt, view.range_v4_bits)
+            if digest is not None:
+                order = tuple(entry.id for entry in entries)
+                token = signer.form_token(FormToken(view.id, order, digest, reader or new_reader_id()), now)
+        page = render_template(
+            "matchup.html",
+            view=view,
+            date=view.published_at.date().isoformat(),
+            columns=_columns(view, entries, now, roster),
+            token=token,
+            time_left=_time_left(view, now) if open_to_reader else None,
+            unavailable=_UNAVAILABLE if open_to_reader and token is None else None,
+            reaction_line=_reaction_line(view),
+            too_few=_visible(view, now)[1]
+            and sum(entry.votes for entry in view.entries) < config.min_votes_per_matchup,
+        )
+        return page, {"Cache-Control": "no-store"}
+
+    @app.post("/matchup/<int:matchup_id>/react")
+    def react(matchup_id: int):
+        def refuse(status: int, message: str):
+            return _message(status, message, matchup_id)
+
+        origin = request.headers.get("Origin")
+        if origin is not None and origin != config.site_url:
+            return refuse(403, "This request did not come from this site.")
+        address = _address()
+        if not limiter.allow(_rate_key(address)):
+            return refuse(429, "Too many requests. Please wait a minute and try again.")
+        view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, None)
+        if view is None:
+            return refuse(404, _NOT_FOUND)
+        digest = range_digest(address, view.range_salt, view.range_v4_bits)
+        if digest is None:
+            return refuse(403, _UNAVAILABLE)
+        now = clock()
+        max_age = timedelta(hours=config.form_token_hours)
+        token = signer.read_form_token(request.form.get("token"), now, max_age)
+        if (
+            token is None
+            or token.matchup_id != view.id
+            or token.digest != digest
+            or sorted(token.order) != [entry.id for entry in view.entries]
+        ):
+            return refuse(400, _OUT_OF_DATE)
+        # Looked up as text: only the exact positions the page offers are accepted.
+        choices = {str(position): entry_id for position, entry_id in enumerate(token.order, 1)}
+        choices["skip"] = None
+        choice = request.form.get("choice")
+        if choice not in choices:
+            return refuse(400, _OUT_OF_DATE)
+        reader = signer.read_reader(request.cookies.get(_COOKIE)) or token.reader
+        outcome = record_reaction(
+            database(),
+            matchup_id=view.id,
+            reader_id=reader,
+            kind="skip" if choice == "skip" else "vote",
+            entry_id=choices[choice],
+            range_digest=digest,
+            entry_order=token.order,
+            now=now,
+        )
+        if outcome == "closed":
+            return refuse(409, "Voting has closed.")
+        if outcome == "unknown":
+            return refuse(404, _NOT_FOUND)
+        response = redirect(url_for("matchup", matchup_id=view.id), 303)
+        response.set_cookie(
+            _COOKIE,
+            signer.reader_cookie(reader),
+            max_age=_COOKIE_SECONDS,
+            path="/",
+            secure=config.cookie_secure,
+            httponly=True,
+            samesite="Lax",
+        )
+        return response
+
+    return app

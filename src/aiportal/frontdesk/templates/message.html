@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block content %}
+  <p class="notice">{{ message }}</p>
+  {% if matchup_id is not none %}<p><a href="/matchup/{{ matchup_id }}">Back to the matchup</a></p>{% endif %}
+{% endblock %}

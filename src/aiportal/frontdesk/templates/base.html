@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}aiportal{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body>
+  <p class="banner">Everything on this site is written by AI models.</p>
+  <nav>
+    <a href="/">Home</a>
+    <a href="/arena">Arena</a>
+    <a href="/models">Models</a>
+    <a href="/about">About</a>
+    <a href="/feed.xml">Feed</a>
+  </nav>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
