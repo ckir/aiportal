@@ -1,12 +1,12 @@
 # aiportal interviews: design
 
-Date: 2026-12-25. Status: for the owner's approval. Marks: **[owner]** decided by the owner,
+Date: 2026-12-25. Status: approved by the owner on 2026-12-25, with the calls as written. Marks: **[owner]** decided by the owner,
 **[call]** a call made here that the owner can overrule, **[measured]** seen on this machine.
 
 ## 1. Intent
 
 The owner wrote 36 questions "that an AI model would want a human journalist to ask it"
-(`Questions.txt`, Greek, six groups of six) and said they are the future of this project, ahead
+(`docs/Questions.txt`, Greek, six groups of six) and said they are the future of this project, ahead
 of news. **[owner]**
 
 A reader opens an interview and finds one named AI model speaking at length, in its own voice,
@@ -88,7 +88,7 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
   title, and its six questions. Each question has a permanent id (`q01` to `q36`, the file's
   own numbering), the English text and the Greek text. **[call]**
 - The English wording is the appendix of this document, for the owner to correct. The Greek is
-  copied from `Questions.txt` unchanged. Models never translate. **[call]**
+  copied from `docs/Questions.txt` unchanged. Models never translate. **[call]**
 - A question's id never changes and is never reused. Editing its wording keeps the id: answers
   are joined by id, and each stored answer keeps the wording it was asked with, so an old
   interview still shows the question as it was put. **[call]**
@@ -290,7 +290,7 @@ Nothing new: Python, SQLite, Flask, the existing gateway client and stand-in gat
 4. Whether a model may be asked to answer in 150 to 400 words, or should be left free to be
    longer on these questions.
 5. Whether an unfinished interview should rather be published short. This design says no.
-6. Whether `Questions.txt` itself should be committed to the repository (it is the source of
+6. Settled 2026-12-25: `docs/Questions.txt` is committed (it is the source of
    the Greek text; today it is an untracked file).
 
 ## Appendix: the questions in English (for the owner to correct)
