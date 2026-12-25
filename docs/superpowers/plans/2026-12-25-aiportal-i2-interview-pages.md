@@ -25,7 +25,7 @@
 - The front desk reads questions and titles from the database only, never from `config/interview.toml` (spec 6.6).
 - Greek text is copied, never changed by code: no `lower()`, `upper()`, `capitalize()` or `title()` on it, and no CSS `text-transform`.
 - Dates on pages are written as the existing pages write them: `published_at.date().isoformat()` inside `<time datetime="...">` (`templates/home.html:11-14`).
-- Test gate, as the repository uses it: `uv run pytest -q` (today: `1159 passed`) and no new `uv run ruff check --output-format concise <file>` finding in a file the task touches. The tree has old findings (recorded in `TODO.md`); take the count for each touched file before editing it. No stricter flags.
+- Test gate, as the repository uses it: `uv run pytest -q` (today: `1159 passed`) and no new `uv run ruff check --output-format concise <file>` finding in a file the task touches. The tree has old findings (recorded in `TODO.md`); take the count for each touched file before editing it. No stricter flags. One known exception: a test file that imports the fixtures `app`, `db` and `clock` from `test_frontdesk_matchup` gets `F401` on those imports and `F811` on every test that names them as parameters, as `tests/test_frontdesk_pages.py` does today (3 and 65 of its 70 findings). In `tests/test_frontdesk_interviews.py` those two codes, from those imports only, are expected; any other code is a new finding. Do not add `noqa` and do not move the fixtures.
 - Commit after each task; do not push.
 
 ## Decisions made here
@@ -129,7 +129,7 @@ def add_interview(db, *, editor_id: str = "alpha-1", display_name: str = "Alpha 
     `week` is T0's date plus seven days per interview already stored. Family is the display name's
     first word. `texts` defaults to "Answer <position> by <editor_id>." Every answer is accepted
     whatever the state, so that an open or failed interview has text a page could wrongly show.
-    state "open": no published_at; "failed": failed_reason "checks"; `withdrawn` sets withdrawn_at
+    state "open": no published_at; "failed": no published_at and failed_reason "checks"; `withdrawn` sets withdrawn_at
     to `published_at` and needs state "published"."""
 ```
 
@@ -585,7 +585,7 @@ No subagent runs this. It makes no gateway call and uses no port.
 
 ## Rollout (the owner's to order; not part of execution)
 
-No backup and no upgrade: the database is not changed. Move the runtime checkout to the merged commit (`git -C ~/.local/share/aiportal-runtime/newsroom checkout --detach <sha>` then `uv sync`; the checkout's local edit to `config/interview.toml` stays, since this plan does not touch that file), restart `aiportal-frontdesk.service`, and fetch `/interviews` and `/about` on `http://127.0.0.1:31420`. Going back is moving the checkout back and restarting. While interviews are switched off there, `/interviews` says that none has been published.
+No backup and no upgrade: the database is not changed. The newsroom timer runs from the same checkout, so first stop `aiportal-newsroom.timer` and wait until `systemctl --user is-active aiportal-newsroom.service` no longer says `active` or `activating`; then move the runtime checkout to the merged commit (`git -C ~/.local/share/aiportal-runtime/newsroom checkout --detach <sha>` then `uv sync`; the checkout's local edit to `config/interview.toml` stays, since this plan does not touch that file), restart `aiportal-frontdesk.service`, start the timer again, and fetch `/interviews` and `/about` on `http://127.0.0.1:31420`. Going back is the same steps with the earlier commit. While interviews are switched off there, `/interviews` says that none has been published.
 
 ## Stand-downs
 
@@ -593,3 +593,4 @@ Findings a review round raised and set aside, one line each, with the reason.
 
 - Round 1: the snapshot test pins the exact statements `BEGIN` and `ROLLBACK`, so an equally correct `BEGIN DEFERRED` would fail it. Kept: Task 1 names those two statements, so there is one way to write it, and the test has nothing else to hold on to.
 - Round 2 (clean): the design's "the front desk reads the questions from the database only" has no test of its own. Kept: the tests' wordings exist only in the test database, so a page that read the settings file could not show them; and Global Constraints forbids the read.
+- Own pass (before the handover): the lint gate named an impossible target for the new page-test file; the test helper did not say a failed interview has no publication time; the rollout moved the shared checkout without waiting for the newsroom to be at rest. All three folded.
