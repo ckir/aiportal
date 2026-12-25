@@ -310,8 +310,9 @@ def test_a_command_reads_the_settings_file(monkeypatch, tmp_path, capsys):
   `""`.
 
 Rules (design 5.2, decisions 6 and 7). With the setting empty: `request.remote_addr or ""`, as
-today. With it set: the header's value, unchanged, must be accepted by `ipaddress.ip_address`;
-otherwise `""`. No stripping. A header sent twice reaches the application as one value joined with
+today. With it set: the header's value, unchanged, must hold no `%` and be accepted by
+`ipaddress.ip_address`; otherwise `""`. (Python takes anything after `%` in an IPv6 address as its scope, commas
+included, so without the first rule `::ffff:203.0.113.7%x, 198.51.100.1` is an address.) No stripping. A header sent twice reaches the application as one value joined with
 a comma (measured, under gunicorn and in Flask's test client), so it is refused by the same rule. The connection's address and every other header are never
 consulted. In `react`, after the Origin check and before `limiter.allow`: an empty address
 answers 403 with the existing `_UNAVAILABLE` text. In `matchup`, an empty address already gives
@@ -328,7 +329,8 @@ client_address_header = ""
 `load_frontdesk_config` refuses a value that is not a string, or is non-empty and does not match
 `[A-Za-z][A-Za-z0-9-]*`, with the reason `must be empty or a header name of letters, digits and
 hyphens`. It also refuses a `host` other than `127.0.0.1` or `::1`, with the reason `must be
-127.0.0.1 or ::1: this command is for this machine only` (design 5.1).
+127.0.0.1 or ::1: this command is for this machine only` (design 5.1); one that is not a string or is empty keeps today's
+`must be a string`.
 
 - [ ] **Step 1: Write the failing tests.** In `tests/test_frontdesk_config.py`, following that
   file's existing way of writing a settings file and expecting `ConfigError`: the header accepts
@@ -366,6 +368,7 @@ def test_the_header_is_the_address_and_the_connection_is_ignored(header_app, db)
     [], [(HEADER, "")], [(HEADER, "203.0.113.7, 198.51.100.1")], [(HEADER, " 203.0.113.7 x")],
     [(HEADER, "not-an-address")], [(HEADER, "203.0.113.7:443")],
     [(HEADER, "203.0.113.7"), (HEADER, "203.0.113.7")],
+    [(HEADER, "::ffff:203.0.113.7%x"), (HEADER, "198.51.100.1")],
     [("X-Forwarded-For", "203.0.113.7")], [("X-Real-Ip", "203.0.113.7")],
 ])
 def test_without_one_good_value_there_is_no_form_and_no_vote(header_app, db, headers):
