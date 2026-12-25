@@ -470,7 +470,8 @@ logger_class = "aiportal.frontdesk.gunicorn_log.QuietLogger"
 - `msg` in `_WITH_ARGUMENTS`: written with its arguments. The set, complete:
   `"Unhandled signal: %s"`, `"WORKER TIMEOUT (pid:%s)"`, `"Worker (pid:%s) was sent %s!"`,
   `"Worker (pid:%s) was sent %s! Perhaps out of memory?"`, `"Worker (pid:%s) exited with code %s."`,
-  `"Connection in use: %s"`, `"Invalid address: %s"`, `"Can't connect to %s"`.
+  `"Connection in use: %s"`, `"Invalid address: %s"`, `"Can't connect to %s"`,
+  `"Shutting down: %s"`, `"Reason: %s"`.
 - `msg` in `_ALONE`: written without arguments. The set, complete:
   `"Exception in worker process"`, `"Unhandled exception in main loop"`,
   `"Socket error processing request."`, `"Error handling request"`,
