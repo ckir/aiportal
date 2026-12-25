@@ -348,3 +348,14 @@ def test_a_departed_model_without_an_interview_goes_by_its_id(app, db, clock):
     m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
     clock.now = T0 + timedelta(hours=24)
     assert ">old-1</a>" in text_of(browser().get(f"/matchup/{m}"))
+
+
+def test_a_departed_model_is_not_linked_before_it_has_a_profile(app, db, clock):
+    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
+    reader = browser()
+    assert view_and_react(reader, m).status_code == 303
+    text = page(f"/matchup/{m}", reader)
+    assert "old-1</h2>" in text and "/models/old-1" not in text
+    assert '<a href="/models/alpha-1">Alpha One</a>' in text
+    clock.now = LATER
+    assert '<a href="/models/old-1">old-1</a>' in page(f"/matchup/{m}", reader)

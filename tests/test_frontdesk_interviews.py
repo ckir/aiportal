@@ -326,4 +326,4 @@ def test_only_the_digits_0_to_9_make_a_number(app, db, path):
     add_matchup(db)
     add_interview(db)
     assert browser().get(path).status_code == 404
-    assert browser().post("/matchup/١/react").status_code in (404, 411)
+    assert browser().post("/matchup/١/react", data={"choice": "1"}).status_code == 404   # with a body: without one 411 comes first

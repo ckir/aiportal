@@ -157,7 +157,13 @@ def _in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], N
     return [entries[entry_id] for entry_id in order]
 
 
-def _columns(view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster,
+def _has_profile(db: sqlite3.Connection, editor_id: str, now: datetime, roster: Roster) -> bool:
+    """Whether the model's profile answers: the one rule for the page itself and for a link to it."""
+    return (roster.get(editor_id) is not None  # first: a roster model needs no read
+            or bool(closed_entries_of(db, editor_id, now)) or bool(interviews_of(db, editor_id)))
+
+
+def _columns(db: sqlite3.Connection, view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster,
              stored: dict[str, str]) -> list[_Column]:
     authors, shares = _visible(view, now)
     total = sum(entry.votes for entry in view.entries)
@@ -165,7 +171,8 @@ def _columns(view: MatchupView, entries: list[EntryView], now: datetime, roster:
     return [
         _Column(
             heading=display_name(roster, entry.editor_id, stored) if authors else f"Editor {position}",
-            link=url_for("profile", editor_id=entry.editor_id) if authors else None,
+            link=url_for("profile", editor_id=entry.editor_id)
+            if authors and _has_profile(db, entry.editor_id, now, roster) else None,
             text=entry.text,
             share=f"{entry.votes} of {total} counted votes" if shares else None,
             chosen=entry.id == chosen,
@@ -358,11 +365,10 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def profile(editor_id: str):
         now = clock()
         views = list_matchups(database())
+        if not _has_profile(database(), editor_id, now, roster):
+            abort(404)
         editor = roster.get(editor_id)
         lines = interviews_of(database(), editor_id)
-        entries = closed_entries_of(database(), editor_id, now)
-        if editor is None and not entries and not lines:
-            abort(404)
         newest = lines[0] if lines else None
         standing = next(
             (standing for standing in _standings(views, now, config) if standing.editor_id == editor_id),
@@ -375,7 +381,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             interviews=lines,
             standing=standing,
             reliability=attempts_by_editor(database(), now).get(editor_id),
-            entries=entries,
+            entries=closed_entries_of(database(), editor_id, now),
         )
 
     @app.get("/about")
@@ -438,7 +444,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             "matchup.html",
             view=view,
             date=view.published_at.date().isoformat(),
-            columns=_columns(view, entries, now, roster, stored_names(database())),
+            columns=_columns(database(), view, entries, now, roster, stored_names(database())),
             token=token,
             time_left=_time_left(view, now) if open_to_reader else None,
             unavailable=_UNAVAILABLE if open_to_reader and token is None else None,
