@@ -17,7 +17,7 @@
 - The gateway access key is never written to a log, an exception message, a measurement file, terminal output or a commit.
 - Implementers and reviewers make no call to the real gateway (127.0.0.1:31415) and never touch `~/.local/share/aiportal` or `~/.config/aiportal`. Tests use the stand-in gateway (`tests/conftest.py:37`). Only the controller runs Task 9.
 - Never run `aiportal newsroom-run` or `aiportal db-upgrade` from this branch without BOTH `AIPORTAL_DB_FILE` and `AIPORTAL_DATA_DIR` set to scratch paths: the live database is at version 2 and must stay there until the owner orders the rollout.
-- Test gate, as the repository uses it: `uv run pytest -q` (today: `948 passed`) and `uv run ruff check .` (`All checks passed!`). No stricter flags.
+- Test gate, as the repository uses it: `uv run pytest -q` (today: `948 passed`) and no new `uv run ruff check .` finding in a file the task touches (the tree as a whole had 96 findings before this plan, 70 of them in `tests/test_frontdesk_pages.py`; that is recorded debt, not this plan's to fix). No stricter flags.
 - No gateway call inside a database transaction (`src/aiportal/newsroom.py:3`): each call sits between two short ones.
 - Model text is passed through `_clean` (`src/aiportal/newsroom.py:49`) before it is stored.
 - Interview attempts have `purpose = 'interview'`, a null `assignment_id` and a null `edition_id`.
@@ -491,7 +491,7 @@ Add to `check_invariants`: a published interview has an answer without text; an 
 
 - [ ] **Step 3: Implement.**
 
-- [ ] **Step 4: Run** `uv run pytest -q` and `uv run ruff check .`. Expected: all pass; `All checks passed!`.
+- [ ] **Step 4: Run** `uv run pytest -q` and `uv run ruff check .`. Expected: all pass; no new ruff finding in the touched files.
 
 - [ ] **Step 5: Commit** `git commit -m "Hold the interview, one call per firing"`.
 
@@ -557,7 +557,7 @@ Output, exactly:
 
 - [ ] **Step 3: Implement.** `_status_of_database` gains the parameters `roster: Roster` and `interview: InterviewConfig | None`; its existing callers in the tests pass them. In the unit file: `TimeoutStartSec=70min` and the comment `# 16 calls of at most 180 seconds is 48 minutes, plus one interview call of at most 240 seconds, plus the model lists`. README: the six commands in the table at lines 76-83; a paragraph on `config/interview.toml` and `AIPORTAL_INTERVIEW_FILE`; "schema version 2" at line 107 becomes 3; a line under Status that interviews are made but not yet shown.
 
-- [ ] **Step 4: Run** `uv run pytest -q` and `uv run ruff check .`. Expected: all pass; `All checks passed!`.
+- [ ] **Step 4: Run** `uv run pytest -q` and `uv run ruff check .`. Expected: all pass; no new ruff finding in the touched files.
 
 - [ ] **Step 5: Commit** `git commit -m "Run interviews from the timer and report them"`.
 
