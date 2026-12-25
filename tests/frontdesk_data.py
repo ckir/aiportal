@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from aiportal.db import from_db, to_db, transaction
 
 T0 = datetime(2026, 12, 25, 6, 0, tzinfo=UTC)
+QUESTIONS = (("q01", "First question?", "Πρώτη ερώτηση;"), ("q02", "Second question?", "Δεύτερη ερώτηση;"))
 
 
 def add_matchup(db, *, editors: Sequence[str] = ("alpha-1", "beta-2", "gamma-3"), published_at: datetime = T0,
@@ -81,3 +82,52 @@ def entry_ids(db, matchup_id: int) -> dict[str, int]:
     """editor_id -> entry id."""
     rows = db.execute("SELECT editor_id, id FROM entry WHERE matchup_id = ?", (matchup_id,))
     return {row["editor_id"]: row["id"] for row in rows}
+
+
+def add_interview(db, *, editor_id: str = "alpha-1", display_name: str = "Alpha One", maker: str = "A maker",
+                  group_id: str = "existence", group_title: str = "On its existence",
+                  group_title_el: str = "ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ", published_at: datetime = T0,
+                  state: str = "published", withdrawn: bool = False,
+                  questions: Sequence[tuple[str, str, str]] = QUESTIONS,
+                  texts: Sequence[str] | None = None) -> int:
+    """One interview with an accepted answer to each question; returns its id.
+    `week` is T0's date plus seven days per interview already stored. Family is the display name's
+    first word. `texts` defaults to "Answer <position> by <editor_id>." Every answer is accepted
+    whatever the state, so that an open or failed interview has text a page could wrongly show.
+    state "open": no published_at; "failed": no published_at and failed_reason "checks"; `withdrawn` sets withdrawn_at
+    to `published_at` and needs state "published"."""
+    if texts is None:
+        texts = [f"Answer {position} by {editor_id}." for position in range(1, len(questions) + 1)]
+    at = to_db(published_at)
+    with transaction(db):
+        number = db.execute("SELECT count(*) FROM interview").fetchone()[0]
+        interview_id = db.execute(
+            "INSERT INTO interview (week, group_id, group_title, group_title_el, editor_id, display_name, maker,"
+            " family, state, started_at, deadline_at, published_at, withdrawn_at, failed_reason)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                (T0 + timedelta(weeks=number)).date().isoformat(),
+                group_id,
+                group_title,
+                group_title_el,
+                editor_id,
+                display_name,
+                maker,
+                display_name.split()[0],
+                state,
+                at,
+                at,
+                at if state == "published" else None,
+                at if withdrawn else None,
+                "checks" if state == "failed" else None,
+            ),
+        ).lastrowid
+        for position, ((question_id, question, question_el), text) in enumerate(
+            zip(questions, texts, strict=True), 1
+        ):
+            db.execute(
+                "INSERT INTO interview_answer (interview_id, position, question_id, question, question_el,"
+                " asks_for_questions, text, routed_via, accepted_at) VALUES (?, ?, ?, ?, ?, 0, ?, 'host/up', ?)",
+                (interview_id, position, question_id, question, question_el, text, at),
+            )
+    return interview_id

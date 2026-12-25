@@ -1,4 +1,4 @@
-"""Every SQL statement the front desk runs: saving a reaction and reading matchups."""
+"""The front desk's SQL for matchups: saving a reaction and reading them. Interviews are read in interview_store.py."""
 
 import json
 import sqlite3
