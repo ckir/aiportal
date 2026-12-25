@@ -64,7 +64,7 @@ def test_the_owners_settings_file_names_the_database_only():
     assert settings.db_file == Path("/var/lib/aiportal/aiportal.db")
 
 
-def test_the_gunicorn_configuration_leaves_a_passed_socket_alone(monkeypatch):
+def test_the_gunicorn_configuration_is_whole_and_leaves_a_passed_socket_alone(monkeypatch):
     for name in ("PORT", "GUNICORN_CMD_ARGS", "AIPORTAL_SOCKET"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LISTEN_FDS", "1")
@@ -72,18 +72,29 @@ def test_the_gunicorn_configuration_leaves_a_passed_socket_alone(monkeypatch):
 
     values = runpy.run_path(str(_PUBLIC / "gunicorn.conf.py"))  # compiles it, writes no cache file
 
-    assert "bind" not in values
-    expected = {
+    # Whole: a setting added is as much a change as one altered, and `bind` must not be among them.
+    assert {name: value for name, value in values.items() if not name.startswith("_") and name != "os"} == {
+        "wsgi_app": "aiportal.frontdesk.wsgi:build_app()",
+        "workers": 1,
+        "worker_class": "gthread",
         "threads": 8,
+        "worker_connections": 256,
         "keepalive": 5,
         "timeout": 30,
         "graceful_timeout": 30,
         "limit_request_line": 2048,
         "limit_request_fields": 50,
         "limit_request_field_size": 4096,
-        "worker_connections": 256,
+        "reuse_port": False,
+        "preload_app": False,
+        "control_socket_disable": True,
+        "forwarder_headers": "",
+        "http_parser": "python",
+        "accesslog": None,
+        "errorlog": "-",
+        "loglevel": "info",
+        "logger_class": "aiportal.frontdesk.gunicorn_log.QuietLogger",
     }
-    assert {name: values.get(name) for name in expected} == expected
 
 
 # Each unit whole: applied as root, so a line added is as much a fault as a line changed.

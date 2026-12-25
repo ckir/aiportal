@@ -100,6 +100,9 @@ For plan D2 (the installation), and before the site is public:
   answered within five seconds, with a body declared longer than 32 kB among the cases.
 - [ ] Caddy writes a request that ends in a status of 500 or more to its own log, address included. Keep
   addresses out of it, and look for every way a reader can cause such an answer.
+- [ ] Try under systemd what a start that is refused does (exit code 3, for example a missing database): it is
+  tried again every 60 seconds, so that the site comes back by itself once the cause is gone, and gunicorn says
+  READY before the application is loaded. Look at what the socket unit does meanwhile.
 - [ ] The restore steps must put the database back into WAL mode: a backup is in `delete` mode, and the front
   desk does not change it.
 - [ ] The two accounts must both be able to write the database's companion files, and the owner to read
