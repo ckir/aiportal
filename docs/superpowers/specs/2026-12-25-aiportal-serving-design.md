@@ -43,6 +43,9 @@ Non-goals.
 - Moving the newsroom, the availability poll or the model gateway out of the owner's account.
 - Monitoring, alerting, a content delivery network, a staging copy of the site.
 - Counting visitors who did not act. No cookie is set on a reader who only reads.
+- Withstanding a deliberate flood of ordinary page requests. Reading is not rate-limited; every
+  page reads the database. G6 is about clients that hold connections, not about volume.
+  **[call]**
 
 Anti-goals: outcomes that would make this a failure even if the site answers.
 
@@ -206,7 +209,9 @@ From `TODO.md`:
   built, as the feed already does; stored text is not rewritten.
 - An address containing digits other than 0 to 9 answers 404, on every route that takes a
   number (`/matchup/١`, `/interviews/١`, and any other).
-- The rate limiter no longer scans every key on every call.
+- The rate limiter no longer scans every key on every call, and stays bounded: idle keys are
+  still dropped, at most once a window, and the number of keys has a ceiling above which the
+  oldest are dropped first. A test floods it with distinct keys and measures its size.
 - An error about the cookie secret calls it the cookie secret, and an empty secret file left by
   a crash is replaced instead of blocking every later start: the new secret is written to a
   temporary file of mode 600 and moved into place, and the log says that a secret was created,
@@ -228,8 +233,12 @@ the rating's sensitivity to input order; the About test's partial pin.
   the database's folder at most once a minute and when the server stops; the file is
   replaced whole, never appended to, so a crash cannot leave half a file. A crash can lose up to
   a minute of counts **[call]**. The file holds days, kinds and numbers, and nothing about any
-  reader. On start the server reads the existing file and adds to it; a file it cannot read or
-  parse is moved aside under a dated name and reported in the log, never overwritten. The file
+  reader. On start the server reads the existing file and adds to it. A file it cannot parse is
+  moved aside under a name carrying the time to the second, and reported in the log. A file it
+  cannot open or move is reported and left alone, and the server then counts in memory only and
+  writes nothing. Existing counts are never overwritten with fewer. There is one server process,
+  so one writer; the command only reads, and reads a whole file because the file is replaced by
+  a rename. The file
   is `page-totals.json` in the folder that holds the database, for the server and for the
   command alike: the two run under different accounts with different data directories, and the
   database's folder is the one place both are pointed at.
@@ -243,7 +252,9 @@ the rating's sensitivity to input order; the About test's partial pin.
 
 - A new command copies the database with SQLite's own backup facility into a backups folder,
   named by UTC time, checks the copy's integrity, and deletes all but the newest
-  fourteen **[call]**. It refuses to run if the copy fails the check, and then deletes nothing.
+  fourteen **[call]**. If the copy fails or fails the check, the command removes that copy, deletes nothing else
+  and ends with an error. A copy is written under a temporary name and given its final name
+  only after the check.
 - The backups folder is not beside the database: after D2 the database's folder is writable by
   the public-facing account, and a break-in there must not reach the backups. The folder is
   `backups` under the owner's data directory by default, with a setting to name another, and
@@ -256,10 +267,12 @@ the rating's sensitivity to input order; the About test's partial pin.
 - The front desk and the newsroom must both write the database, its two companion files and
   their folder, from two accounts in one group. Every file either creates there must be
   writable by the group.
-- **[to measure, D1]** SQLite gives the companion files the database file's permissions; if so,
-  a group-writable database file in a group-owned folder is enough, and the units' `UMask` is a
-  second guard. This is checked by a test that creates the files under a restrictive umask.
-  Two real accounts cannot be tested without root; that is D2's check (section 8).
+- SQLite gives the companion files the database file's permissions whatever the umask
+  **[measured, 2026-12-25: database at mode 660, umask 077, SQLite 3.46.1: both companion files
+  came out 660]**. So the mechanism is the database file's own mode: 660, in a folder whose new
+  files inherit the group `aiportal`. D1 pins this with a test under umask 077. The units'
+  `UMask` is a second guard. Two real accounts cannot be tested without root; that is D2's check
+  (sections 6.2 and 8).
 - The front desk's settings let the database, the page-totals file and the cookie secret live
   outside any home directory. The existing environment variables already allow it
   (`src/aiportal/settings.py`); D1 adds none unless the page-totals file needs one.
@@ -269,17 +282,21 @@ the rating's sensitivity to input order; the About test's partial pin.
   reading or creating a file at the old place, silently. D1 therefore adds one settings file
   that the program reads on every start. Looked for in this order, first found wins:
   the file named by `AIPORTAL_SETTINGS_FILE`; `~/.config/aiportal/settings.toml`;
-  `/etc/aiportal/settings.toml`. It may set any path the environment variables can set. A
-  variable in the environment still wins over the file. A file that exists and cannot be read or
-  parsed, or names a setting the program does not know, stops the command with a message; it is
-  never skipped. With no file anywhere the program behaves as today.
+  `/etc/aiportal/settings.toml`. Only the first file found is read; files are not merged. Its
+  keys are the environment variables' own names (`AIPORTAL_DB_FILE = "..."`), and any setting
+  the environment can give may be given there. A variable in the environment still wins over
+  the file. A file that exists and cannot be read or parsed, or names a setting the program does
+  not know, stops the command with a message; so does `AIPORTAL_SETTINGS_FILE` naming a file
+  that does not exist. Nothing is skipped silently. With no file anywhere the program behaves as
+  today.
 - Three rules bind the move. No command creates a database where none exists except the
   newsroom's first run at a place the settings name. After D2's move the old database file is
   kept under another name (section 6.3), so that anything still pointing at the old place
-  fails loudly instead of reading stale records. And any command that creates a file in the
-  database's folder gives it the folder's group and group write permission whatever the
-  caller's umask, so that a command typed in a shell cannot leave a file the other account
-  cannot write.
+  fails loudly instead of reading stale records. And the only files in the database's folder
+  are the database, its two companions, which take its mode (above), and the page-totals file,
+  which only the front desk writes and which it creates readable by the group. Nothing else is
+  created there. `db-upgrade` makes no copy of its own (no code under `src/aiportal` writes
+  one); the release procedure of section 6.2 takes a backup first.
 
 ### 5.8 Files D1 ships for D2
 
@@ -326,8 +343,14 @@ command or file text, before it is applied.
 - `aiportal-frontdesk.service` (system): gunicorn as `aiportal-web`, group `aiportal`, umask
   007, with the home directories hidden, the file system read-only except `/var/lib/aiportal`
   and its own state folder, no new privileges, a private temporary folder. It starts at boot.
-- The owner's user units for the newsroom and the backup gain the database's new path and
-  umask 007. The newsroom's other data stays in the owner's home.
+- The owner's user units for the newsroom and the backup gain umask 007 and nothing else. The
+  database's new place reaches them, and every command the owner types, through the owner's
+  settings file alone (section 5.7); no unit sets it in its environment, so there is one thing
+  to change and one thing to undo. The newsroom's other data stays in the owner's home.
+- At boot the socket unit creates the socket and its folder under `/run` before anything can
+  connect; the service starts on the first connection. Caddy needs no ordering against it: a
+  request arriving before the socket exists is answered 502, which is the case section 6.4's
+  error handling covers.
 - The old user unit `aiportal-frontdesk.service` is stopped and disabled.
 - **The owner's new group.** Programs the owner's account is already running, the user service
   manager among them, do not gain the group `aiportal` when the account is added to it. Until
@@ -339,9 +362,13 @@ command or file text, before it is applied.
   proceed until a file created by each account has been written by the other.
 - **Releases after D2.** There are two running copies, the newsroom's and the front desk's, and
   a schema change makes a front desk left on old code refuse the database. D2 delivers one
-  written procedure, with a script, that moves both copies to the same commit in the right
-  order (timer stopped, both copies moved, database upgraded if needed, front desk restarted,
-  timer started) and checks both report the same commit. From then on no release is rolled out
+  written procedure, with a script, that moves both copies to the same commit in this order:
+  the newsroom timer stopped and its service waited for until at rest; the front desk stopped;
+  a backup taken (section 5.6); both checkouts moved to the commit and each environment
+  synchronised; the database upgraded if the commit needs it; the front desk started; the timer
+  started. It ends by comparing the commit of each checkout and fetching a page. If any step
+  fails it stops there and says how to return both copies to the previous commit and, after an
+  upgrade, the backup. From then on no release is rolled out
   any other way.
 
 ### 6.3 Moving the database
@@ -377,7 +404,9 @@ with `caddy validate`; Caddy is reloaded, not restarted.
   to its own log with the whole request attached, the reader's address included, whether or not
   the site has a `log` directive (`modules/caddyhttp/server.go`, lines 650-660 and 780-790, at
   v2.11.9). That would break G3. The same code writes that line at debug level, which Caddy's
-  default log does not record, when the error was answered by an error route (lines 742-752).
+  default log does not record, when the error was answered by an error route (lines 742-752);
+  an error route that itself fails is logged at error level again (lines 753-768), so the route
+  must be one that cannot fail.
   **[to measure, D2]** whether an error route for this site alone achieves that without changing
   how the owner's other sites answer and log their own errors: error routes belong to the
   server all the https sites share. If it cannot be confined to this site, the alternative is a
@@ -403,11 +432,14 @@ old site and are left alone.
 
 Until the old site's files are deleted, everything is undone by, in this order: validating the
 Caddyfile backup, restoring it and reloading; stopping the system units and the newsroom timer;
-if the new database has any vote or published piece the old one lacks, copying the new database
-back over the old place with SQLite's backup facility, and otherwise giving the old file its
-name back; copying the cookie secret back to the owner's configuration folder; removing the
-database's place from the owner's settings file; starting the old user unit and the timer. D2
-writes this as a script and runs it once, on a scratch copy, before the cutover.
+waiting for the newsroom service to be at rest; disabling the system units; copying the new
+database to the old place with SQLite's backup facility, always, since it began as a copy of the
+old one and holds everything written since (the renamed old file is kept beside it, and no
+companion file of the old name is left behind first); copying the cookie secret back to the
+owner's configuration folder; changing the owner's settings file so that it names the old place
+outright, because removing the file would let the program fall through to the one in `/etc`;
+enabling and starting the old user unit and the timer. D2 writes this as a script and runs it
+once, on a scratch copy, before the cutover.
 
 Not undoable: feed identifiers. They contain `site_url`, so every item's identifier changes
 once when the site takes its real address. No one has subscribed yet. They must not change
@@ -428,15 +460,15 @@ again.
 
 | Goal | D1 (tests, no root) | D2 (on this machine) |
 |---|---|---|
-| G1 | every page and the style sheet through a real gunicorn on a socket; a vote with the production `Origin` | every page and the style sheet at the public address, from this machine and from outside; one real vote and its withdrawal by the owner afterwards |
-| G2 | header set, missing, repeated, malformed; no fallback | a vote sent through Caddy with a forged copy of the header: the stored digest is the true range's, not the forged one's |
-| G3 | the marker test of 5.3 | after requests over http and https, to both names, including a forced 400, a 413 and a 502 with the front desk stopped: the tester's own address searched for in the front desk's journal, in Caddy's journal, in every file under `/var/log/caddy` changed since the cutover, and in `/var/lib/aiportal` |
+| G1 | every page and the style sheet through a real gunicorn on a socket; a vote with the production `Origin` | every page and the style sheet at the public address, from this machine and from outside; one real skip, which enters no ranking |
+| G2 | header set, missing, repeated, malformed; no fallback | a skip sent through Caddy with a forged copy of the header naming an address in a different range from the tester's: the stored digest is the true range's, not the forged one's |
+| G3 | the marker test of 5.3 | after requests over http and https, to both names, each carrying a marker in its path, query string and a header, including a forced 400, 411, 413, 500 and a 502 with the front desk stopped: the marker and the tester's own address searched for in the front desk's journal, in Caddy's journal, in every file under `/var/log/caddy` changed since the cutover, and in `/var/lib/aiportal` |
 | G4 | the server refuses to listen on a network port | the socket's owner and mode; a connection attempt as the owner's account is refused |
-| G5 | none possible | as `aiportal-web`: reading the gateway key and the owner's home fails |
+| G5 | none possible | from inside the service's own restrictions (a one-off command run by systemd with the unit's settings, not a plain switch of account): reading the gateway key, listing the owner's home and writing outside `/var/lib/aiportal` and the state folder all fail |
 | G6 | twice as many idle and slow connections as threads against gunicorn's socket; the bar of 5.1, or a measurement file saying it is not met there | the same number through Caddy, slow in the headers and slow in the body; the bar of 5.1 met, and `aishelter` answering meanwhile |
 | G7 | the command's output on a prepared database and totals file | the command run after a day of traffic |
-| G8 | backup, integrity check, keeping fourteen; a vote cast during the copy is in it or in the next | the timer's first run |
-| G9 | none possible | `aishelter` answers over https and redirects from http, before and after; `www` redirects; the Caddyfile backup passes `caddy validate`; the undo script has run once on a scratch copy |
+| G8 | backup, integrity check, keeping fourteen; a vote cast during the copy is in it or in the next | the timer's first run: the copy passes an integrity check, sits outside `/var/lib/aiportal`, and neither it nor its folder is readable by `aiportal-web` |
+| G9 | none possible | `aishelter` answers over https and redirects from http, before and after; `www` redirects and keeps the path; the Caddyfile backup passes `caddy validate`; the undo script has run once on a scratch copy |
 | G10 | a test per defect | the same pages fetched live |
 
 ## 9. What is left to the builder
@@ -465,3 +497,7 @@ below the floor, on a guard that makes each unreachable or harmless:
   spelling; section 6.4 still has it read in the source and proved live.
 - gunicorn on Python 3.14 and the interpreter outside the home directory were raised as
   unverified: they are already marked to measure, in 5.1 and 6.1.
+- Two server processes overlapping on a restart and losing one's page totals: there is one
+  worker process and systemd stops it before starting the next; a worker killed at its timeout
+  loses at most the minute section 5.5 already accepts.
+- The page-totals file growing without bound: about ten kinds a day, well under 100 KB a year.
