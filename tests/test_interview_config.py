@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from conftest import FROZEN_ENV
 
@@ -196,6 +198,25 @@ def test_an_unprintable_character_is_refused(tmp_path, old):
     assert _refusal(tmp_path, _change(old, f"{old}\\u0007")).endswith(UNPRINTABLE)
 
 
+def _owners_questions(path):
+    """The owner's file from its first heading on: (title, [(id, question)]) for each group."""
+    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+    groups = []
+    for line, below in zip(lines, lines[1:] + [""]):
+        if not line or set(line) == {"-"}:
+            continue
+        if re.match(r"[1-6]\. ", line) and below and set(below) == {"-"}:
+            groups.append((line.split(maxsplit=1)[1], []))
+        elif not groups:
+            continue  # the preamble
+        elif item := re.match(r"(\d+)\.\s+(.+)", line):
+            groups[-1][1].append((f"q{int(item[1]):02d}", item[2]))
+        else:
+            question_id, question = groups[-1][1][-1]
+            groups[-1][1][-1] = (question_id, f"{question} {line}")
+    return groups
+
+
 def test_the_shipped_file_holds_the_owners_questions():
     interview_file = load_settings({}).interview_file
     config = load_interview_config(interview_file)
@@ -206,6 +227,7 @@ def test_the_shipped_file_holds_the_owners_questions():
     assert config.interview_weekday == 6
     assert [getattr(config, key) for key in NUMBERS] == [2, 72, 8000, 240, 80, 600, 14, 60]
     assert config.interviews_enabled is True
-    owners = " ".join((interview_file.parent.parent / "docs" / "Questions.txt").read_text(encoding="utf-8").split())
-    greek = [group.title_el for group in config.groups] + [question.text_el for question in questions]
-    assert [text for text in greek if " ".join(text.split()) not in owners] == []
+    owners = _owners_questions(interview_file.parent.parent / "docs" / "Questions.txt")
+    assert [group.title_el for group in config.groups] == [title for title, _ in owners]
+    assert [[(q.id, q.text_el) for q in group.questions] for group in config.groups] == [items for _, items in owners]
+    assert [len(items) for _, items in owners] == [6] * 6
