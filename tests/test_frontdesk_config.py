@@ -177,7 +177,7 @@ def test_an_address_header_or_none_is_accepted(tmp_path, value):
     assert _load(tmp_path, _set("client_address_header", f'"{value}"')).client_address_header == value
 
 
-@pytest.mark.parametrize("value", ["3", '"X_Under"', '"Bad Name"', '"-x"'])
+@pytest.mark.parametrize("value", ["3", "true", '"X_Under"', '"Bad Name"', '"-x"'])
 def test_an_address_header_that_is_no_header_name_is_refused(tmp_path, value):
     _assert_refused(
         tmp_path, "client_address_header", value,

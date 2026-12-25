@@ -56,6 +56,7 @@ def test_the_header_is_the_address_and_the_connection_is_ignored(header_app, db)
     [(HEADER, "not-an-address")], [(HEADER, "203.0.113.7:443")],
     [(HEADER, "203.0.113.7"), (HEADER, "203.0.113.7")],
     [(HEADER, "::ffff:203.0.113.7%x"), (HEADER, "198.51.100.1")],
+    [(HEADER, " 203.0.113.7 ")],
     [("X-Forwarded-For", "203.0.113.7")], [("X-Real-Ip", "203.0.113.7")],
 ])
 def test_without_one_good_value_there_is_no_form_and_no_vote(header_app, db, headers):
@@ -69,10 +70,24 @@ def test_without_one_good_value_there_is_no_form_and_no_vote(header_app, db, hea
     assert reactions(db) == []
 
 
-def test_a_post_without_an_address_is_refused_before_the_rate_limiter(header_app, db):
+@pytest.mark.parametrize("headers", [{}, {HEADER: "not-an-address"}, {HEADER: "203.0.113.7, 198.51.100.1"}])
+def test_a_post_without_an_address_is_refused_before_the_rate_limiter(header_app, db, headers):
     m = add_matchup(db)
     client = client_of(header_app)
-    assert [react(client, m, "x", "1").status_code for _ in range(15)] == [403] * 15   # 10 a minute are allowed
+    statuses = [react(client, m, "x", "1", headers=headers).status_code for _ in range(15)]
+    assert statuses == [403] * 15   # 10 a minute are allowed
+
+
+def test_the_header_that_is_named_is_the_one_read(db, tmp_path, clock, roster):
+    other = "X-Other-Address"
+    application = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, client_address_header=other),
+                             roster=roster, secret=SECRET, clock=clock, shuffle=list.reverse)
+    m = add_matchup(db)
+    client = client_of(application)
+    headers = {other: "203.0.113.7", HEADER: "192.0.2.1"}
+    token, _ = form(client.get(f"/matchup/{m}", headers=headers))
+    assert react(client, m, token, "1", headers=headers).status_code == 303
+    assert [row["range_digest"] for row in reactions(db)] == [digest_of(db, m, "203.0.113.7")]
 
 
 def test_with_no_header_named_the_connection_is_the_address(app, db):
