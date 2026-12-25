@@ -27,6 +27,7 @@ step that needs root is shown to the owner before it is applied.
   service's `ProtectHome` would hide it, and a settings file that cannot be looked at stops the
   program.
 - The two files under `/etc/aiportal` readable by `aiportal-web`.
+- The owner's account in the group `aiportal`: the newsroom and the backup work on the same database.
 - The newsroom's checkout at a commit that has the `db-backup` command.
 
 The one placeholder a template here may use is `@OWNER@`, the owner's account name, filled in at
@@ -36,4 +37,5 @@ installation. No file needs it at present.
 
 - `Caddyfile.site` has been measured nowhere. It does not yet keep a reader's address out of
   Caddy's error log when a request fails with status 500 or more.
-- The service's restrictions are those above; whether to add more is to be measured.
+- The service's restrictions are those `aiportal-frontdesk.service` sets; whether to add more is to
+  be measured.

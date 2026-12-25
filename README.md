@@ -23,7 +23,7 @@ served at `https://kirgoussios.com`; the portal is not served there yet.
 | F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | built; runs on the owner's machine, for that machine only |
 | I1, I2 | The weekly interview: the newsroom side, and its pages on the front desk | built |
 | N2 | The news path: sources, articles with links, a second model's check | not started |
-| D1 | Serving the public, the code: gunicorn on a socket, a settings file, page totals, backups, templates for the installation | built, not yet merged |
+| D1 | Serving the public, the code: gunicorn on a socket, a settings file, page totals, backups, templates for the installation | built |
 | D2 | Serving the public, the installation on the owner's machine | not started |
 
 Weekly interviews with one model are made, stored and shown on the site under Interviews.

@@ -86,77 +86,83 @@ def test_the_gunicorn_configuration_leaves_a_passed_socket_alone(monkeypatch):
     assert {name: values.get(name) for name in expected} == expected
 
 
-# Section by section: systemd ignores a directive written under the wrong one.
+# Each unit whole: applied as root, so a line added is as much a fault as a line changed.
 _UNITS = {
-    "aiportal-frontdesk.socket": {
-        "Socket": {
-            "ListenStream": "/run/aiportal/frontdesk.sock",
-            "SocketUser": "caddy",
-            "SocketGroup": "caddy",
-            "SocketMode": "0600",
-            "DirectoryMode": "0755",
-        },
-        "Install": {"WantedBy": "sockets.target"},
-    },
-    "aiportal-frontdesk.service": {
-        "Unit": {"Requires": "aiportal-frontdesk.socket"},
-        "Service": {
-            "Type": "notify",
-            "User": "aiportal-web",
-            "Group": "aiportal",
-            "UMask": "0007",
-            "WorkingDirectory": "/opt/aiportal",
-            "ExecStart": "/opt/aiportal/.venv/bin/gunicorn -c /opt/aiportal/ops/public/gunicorn.conf.py",
-            "StateDirectory": "aiportal-web",
-            "StateDirectoryMode": "0700",
-            "ProtectHome": "yes",
-            "ProtectSystem": "strict",
-            "ReadWritePaths": "/var/lib/aiportal",
-            "NoNewPrivileges": "yes",
-            "PrivateTmp": "yes",
-            "Restart": "on-failure",
-            "RestartSec": "60",
-        },
-        "Install": {"WantedBy": "multi-user.target"},
-    },
-    "aiportal-backup.service": {
-        "Service": {
-            "Type": "oneshot",
-            "UMask": "0077",
-            "ExecStart": "%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal db-backup",
-        },
-    },
-    "aiportal-backup.timer": {
-        "Timer": {"OnCalendar": "*-*-* 03:20:00", "Persistent": "true"},
-        "Install": {"WantedBy": "timers.target"},
-    },
+    "aiportal-frontdesk.socket": [
+        "[Unit]",
+        "Description=aiportal front desk socket",
+        "[Socket]",
+        "ListenStream=/run/aiportal/frontdesk.sock",
+        "SocketUser=caddy",
+        "SocketGroup=caddy",
+        "SocketMode=0600",
+        "DirectoryMode=0755",
+        "[Install]",
+        "WantedBy=sockets.target",
+    ],
+    "aiportal-frontdesk.service": [
+        "[Unit]",
+        "Description=aiportal front desk",
+        "Requires=aiportal-frontdesk.socket",
+        "[Service]",
+        "Type=notify",
+        "User=aiportal-web",
+        "Group=aiportal",
+        "UMask=0007",
+        "WorkingDirectory=/opt/aiportal",
+        "ExecStart=/opt/aiportal/.venv/bin/gunicorn -c /opt/aiportal/ops/public/gunicorn.conf.py",
+        "StateDirectory=aiportal-web",
+        "StateDirectoryMode=0700",
+        "ProtectHome=yes",
+        "ProtectSystem=strict",
+        "ReadWritePaths=/var/lib/aiportal",
+        "NoNewPrivileges=yes",
+        "PrivateTmp=yes",
+        "Restart=on-failure",
+        "RestartSec=60",
+        "[Install]",
+        "WantedBy=multi-user.target",
+    ],
+    "aiportal-backup.service": [
+        "[Unit]",
+        "Description=aiportal database backup",
+        "[Service]",
+        "Type=oneshot",
+        "UMask=0077",
+        "ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal db-backup",
+    ],
+    "aiportal-backup.timer": [
+        "[Unit]",
+        "Description=aiportal database backup, daily",
+        "[Timer]",
+        "OnCalendar=*-*-* 03:20:00",
+        "Persistent=true",
+        "Unit=aiportal-backup.service",
+        "[Install]",
+        "WantedBy=timers.target",
+    ],
 }
 
 
-def _directives(name: str) -> list[tuple[str, str]]:
-    """Each line that is neither empty nor a comment nor a section's head, with its section."""
-    section, found = "", []
-    for line in (_PUBLIC / name).read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line.startswith("["):
-            section = line.strip("[]")
-        elif line and not line.startswith(("#", ";")):
-            found.append((section, line))
-    return found
+def _lines(name: str) -> list[str]:
+    return (_PUBLIC / name).read_text(encoding="utf-8").splitlines()
+
+
+def _unit_lines(name: str) -> list[str]:
+    """Section heads and directives: what is neither empty nor a comment."""
+    return [line.strip() for line in _lines(name) if line.strip() and not line.strip().startswith(("#", ";"))]
 
 
 @pytest.mark.parametrize("name", _UNITS)
-def test_each_unit_gives_each_directive_once(name):
-    found = _directives(name)
-    for section, directives in _UNITS[name].items():
-        for key, value in directives.items():
-            given = [(where, line) for where, line in found if line.split("=")[0].strip() == key]
-            assert given == [(section, f"{key}={value}")]
+def test_each_unit_holds_exactly_the_expected_lines(name):
+    assert _unit_lines(name) == _UNITS[name]
+    # A backslash joins the next line to this one, whatever that line looks like on its own.
+    assert [line for line in _lines(name) if line.rstrip().endswith("\\")] == []
 
 
 @pytest.mark.parametrize("name", _UNITS)
 def test_no_unit_reloads_or_sets_an_environment(name):
-    assert [line for _, line in _directives(name) if line.startswith(("ExecReload", "Environment"))] == []
+    assert [line for line in _unit_lines(name) if line.startswith(("ExecReload", "Environment"))] == []
 
 
 def test_the_only_placeholder_is_the_owners():
@@ -168,9 +174,43 @@ def test_the_only_placeholder_is_the_owners():
         assert placeholders <= {"@OWNER@"}, path.name
 
 
-def test_the_site_block_keeps_no_access_log_and_trusts_no_proxy():
-    text = (_PUBLIC / "Caddyfile.site").read_text(encoding="utf-8")
-    lines = [re.sub(r"(^|\s)#.*", "", line).strip() for line in text.splitlines()]
+_SITE = [
+    "https://kirgoussios.com {",
+    'header Strict-Transport-Security "max-age=31536000"',
+    "request_header -Incremental",
+    "reverse_proxy unix//run/aiportal/frontdesk.sock {",
+    "request_buffers 32k",
+    "header_up X-Aiportal-Client-Address {remote_host}",
+    "transport http {",
+    "keepalive 3s",
+    "}",
+    "}",
+    "}",
+    "https://www.kirgoussios.com {",
+    "redir https://kirgoussios.com{uri} permanent",
+    "}",
+    "http://kirgoussios.com {",
+    "redir https://kirgoussios.com{uri} permanent",
+    "}",
+    "http://www.kirgoussios.com {",
+    "redir https://www.kirgoussios.com{uri} permanent",
+    "}",
+]
 
-    assert [line for line in lines if line.split()[:1] == ["log"]] == []
-    assert not any("trusted_proxies" in line for line in lines)
+
+def _site_lines() -> list[str]:
+    """The site block's lines without their comments."""
+    stripped = (re.sub(r"(^|\s)#.*", "", line).strip() for line in _lines("Caddyfile.site"))
+    return [line for line in stripped if line]
+
+
+def test_the_site_block_holds_exactly_the_expected_lines():
+    assert _site_lines() == _SITE
+
+
+def test_the_site_block_names_the_units_socket_and_the_front_desks_header():
+    socket = dict(line.split("=", 1) for line in _unit_lines("aiportal-frontdesk.socket") if "=" in line)
+    header = _toml(_PUBLIC / "frontdesk.toml")["client_address_header"]
+
+    assert f"reverse_proxy unix/{socket['ListenStream']} {{" in _site_lines()
+    assert f"header_up {header} {{remote_host}}" in _site_lines()
