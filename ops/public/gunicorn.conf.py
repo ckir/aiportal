@@ -1,11 +1,12 @@
-"""gunicorn's settings for the front desk. Before changing a line read "What gunicorn 27.0.1 does" in
-docs/superpowers/plans/2026-12-25-aiportal-d1-serving-code.md: each closes something found in its
-source, and gunicorn ignores a misspelt name without a word."""
+"""gunicorn's settings for the front desk. Each line closes something found in the source of gunicorn
+27.0.1: read there what a setting does before changing it. A misspelt name is ignored without a word."""
 
 import os
 
 if "PORT" in os.environ:
     raise SystemExit("PORT is set: the front desk listens on a Unix socket only")
+if "GUNICORN_CMD_ARGS" in os.environ:  # read after this file, so it would win over every line of it
+    raise SystemExit("GUNICORN_CMD_ARGS is set: it would override this file")
 # gunicorn's own test (gunicorn/systemd.py): it uses a passed socket only under this process id, and
 # would otherwise listen on 127.0.0.1:8000.
 if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":

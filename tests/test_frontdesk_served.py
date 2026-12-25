@@ -1,5 +1,6 @@
 """The front desk as gunicorn serves it: real processes, on Unix sockets only."""
 
+import os
 import re
 import runpy
 import shutil
@@ -85,6 +86,12 @@ def test_no_usable_address_no_voting(shared_server, lines):
     assert b"Voting is unavailable on your connection." in answer
 
 
+def test_a_request_cannot_move_the_application_under_a_prefix(shared_server):
+    # Trusted from the peer, the header would take "/x" off the path and put it into every link.
+    answer = shared_server.raw(b"GET /x/matchup/1" + H + b"SCRIPT_NAME: /x\r\n\r\n")
+    assert answer.split()[1] == b"404"
+
+
 def test_a_socket_connection_has_no_address(tmp_path):
     make_database(tmp_path)
     with serve(tmp_path, frontdesk=with_setting(FRONTDESK, "client_address_header", '""')) as server:
@@ -130,7 +137,7 @@ def build():
 """
 
 
-@pytest.mark.xfail(strict=True, reason="Task 4")
+@pytest.mark.xfail(strict=True, reason="the application's own log lines still quote the path")
 def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
     make_database(tmp_path)
     (tmp_path / "failing.py").write_text(FAILING, encoding="utf-8")
@@ -165,6 +172,7 @@ def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
     ({"AIPORTAL_SOCKET": "relative.sock"}, "no socket passed by systemd"),
     ({"AIPORTAL_SOCKET": "", "LISTEN_FDS": "1", "LISTEN_PID": "1"}, "no socket passed by systemd"),
     ({"PORT": "8765"}, "PORT is set"),
+    ({"GUNICORN_CMD_ARGS": "--log-level info"}, "GUNICORN_CMD_ARGS is set"),
 ])
 def test_it_refuses_to_start_without_a_socket_of_its_own(tmp_path, env, said):
     with serve(tmp_path, env=env) as server:
@@ -201,8 +209,20 @@ def test_it_serves_on_a_socket_passed_by_systemd(tmp_path):
             end(process)
 
 
+@pytest.mark.parametrize("count", ["0", "2"])
+def test_one_passed_socket_and_no_other_number_counts(monkeypatch, count):
+    monkeypatch.setenv("LISTEN_PID", str(os.getpid()))
+    monkeypatch.setenv("LISTEN_FDS", count)
+    monkeypatch.setenv("AIPORTAL_SOCKET", "")
+    monkeypatch.delenv("PORT", raising=False)
+    monkeypatch.delenv("GUNICORN_CMD_ARGS", raising=False)
+    with pytest.raises(SystemExit, match="no socket passed by systemd"):
+        runpy.run_path(str(CONFIGURATION))
+
+
 def test_every_name_in_the_configuration_is_gunicorn_s(monkeypatch):
     monkeypatch.setenv("AIPORTAL_SOCKET", "/nowhere/s.sock")
     monkeypatch.delenv("PORT", raising=False)
+    monkeypatch.delenv("GUNICORN_CMD_ARGS", raising=False)
     names = {name for name in runpy.run_path(str(CONFIGURATION)) if not name.startswith("_") and name != "os"}
     assert names - set(gunicorn.config.Config().settings) == set()
