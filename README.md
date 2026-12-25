@@ -142,3 +142,12 @@ restarts it after a failure; its output goes to the journal
 | `docs/superpowers/specs/` | the design |
 | `docs/superpowers/plans/` | the build plans |
 | `docs/measurements/` | what was measured on the real gateway |
+
+## Contributing and licence
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to take part, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+how we treat each other, and [SECURITY.md](SECURITY.md) how to report a vulnerability.
+
+The source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): any
+noncommercial use is allowed, commercial use is not. Pass on the line in [NOTICE](NOTICE) with every
+copy. Texts quoted from other sites, such as those in `docs/measurements/`, belong to their authors.

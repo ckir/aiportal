@@ -1,6 +1,8 @@
 [project]
 name = "aiportal"
 version = "0.1.0"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE.md", "NOTICE"]
 requires-python = ">=3.14"
 dependencies = [
     "flask>=3.1.3",
