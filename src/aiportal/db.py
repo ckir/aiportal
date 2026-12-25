@@ -315,35 +315,20 @@ def _retry_while_locked(step: Callable[[], None]) -> None:
         time.sleep(_LOCK_PAUSE_S)
 
 
-def _upgrade_from_1(connection: sqlite3.Connection, path: Path) -> None:
+def _upgrade(connection: sqlite3.Connection, path: Path, statements: tuple[str, ...], target: int) -> None:
     try:
         with transaction(connection):
             # Another program may have done it while this one waited for the write lock.
-            if connection.execute("PRAGMA user_version").fetchone()[0] >= 2:
+            if connection.execute("PRAGMA user_version").fetchone()[0] >= target:
                 return
-            for statement in _UPGRADE_FROM_1:
+            for statement in statements:
                 connection.execute(statement)
-            # A literal: this step makes the version 2 shape, whatever later versions there are.
-            connection.execute("PRAGMA user_version = 2")
+            # The caller's number, not SCHEMA_VERSION: a step makes one version's shape, whatever comes later.
+            connection.execute(f"PRAGMA user_version = {target}")
     except sqlite3.Error as error:
         if "database is locked" in str(error):
             raise  # for the caller to try again
-        raise DatabaseError(f"database {path} cannot be moved to schema version 2: {error}") from error
-
-
-def _upgrade_from_2(connection: sqlite3.Connection, path: Path) -> None:
-    try:
-        with transaction(connection):
-            # As above.
-            if connection.execute("PRAGMA user_version").fetchone()[0] == 3:
-                return
-            for statement in _UPGRADE_FROM_2:
-                connection.execute(statement)
-            connection.execute("PRAGMA user_version = 3")
-    except sqlite3.Error as error:
-        if "database is locked" in str(error):
-            raise  # for the caller to try again
-        raise DatabaseError(f"database {path} cannot be moved to schema version 3: {error}") from error
+        raise DatabaseError(f"database {path} cannot be moved to schema version {target}: {error}") from error
 
 
 def _prepare(connection: sqlite3.Connection, path: Path) -> None:
@@ -358,9 +343,9 @@ def _prepare(connection: sqlite3.Connection, path: Path) -> None:
         connection.executescript(_SCHEMA)
     else:
         if version == 1:
-            _upgrade_from_1(connection, path)
+            _upgrade(connection, path, _UPGRADE_FROM_1, 2)
         if version < SCHEMA_VERSION:
-            _upgrade_from_2(connection, path)
+            _upgrade(connection, path, _UPGRADE_FROM_2, 3)
 
 
 def open_db(path: Path) -> sqlite3.Connection:
