@@ -141,9 +141,16 @@ and rolled out like earlier plans; the front desk keeps running the old way unti
   operator names. It never listens on a network port.
 - **[to measure, D1]** What bounds a client that connects and sends nothing, or sends its
   headers or its body a byte at a time, under gunicorn's threaded worker: which setting ends
-  each case, read in gunicorn's source and then measured. Caddy stands in front and reads a
-  request's headers itself before passing it on, so the front desk must hold against Caddy's
-  behaviour, and G6 is proved through Caddy in D2.
+  each case, read in gunicorn's source and then measured.
+- The bar for G6: with twice as many idle or slow connections held open as the server has
+  threads, an ordinary page request is still answered within five seconds **[call]**. In
+  public the first line of defence is Caddy, which reads a request's headers itself before it
+  connects to the front desk (its default limit for that is set in `modules/caddyhttp/app.go`
+  at v2.11.9) and can be told, in this site's block alone, to read the whole body first
+  (`request_buffers`, `modules/caddyhttp/reverseproxy/caddyfile.go`); a vote's body is at most
+  16 KiB. D2 uses that. If gunicorn alone cannot meet the bar on its socket, D1 says so in a
+  measurement file and the bar is proved through Caddy in D2; no other server is chosen without
+  the owner.
 - The `frontdesk` command stays for development and refuses any `host` that is not this machine
   (`127.0.0.1` or `::1`). **[call]**
 - **[to measure, D1]** How gunicorn treats a request with no length, with a wrong length and
@@ -161,7 +168,10 @@ and rolled out like earlier plans; the front desk keeps running the old way unti
   or unparseable value is treated as "no usable address": the reader can read, and a vote or
   skip gets the existing "voting is unavailable on your connection" answer. There is no fallback
   to the connection or to any other header.
-- The same value feeds the rate limiter.
+- The same value feeds the rate limiter. A request with no usable address is refused before
+  the rate limiter is asked: today the limiter runs first (the `react` route), so every such
+  request would share one bucket and the eleventh in a minute would be told "too many requests"
+  instead.
 - The header is a name of the site's own, set by Caddy with a replacing rule (section 6.4), not
   `X-Forwarded-For` **[call]**: Caddy's treatment of `X-Forwarded-For` depends on a global
   option another site might one day need, and this must not change with it.
@@ -170,12 +180,18 @@ and rolled out like earlier plans; the front desk keeps running the old way unti
 
 ### 5.3 Logs
 
-- The line `request failed outside the application` gets a length limit.
+- The line `request failed outside the application` belongs to the development server's
+  handler and is not written under gunicorn. It gets a length limit for development; what
+  gunicorn itself writes when a request fails before or outside the application is
+  **[to measure, D1]**, read in its source at the locked version, and silenced or replaced
+  wherever it would quote the request.
 - Flask's own `Exception on <path>` line is replaced by one that names the route and the error
   type, without the path the reader sent.
-- No log line of the front desk, at any level, contains a request header, a cookie or a form
-  value. A test sends a request with a marker in every header and in the form, forces each
-  error path, and searches everything written.
+- No log line of the front desk, at any level, contains a request's path, query string, header,
+  cookie or form value. A test sends requests with a marker in the path, the query string, every
+  header and the form, forces each error path (a failing page, a failing vote, a malformed
+  request line, an oversized header, a body with no length, a body over the limit), and searches
+  everything the server process wrote.
 
 ### 5.4 Defects fixed before the site is public
 
@@ -188,10 +204,13 @@ From `TODO.md`:
   matchup entries; if none is, the editor id stays, as today.
 - Control characters in stored text are not sent in HTML. They are removed when the page is
   built, as the feed already does; stored text is not rewritten.
-- An address containing digits other than 0 to 9 (`/matchup/١`) answers 404.
+- An address containing digits other than 0 to 9 answers 404, on every route that takes a
+  number (`/matchup/١`, `/interviews/١`, and any other).
 - The rate limiter no longer scans every key on every call.
 - An error about the cookie secret calls it the cookie secret, and an empty secret file left by
-  a crash is replaced instead of blocking every later start.
+  a crash is replaced instead of blocking every later start: the new secret is written to a
+  temporary file of mode 600 and moved into place, and the log says that a secret was created,
+  without the secret.
 - The About page says what the site keeps about a voter. Proposed text, for the owner
   **[owner to approve]**: "When you vote, the site does not store your address. It stores a
   scrambled fingerprint of the network range your address belongs to, so that one range gets one
@@ -206,20 +225,29 @@ the rating's sensitivity to input order; the About test's partial pin.
 - **Page totals.** The front desk counts each answered page request by UTC day and by kind of
   page: home, arena, matchup, interviews, interview, question, models, model, about, feed. Only
   a GET answered with 200 is counted. The counts are held in memory and written to one file in
-  the front desk's data directory at most once a minute and when the server stops; the file is
+  the database's folder at most once a minute and when the server stops; the file is
   replaced whole, never appended to, so a crash cannot leave half a file. A crash can lose up to
   a minute of counts **[call]**. The file holds days, kinds and numbers, and nothing about any
-  reader.
+  reader. On start the server reads the existing file and adds to it; a file it cannot read or
+  parse is moved aside under a dated name and reported in the log, never overwritten. The file
+  is `page-totals.json` in the folder that holds the database, for the server and for the
+  command alike: the two run under different accounts with different data directories, and the
+  database's folder is the one place both are pointed at.
 - **Readers who acted.** Computed when asked, from stored reactions: per UTC day, how many
   distinct readers voted or skipped; and how many readers did so on two or more different days.
-- A new command prints both, newest day first. It reads; it writes nothing.
+- A new command prints both, newest day first. It reads; it writes nothing. With no
+  page-totals file it says so and still prints the readers' figures.
 - The About page and this document say plainly that page totals include robots.
 
 ### 5.6 Backup
 
-- A new command copies the database with SQLite's own backup facility into a `backups` folder
-  beside it, named by UTC time, checks the copy's integrity, and deletes all but the newest
+- A new command copies the database with SQLite's own backup facility into a backups folder,
+  named by UTC time, checks the copy's integrity, and deletes all but the newest
   fourteen **[call]**. It refuses to run if the copy fails the check, and then deletes nothing.
+- The backups folder is not beside the database: after D2 the database's folder is writable by
+  the public-facing account, and a break-in there must not reach the backups. The folder is
+  `backups` under the owner's data directory by default, with a setting to name another, and
+  the command refuses a folder that group or others can write.
 - A timer unit that runs it daily ships in the repository. It is a user unit of the owner, like
   the newsroom's.
 
@@ -238,11 +266,20 @@ the rating's sensitivity to input order; the About test's partial pin.
 - **One source for the database's place.** After D2 the database is no longer where the program
   looks by default. A variable set only inside the units would leave a command the owner types
   in a shell (`aiportal interviews`, `interview-withdraw`, `newsroom-status`, `db-upgrade`)
-  reading or creating a file at the old place, silently. D1 therefore adds a settings file per
-  account that the program reads on every start, with the environment still winning over it;
-  the mechanism and its location are the builder's choice. Two rules bind it: no command ever
-  creates a database at the default place when the settings file names another; and D2 renames
-  the old file after the move, so that anything still pointing at it fails loudly.
+  reading or creating a file at the old place, silently. D1 therefore adds one settings file
+  that the program reads on every start. Looked for in this order, first found wins:
+  the file named by `AIPORTAL_SETTINGS_FILE`; `~/.config/aiportal/settings.toml`;
+  `/etc/aiportal/settings.toml`. It may set any path the environment variables can set. A
+  variable in the environment still wins over the file. A file that exists and cannot be read or
+  parsed, or names a setting the program does not know, stops the command with a message; it is
+  never skipped. With no file anywhere the program behaves as today.
+- Three rules bind the move. No command creates a database where none exists except the
+  newsroom's first run at a place the settings name. After D2's move the old database file is
+  kept under another name (section 6.3), so that anything still pointing at the old place
+  fails loudly instead of reading stale records. And any command that creates a file in the
+  database's folder gives it the folder's group and group write permission whatever the
+  caller's umask, so that a command typed in a shell cannot leave a file the other account
+  cannot write.
 
 ### 5.8 Files D1 ships for D2
 
@@ -250,8 +287,10 @@ Kept in the repository under one folder, as templates with nothing machine-speci
 except what this document fixes: the gunicorn configuration; the system units for the front
 desk (socket and service); the backup service and timer; the production front desk settings
 (`site_url = "https://kirgoussios.com"`, `cookie_secure = true`, the address header); the
-Caddy site block. A test parses each one that has a parser in Python (TOML), and checks that
-the units name the paths this section fixes.
+Caddy site block. Fixed in the templates: the paths of section 6.1, the socket's path, the
+account and group names, `site_url`. One placeholder only, written `@OWNER@`: the owner's
+account name, which D2 fills in. A test parses each template that has a parser in Python
+(TOML), checks that the units name the paths section 6.1 fixes, and fails on any other `@...@`.
 
 ## 6. Plan D2: installation and cutover
 
@@ -263,14 +302,19 @@ command or file text, before it is applied.
 
 - Account `aiportal-web`: a system account with no login and no home. Group `aiportal`, whose
   members are `aiportal-web` and the owner.
-- `/opt/aiportal`: the running copy for the front desk, owned by root, readable by
-  `aiportal-web`, writable by neither. It holds a checkout at a named commit, its virtual
+- `/opt/aiportal`: the running copy for the front desk, owned by the owner **[call]**, readable
+  by `aiportal-web` and not writable by it. Owned by the owner, not root, so that a release can
+  be rolled out without root except for restarting the service; someone who has the owner's
+  account already has everything this site has. It holds a checkout at a named commit, its virtual
   environment, and a Python interpreter.
   **[to measure, D2]** The interpreter `uv` installed is under the owner's home, which this
   account cannot read; D2 installs one under `/opt/aiportal` and proves the service starts with
   the home directory hidden.
-- `/var/lib/aiportal`: the database, its backups and the page-totals file. Owned by the owner,
-  group `aiportal`, group-writable, with new files inheriting the group.
+- `/var/lib/aiportal`: the database and the page-totals file, and nothing else. Owned by the
+  owner, group `aiportal`, group-writable, with new files inheriting the group. Backups are not
+  here (section 5.6).
+- `/etc/aiportal/settings.toml`: the front desk's paths (section 5.7), readable by
+  `aiportal-web`. The owner's own `~/.config/aiportal/settings.toml` names the same database.
 - `/etc/aiportal/frontdesk.toml`: the production settings, readable by `aiportal-web`.
 - The cookie secret: in a state folder only `aiportal-web` can read. The existing secret is
   moved there, so a cookie issued before the cutover stays valid.
@@ -285,13 +329,28 @@ command or file text, before it is applied.
 - The owner's user units for the newsroom and the backup gain the database's new path and
   umask 007. The newsroom's other data stays in the owner's home.
 - The old user unit `aiportal-frontdesk.service` is stopped and disabled.
+- **The owner's new group.** Programs the owner's account is already running, the user service
+  manager among them, do not gain the group `aiportal` when the account is added to it. Until
+  they do, the newsroom cannot write a companion file the front desk created.
+  **[to measure, D2]** which of these D2 uses, chosen by trying it on a scratch folder first:
+  restarting the owner's user manager once at the cutover, which also restarts the model
+  gateway and the availability poll and needs the owner's yes at that moment; or access rules
+  on the folder that name the two accounts and need no group membership. The cutover does not
+  proceed until a file created by each account has been written by the other.
+- **Releases after D2.** There are two running copies, the newsroom's and the front desk's, and
+  a schema change makes a front desk left on old code refuse the database. D2 delivers one
+  written procedure, with a script, that moves both copies to the same commit in the right
+  order (timer stopped, both copies moved, database upgraded if needed, front desk restarted,
+  timer started) and checks both report the same commit. From then on no release is rolled out
+  any other way.
 
 ### 6.3 Moving the database
 
 With the newsroom timer stopped and its service at rest, and the old front desk stopped: the
-database is copied to `/var/lib/aiportal` with the backup command, the copy's integrity and row
-counts are compared with the original, and the original is kept, untouched, until the owner
-says to remove it. The newsroom is started against the new path only after the front desk
+database is copied to `/var/lib/aiportal` with SQLite's backup facility, the copy's integrity
+and row counts are compared with the original, and the original is then renamed in place (its
+contents untouched) and kept until the owner says to remove it. The rename is what makes a
+command still pointing at the old place fail loudly (section 5.7). The newsroom is started against the new path only after the front desk
 answers from it.
 
 ### 6.4 Caddy
@@ -300,16 +359,31 @@ The whole new Caddyfile is shown to the owner as a difference against the curren
 the change the current file is copied to a timestamped backup beside it; the new file is checked
 with `caddy validate`; Caddy is reloaded, not restarted.
 
-- `https://kirgoussios.com`: everything goes to the front desk's socket. One header carries
-  `{remote_host}`, set so that it replaces whatever the reader sent. No `log` directive. A
+- `https://kirgoussios.com`: everything goes to the front desk's socket, with the request's
+  body read whole first (section 5.1). One header carries `{remote_host}`, set so that it
+  replaces whatever the reader sent. No `log` directive. A
   `Strict-Transport-Security` header of one year, without subdomains and without preload
   **[call]**.
   **[to measure, D2]** that `header_up` with a plain name replaces a client-sent header of the
   same name, read in Caddy's source at v2.11.9 and then proved live (section 8).
 - `https://www.kirgoussios.com`: a permanent redirect to the same path on `kirgoussios.com`. No
   log.
-- Port 80: `kirgoussios.com`, `www` and `aishelter` are redirected to https as today. Requests
-  for the two aiportal names are not logged. Anything else answers 404 with no body.
+- Port 80: `kirgoussios.com`, `www` and `aishelter` are redirected to https as today. The two
+  aiportal names get site blocks of their own on port 80, with no `log` directive, so that
+  keeping their requests out of `access-http.log` does not rest on the order of directives in
+  a shared block **[call]**. Anything else answers 404 with no body.
+- **Caddy's error log.** Leaving out `log` stops the access log only. When a request fails with
+  a status of 500 or more, for example a 502 while the front desk is down, Caddy writes a line
+  to its own log with the whole request attached, the reader's address included, whether or not
+  the site has a `log` directive (`modules/caddyhttp/server.go`, lines 650-660 and 780-790, at
+  v2.11.9). That would break G3. The same code writes that line at debug level, which Caddy's
+  default log does not record, when the error was answered by an error route (lines 742-752).
+  **[to measure, D2]** whether an error route for this site alone achieves that without changing
+  how the owner's other sites answer and log their own errors: error routes belong to the
+  server all the https sites share. If it cannot be confined to this site, the alternative is a
+  change to Caddy's global log (removing the address fields from error lines), which touches
+  the other sites' error lines and is the owner's decision. Either way D2 proves it by stopping
+  the front desk, fetching a page, and reading Caddy's journal.
 - The Contabo name's https block and the shared `(site)` snippet are removed. That name then
   has no site **[call]**; its certificate is no longer renewed.
 - `aishelter.kirgoussios.com` is not changed by a single character.
@@ -327,10 +401,13 @@ old site and are left alone.
 
 ### 6.6 Undoing it
 
-Until the old site's files are deleted, everything is undone by: restoring the Caddyfile backup
-and reloading; stopping the system units; pointing the newsroom back at the old database path;
-starting the old user unit. Votes cast on the public site in between would be in the new
-database only; the undo procedure says so and copies it back first if any exist.
+Until the old site's files are deleted, everything is undone by, in this order: validating the
+Caddyfile backup, restoring it and reloading; stopping the system units and the newsroom timer;
+if the new database has any vote or published piece the old one lacks, copying the new database
+back over the old place with SQLite's backup facility, and otherwise giving the old file its
+name back; copying the cookie secret back to the owner's configuration folder; removing the
+database's place from the owner's settings file; starting the old user unit and the timer. D2
+writes this as a script and runs it once, on a scratch copy, before the cutover.
 
 Not undoable: feed identifiers. They contain `site_url`, so every item's identifier changes
 once when the site takes its real address. No one has subscribed yet. They must not change
@@ -351,15 +428,15 @@ again.
 
 | Goal | D1 (tests, no root) | D2 (on this machine) |
 |---|---|---|
-| G1 | every page through a real gunicorn on a socket | every page fetched at the public address, from this machine and from outside |
+| G1 | every page and the style sheet through a real gunicorn on a socket; a vote with the production `Origin` | every page and the style sheet at the public address, from this machine and from outside; one real vote and its withdrawal by the owner afterwards |
 | G2 | header set, missing, repeated, malformed; no fallback | a vote sent through Caddy with a forged copy of the header: the stored digest is the true range's, not the forged one's |
-| G3 | the marker test of 5.3 | the tester's own address searched for in the service's journal, in `/var/log/caddy` since the cutover, and in `/var/lib/aiportal` |
+| G3 | the marker test of 5.3 | after requests over http and https, to both names, including a forced 400, a 413 and a 502 with the front desk stopped: the tester's own address searched for in the front desk's journal, in Caddy's journal, in every file under `/var/log/caddy` changed since the cutover, and in `/var/lib/aiportal` |
 | G4 | the server refuses to listen on a network port | the socket's owner and mode; a connection attempt as the owner's account is refused |
 | G5 | none possible | as `aiportal-web`: reading the gateway key and the owner's home fails |
-| G6 | idle and slow connections against gunicorn: threads are released at the timeout | the same through Caddy, with other sites fetched meanwhile |
+| G6 | twice as many idle and slow connections as threads against gunicorn's socket; the bar of 5.1, or a measurement file saying it is not met there | the same number through Caddy, slow in the headers and slow in the body; the bar of 5.1 met, and `aishelter` answering meanwhile |
 | G7 | the command's output on a prepared database and totals file | the command run after a day of traffic |
 | G8 | backup, integrity check, keeping fourteen; a vote cast during the copy is in it or in the next | the timer's first run |
-| G9 | none possible | `aishelter` answers before and after; the Caddyfile backup restores the old state |
+| G9 | none possible | `aishelter` answers over https and redirects from http, before and after; `www` redirects; the Caddyfile backup passes `caddy validate`; the undo script has run once on a scratch copy |
 | G10 | a test per defect | the same pages fetched live |
 
 ## 9. What is left to the builder
@@ -374,3 +451,17 @@ file's exact shape. How the marker test forces each error path. The order of D1'
   (section 6.4 proposes no site).
 - When the old database file and the Caddyfile backup may be removed after the cutover: D2 ends
   by asking.
+- Whether the owner's user services may be restarted once at the cutover (section 6.2), and
+  whether Caddy's global log may be changed if an error route cannot be confined to this site
+  (section 6.4). Both are asked in D2, with what was measured.
+
+## Stand-downs
+
+From the review of this document (panel round 1 and the builder's check, 2026-12-25). Set aside
+below the floor, on a guard that makes each unreachable or harmless:
+
+- A request repeating the address header in different letter case: header names are
+  case-insensitive in HTTP and Caddy keeps them in one canonical form, so "replace" covers every
+  spelling; section 6.4 still has it read in the source and proved live.
+- gunicorn on Python 3.14 and the interpreter outside the home directory were raised as
+  unverified: they are already marked to measure, in 5.1 and 6.1.
