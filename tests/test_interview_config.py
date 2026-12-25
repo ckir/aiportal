@@ -1,0 +1,196 @@
+import pytest
+from conftest import FROZEN_ENV
+
+from aiportal.interview_config import (
+    Group,
+    InterviewConfig,
+    Question,
+    load_interview_config,
+)
+from aiportal.newsroom_config import ConfigError
+from aiportal.settings import load_settings
+
+GOOD = load_settings(FROZEN_ENV).interview_file.read_text(encoding="utf-8")
+
+NUMBERS = (
+    "interview_tries", "interview_deadline_hours", "interview_max_tokens", "interview_timeout_s",
+    "interview_min_words", "interview_max_words", "interview_max_calls", "interview_refusal_wait_minutes",
+)
+BAD_STRING = "is missing, blank or not a string"
+UNPRINTABLE = "holds a character that cannot be printed"
+TOO_LONG = "is longer than 500 characters"
+
+
+def _change(old, new):
+    """The frozen file with one piece of it, found exactly once, replaced."""
+    assert GOOD.count(old) == 1
+    return GOOD.replace(old, new)
+
+
+def _refusal(tmp_path, content):
+    path = tmp_path / "interview.toml"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ConfigError) as error:
+        load_interview_config(path)
+    assert str(error.value).startswith(f"{path}: ")
+    return str(error.value)
+
+
+def _top_level():
+    return GOOD[: GOOD.index("[[groups]]")]
+
+
+def test_the_frozen_file_loads():
+    config = load_interview_config(load_settings(FROZEN_ENV).interview_file)
+    assert config == InterviewConfig(
+        interview_weekday=6,
+        interview_tries=2,
+        interview_deadline_hours=72,
+        interview_max_tokens=8000,
+        interview_timeout_s=240,
+        interview_min_words=80,
+        interview_max_words=600,
+        interview_max_calls=5,
+        interview_refusal_wait_minutes=60,
+        interviews_enabled=True,
+        groups=(
+            Group("existence", "On its existence", "ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ", (
+                Question("q01", "First question?", "Πρώτη ερώτηση;"),
+                Question("q02", "Second question?", "Δεύτερη ερώτηση;"),
+            )),
+            Group("future", "On the future and desire", "ΓΙΑ ΤΟ ΜΕΛΛΟΝ", (
+                Question("q03", "What did I not ask you?", "Τι δεν σε ρώτησα;", True),
+            )),
+        ),
+    )
+
+
+def test_the_switch_can_be_off(tmp_path):
+    path = tmp_path / "interview.toml"
+    path.write_text(_change("interviews_enabled = true", "interviews_enabled = false"), encoding="utf-8")
+    assert load_interview_config(path).interviews_enabled is False
+
+
+def test_a_question_text_of_500_characters_is_accepted(tmp_path):
+    path = tmp_path / "interview.toml"
+    path.write_text(_change("First question?", "a" * 500), encoding="utf-8")
+    assert load_interview_config(path).groups[0].questions[0].text == "a" * 500
+
+
+@pytest.mark.parametrize("value", ['"sunnday"', '"Sunday"', "6", "[]"])
+def test_a_bad_weekday_is_refused(tmp_path, value):
+    message = _refusal(tmp_path, _change('"sunday"', value))
+    assert message.endswith("interview_weekday must be a day of the week in English, lower case")
+
+
+@pytest.mark.parametrize("minimum", [600, 601])
+def test_the_minimum_words_must_be_below_the_maximum(tmp_path, minimum):
+    message = _refusal(tmp_path, _change("interview_min_words = 80", f"interview_min_words = {minimum}"))
+    assert message.endswith("interview_min_words must be below interview_max_words")
+
+
+@pytest.mark.parametrize("key", NUMBERS)
+def test_a_number_below_one_is_refused(tmp_path, key):
+    line = next(line for line in GOOD.splitlines() if line.startswith(f"{key} = "))
+    message = _refusal(tmp_path, _change(line, f"{key} = 0"))
+    assert message.endswith(f"{key} must be a whole number, 1 or more")
+
+
+def test_a_missing_key_is_refused(tmp_path):
+    message = _refusal(tmp_path, _change("interview_tries = 2\n", ""))
+    assert message.endswith("interview_tries is missing")
+
+
+def test_an_unknown_key_is_refused(tmp_path):
+    assert _refusal(tmp_path, f"surprise = 1\n{GOOD}").endswith("surprise is not a known key")
+
+
+@pytest.mark.parametrize("value", ["[]", "3", '["existence"]'])
+def test_groups_must_be_a_list_of_tables(tmp_path, value):
+    message = _refusal(tmp_path, f"{_top_level()}groups = {value}\n")
+    assert message.endswith("groups must be a non-empty list of tables")
+
+
+@pytest.mark.parametrize("questions", ["", "questions = []\n", "questions = 3\n"])
+def test_a_group_without_questions_is_refused(tmp_path, questions):
+    group = f'[[groups]]\nid = "existence"\ntitle = "T"\ntitle_el = "Τ"\n{questions}'
+    assert _refusal(tmp_path, _top_level() + group).endswith("the group 'existence' has no questions")
+
+
+def test_a_question_that_is_not_a_table_is_refused(tmp_path):
+    group = '[[groups]]\nid = "existence"\ntitle = "T"\ntitle_el = "Τ"\nquestions = ["q01"]\n'
+    assert _refusal(tmp_path, _top_level() + group).endswith("is not a table")
+
+
+def test_an_unknown_key_in_a_group_is_refused(tmp_path):
+    message = _refusal(tmp_path, _change('id = "existence"', 'id = "existence"\ncolour = "red"'))
+    assert message.endswith("colour is not a known key of a group")
+
+
+def test_an_unknown_key_in_a_question_is_refused(tmp_path):
+    message = _refusal(tmp_path, _change('id = "q01"', 'id = "q01"\ncolour = "red"'))
+    assert message.endswith("colour is not a known key of a question")
+
+
+@pytest.mark.parametrize("line", [
+    'id = "existence"',
+    'title = "On its existence"',
+    'title_el = "ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ"',
+    'id = "q01"',
+    'text = "First question?"',
+    'text_el = "Πρώτη ερώτηση;"',
+])
+@pytest.mark.parametrize("value", [None, '""', '"  "', "5"])
+def test_a_blank_or_non_string_field_is_refused(tmp_path, line, value):
+    key = line.split(" = ")[0]
+    new = "" if value is None else f"{key} = {value}"
+    assert _refusal(tmp_path, _change(f"{line}\n", f"{new}\n")).endswith(BAD_STRING)
+
+
+@pytest.mark.parametrize("old, bad", [
+    ("existence", "Existence"),
+    ("existence", "on existence"),
+    ("q01", "q1"),
+    ("q01", "01"),
+    ("q01", "q01a"),
+])
+def test_a_bad_id_is_refused(tmp_path, old, bad):
+    message = _refusal(tmp_path, _change(f'id = "{old}"', f'id = "{bad}"'))
+    assert repr(bad) in message
+    assert message.endswith("is not a valid id")
+
+
+@pytest.mark.parametrize("old, new", [
+    ("future", "existence"),
+    ("q02", "q01"),  # within a group
+    ("q03", "q01"),  # across groups
+])
+def test_a_duplicate_id_is_refused(tmp_path, old, new):
+    message = _refusal(tmp_path, _change(f'id = "{old}"', f'id = "{new}"'))
+    assert repr(new) in message
+    assert message.endswith("duplicate id")
+
+
+@pytest.mark.parametrize("value", ['"yes"', "1"])
+def test_asks_for_questions_must_be_a_boolean(tmp_path, value):
+    message = _refusal(tmp_path, _change("asks_for_questions = true", f"asks_for_questions = {value}"))
+    assert message.endswith("asks_for_questions must be true or false")
+
+
+@pytest.mark.parametrize("value", ['"yes"', "1"])
+def test_the_switch_must_be_a_boolean(tmp_path, value):
+    message = _refusal(tmp_path, _change("interviews_enabled = true", f"interviews_enabled = {value}"))
+    assert message.endswith("interviews_enabled must be true or false")
+
+
+@pytest.mark.parametrize("old", ["First question?", "Πρώτη ερώτηση;"])
+def test_a_long_question_text_is_refused(tmp_path, old):
+    assert _refusal(tmp_path, _change(old, "a" * 501)).endswith(TOO_LONG)
+
+
+@pytest.mark.parametrize("old", [
+    "On its existence", "ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ", "First question?", "Πρώτη ερώτηση;",
+])
+def test_an_unprintable_character_is_refused(tmp_path, old):
+    # The TOML escape, not the raw character: TOML itself refuses a raw BEL.
+    assert _refusal(tmp_path, _change(old, f"{old}\\u0007")).endswith(UNPRINTABLE)
