@@ -998,3 +998,11 @@ def test_status_names_a_bad_interview_file(newsroom_cli, bad_interview_file, tmp
     assert lines[1].startswith("interview settings: ")
     assert str(bad_interview_file) in lines[1]
     assert lines[2] == "new suggestions: 1"
+
+
+def test_newsroom_status_names_no_next_interview_while_one_is_open(newsroom_cli, interviews_on, tmp_path, capsys):
+    # Started the week before `NOW`'s: the 72-hour deadline can cross the week boundary.
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        interview_id = add_interview(db, "glm-5.3", "2026-12-13", "open", calls=1)
+
+    assert interview_lines(status(capsys))[1] == f"next interview: none while interview {interview_id} is open"

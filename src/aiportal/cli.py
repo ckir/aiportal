@@ -278,6 +278,10 @@ def _next_interview_line(
     week = week_of(now, config.timezone, interview.interview_weekday)
     if db.execute("SELECT 1 FROM interview WHERE week = ?", (week,)).fetchone() is not None:
         return "next interview: this week's is made"
+    # Left open by an earlier week: nothing starts until it has ended.
+    still_open = db.execute("SELECT id FROM interview WHERE state = 'open'").fetchone()
+    if still_open is not None:
+        return f"next interview: none while interview {still_open['id']} is open"
     group = current_group(db, roster, interview, week)
     if group is None:
         why = "the questions are used up" if _eligible(roster) else "no roster model may be interviewed"
