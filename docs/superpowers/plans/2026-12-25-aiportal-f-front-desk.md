@@ -496,10 +496,17 @@ def fit(wins, prior):
             step = max(-1.0, min(1.0, -gradient / curvature))
             theta[a] += step
             largest = max(largest, abs(step))
+        for group in groups:          # the sets of models joined, directly or not, by any pair in `wins`
+            mean = sum(theta[a] for a in group) / len(group)
+            for a in group:
+                theta[a] -= mean
+            largest = max(largest, abs(mean))
         if largest < 1e-10:
             break
     return theta
 ```
+
+- The centring step is part of the method, not a refinement. At the optimum each connected group of models has mean zero, and without it the steps remove a shift shared by a whole group only as fast as the prior pulls, which is very slowly once votes outnumber the prior. Measured: 300 matchups of 20 votes needed 4,853 sweeps and were up to 11 rating points off at the 200-sweep cap, enough to swap two close models; with centring every case tried converged in 11 to 13 sweeps to the fully converged values, and the small pinned cases do not change.
 
 - The shown rating is `round(1500 + 400 * theta / math.log(10))`, for every model in the fit; `Standing.rating` is that number only when the model has `min_matchups` or more qualifying matchups.
 - Order of `standings`: rated models by rating, highest first; then unrated models by `matchups`, most first; ties by `editor_id`. A model that appears only in results that do not qualify is listed last with `matchups == 0` and zeros.
