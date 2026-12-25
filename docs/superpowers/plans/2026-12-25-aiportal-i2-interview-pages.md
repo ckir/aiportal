@@ -113,7 +113,7 @@ def answers_to(db: sqlite3.Connection, question_id: str) -> list[QuestionAnswer]
 def interviews_of(db: sqlite3.Connection, editor_id: str) -> list[InterviewLine]
 ```
 
-  "Newest first" is `ORDER BY interview.published_at DESC, interview.id DESC` everywhere. `list_interviews`, `answers_to` and `interviews_of` are one statement each. `load_interview` runs its statements inside one read snapshot: `db.execute("BEGIN")` first, outside the `try`, then the reads in a `try` whose `finally` runs `ROLLBACK`. (A `BEGIN` that fails must raise its own error; a `ROLLBACK` after it would raise "no transaction is active" and hide it.) It returns None for an id no visible interview has.
+  "Newest first" is `ORDER BY interview.published_at DESC, interview.id DESC` everywhere. `list_interviews`, `answers_to` and `interviews_of` are one statement each. `load_interview` runs its statements inside one read snapshot: `db.execute("BEGIN")` first, outside the `try`, then the reads in a `try` whose `finally` runs `ROLLBACK` when `db.in_transaction` is still true (SQLite ends the transaction itself after some errors). (A `BEGIN` that fails must raise its own error; a `ROLLBACK` after it would raise "no transaction is active" and hide it.) It returns None for an id no visible interview has.
 - Produces, in `tests/frontdesk_data.py`:
 
 ```python
@@ -575,7 +575,7 @@ def test_about_tells_matchups_and_interviews_apart(app):
 
 No subagent runs this. It makes no gateway call and uses no port.
 
-- [ ] **Step 1:** Copy the scratch database that holds the real interview of plan I1 (`<scratchpad>/i1-task9/data/aiportal.db`, schema 3, one published interview by `gpt-oss-120b`) to a new scratch directory with SQLite's `.backup`. If the scratchpad has been cleared, the real interview's rows are gone (only its text was kept): then add one interview to an empty scratch database with `tests/frontdesk_data.add_interview` and say so in the measurement.
+- [ ] **Step 1:** Copy the scratch database that holds the real interview of plan I1 (`<scratchpad>/i1-task9/data/aiportal.db`, schema 3, one published interview by `gpt-oss-120b`) to a new scratch directory with SQLite's `.backup`. If the scratchpad has been cleared, the real interview's rows are gone (only its text was kept): then add one interview to an empty scratch database with `tests/frontdesk_data.add_interview`, giving it the editor id `gpt-oss-120b` and six questions `q01` to `q06`, and say so in the measurement.
 - [ ] **Step 2:** With a script in the scratchpad, build the application with `create_app` (the shipped `config/frontdesk.toml` and `config/roster.toml`, the copy as `db_file`, a throwaway secret) and fetch, through its test client: `/`, `/interviews`, `/interviews/<id>`, `/questions/q01` to `q06`, `/models/gpt-oss-120b`, `/feed.xml`, `/about`. Record status, length, and for the interview page the six question headings and the word count of each answer as shown.
 - [ ] **Step 3:** Read the interview page's text once as a reader would: paragraphs intact, Greek beneath each question, nothing escaped twice (no `&amp;amp;`, no literal `&#39;` visible as text).
 - [ ] **Step 4:** With `AIPORTAL_DB_FILE` and `AIPORTAL_DATA_DIR` both pointing at the scratch copy, run `uv run aiportal interview-withdraw <id>`; fetch the same addresses: the interview and question pages are 404, the list, home, profile and feed leave it out. Run `interview-restore <id>`; all answer as in Step 2.
@@ -592,3 +592,4 @@ No backup and no upgrade: the database is not changed. Move the runtime checkout
 Findings a review round raised and set aside, one line each, with the reason.
 
 - Round 1: the snapshot test pins the exact statements `BEGIN` and `ROLLBACK`, so an equally correct `BEGIN DEFERRED` would fail it. Kept: Task 1 names those two statements, so there is one way to write it, and the test has nothing else to hold on to.
+- Round 2 (clean): the design's "the front desk reads the questions from the database only" has no test of its own. Kept: the tests' wordings exist only in the test database, so a page that read the settings file could not show them; and Global Constraints forbids the read.
