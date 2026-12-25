@@ -1,7 +1,7 @@
 """The rating fit and the standings, from counted votes the caller passes in."""
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 Result = Mapping[str, int]  # one closed matchup: editor_id -> counted votes, every entry present
@@ -18,42 +18,77 @@ class Standing:
 
 
 def fit(wins: Mapping[tuple[str, str], int], prior: float) -> dict[str, float]:
+    """The theta that maximises the log likelihood of `wins` less `prior / 2 * sum(theta ** 2)`,
+    by Newton's method on all models at once."""
     ids = sorted({editor for pair in wins for editor in pair})
     theta = dict.fromkeys(ids, 0.0)
-    groups = _connected_groups(wins)
-    for _ in range(200):
-        largest = 0.0
-        for a in ids:
-            gradient, curvature = -prior * theta[a], -prior
-            for b in ids:
-                games = wins.get((a, b), 0) + wins.get((b, a), 0)
-                if a == b or games == 0:
-                    continue
-                expected = 1 / (1 + math.exp(theta[b] - theta[a]))
-                gradient += wins.get((a, b), 0) - games * expected
-                curvature -= games * expected * (1 - expected)
-            step = max(-1.0, min(1.0, -gradient / curvature))
-            theta[a] += step
-            largest = max(largest, abs(step))
-        # One model at a time, a shift shared by a whole group fades only as fast as the prior
-        # pulls; at the maximum each group's mean is zero, so it is removed outright.
-        for group in groups:
-            mean = sum(theta[a] for a in group) / len(group)
-            for a in group:
-                theta[a] -= mean
-            largest = max(largest, abs(mean))
-        if largest < 1e-10:
+    for _ in range(100):
+        gradient, matrix = _derivatives(ids, wins, prior, theta)
+        if all(abs(slope) < 1e-9 for slope in gradient):
             break
+        theta = _line_search(wins, prior, theta, _solve(matrix, gradient))
     return theta
 
 
-def _connected_groups(pairs: Iterable[tuple[str, str]]) -> list[list[str]]:
-    group_of: dict[str, set[str]] = {}
-    for a, b in pairs:
-        joined = group_of.get(a, {a}) | group_of.get(b, {b})
-        for editor in joined:
-            group_of[editor] = joined
-    return sorted(sorted(group) for group in {id(group): group for group in group_of.values()}.values())
+def _derivatives(
+    ids: Sequence[str], wins: Mapping[tuple[str, str], int], prior: float, theta: Mapping[str, float]
+) -> tuple[list[float], list[list[float]]]:
+    """The objective's gradient and the negative of its matrix of second derivatives, in `ids` order."""
+    gradient = [-prior * theta[a] for a in ids]
+    matrix = [[0.0] * len(ids) for _ in ids]
+    for i, a in enumerate(ids):
+        matrix[i][i] = prior
+        for j, b in enumerate(ids):
+            games = wins.get((a, b), 0) + wins.get((b, a), 0)
+            if a == b or games == 0:
+                continue
+            expected = 1 / (1 + math.exp(theta[b] - theta[a]))
+            gradient[i] += wins.get((a, b), 0) - games * expected
+            curvature = games * expected * (1 - expected)
+            matrix[i][i] += curvature
+            matrix[i][j] = -curvature
+    return gradient, matrix
+
+
+def _solve(matrix: Sequence[Sequence[float]], vector: Sequence[float]) -> list[float]:
+    # Gaussian elimination without pivoting: the matrix is symmetric positive definite.
+    rows = [[*row, value] for row, value in zip(matrix, vector)]
+    size = len(rows)
+    for i in range(size):
+        for below in range(i + 1, size):
+            factor = rows[below][i] / rows[i][i]
+            for column in range(i, size + 1):
+                rows[below][column] -= factor * rows[i][column]
+    solution = [0.0] * size
+    for i in reversed(range(size)):
+        known = sum(rows[i][column] * solution[column] for column in range(i + 1, size))
+        solution[i] = (rows[i][size] - known) / rows[i][i]
+    return solution
+
+
+def _line_search(
+    wins: Mapping[tuple[str, str], int], prior: float, theta: Mapping[str, float], direction: Sequence[float]
+) -> dict[str, float]:
+    """`theta` moved along `direction`, the step halved until the objective is not lower."""
+    before = _objective(wins, prior, theta)
+    scale = 1.0
+    while True:
+        trial = {editor: value + scale * step for (editor, value), step in zip(theta.items(), direction)}
+        if scale < 1e-12 or _objective(wins, prior, trial) >= before:
+            return trial
+        scale /= 2
+
+
+def _objective(wins: Mapping[tuple[str, str], int], prior: float, theta: Mapping[str, float]) -> float:
+    total = -prior / 2 * sum(value**2 for value in theta.values())
+    for (a, b), count in wins.items():
+        total += count * _log_sigmoid(theta[a] - theta[b])
+    return total
+
+
+def _log_sigmoid(difference: float) -> float:
+    # Far below zero the logarithm equals its argument, and `exp` would overflow.
+    return difference if difference < -30 else -math.log1p(math.exp(-difference))
 
 
 def standings(results: Sequence[Result], *, min_votes: int, min_matchups: int, prior: float) -> list[Standing]:

@@ -118,3 +118,16 @@ def test_a_three_way_tie_for_first_is_nobody_s_win():
 def test_unrated_models_are_ordered_by_matchups():
     table = standings([{"a": 5, "b": 0}, {"b": 5, "c": 0}], min_votes=1, min_matchups=3, prior=1.0)
     assert [(s.editor_id, s.rating, s.matchups) for s in table] == [("b", None, 2), ("a", None, 1), ("c", None, 1)]
+
+
+def test_two_groups_joined_by_one_matchup_reach_the_optimum():
+    wins = simulated_wins("abcdef", seed=1, matchups=300) | simulated_wins("ABCDEF", seed=2, matchups=300)
+    for a, votes, others in (("a", 2, "bA"), ("b", 2, "aA"), ("A", 1, "ab")):
+        for b in others:
+            wins[a, b] = wins.get((a, b), 0) + votes
+    assert_at_optimum(wins, fit(wins, 1.0))
+
+
+def test_a_total_sweep_among_many_models_is_finite():
+    result = dict.fromkeys("bcdefghijkl", 0) | {"a": 2000}
+    assert ratings([result]) == {"a": 2775} | dict.fromkeys("bcdefghijkl", 1384)
