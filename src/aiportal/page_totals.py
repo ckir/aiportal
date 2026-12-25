@@ -31,9 +31,9 @@ def _has_the_shape(totals: object) -> bool:
     if not isinstance(totals, dict):
         return False
     for day, kinds in totals.items():
-        if len(day) != 10 or not isinstance(kinds, dict):
-            return False
-        date.fromisoformat(day)  # ValueError for what is no date
+        # Written one way only: `fromisoformat` also reads "20261225" and "2026-W52-5", second names for a day.
+        if date.fromisoformat(day).isoformat() != day or not isinstance(kinds, dict):
+            return False  # what is no date at all raises ValueError instead
         # Not `isinstance`: `true` is an int to it.
         if not all(kind in KINDS and type(number) is int and number >= 0 for kind, number in kinds.items()):
             return False

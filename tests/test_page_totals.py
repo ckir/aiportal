@@ -1,16 +1,22 @@
 import json
 import os
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
+from conftest import FROZEN_ENV
 from frontdesk_data import T0, add_interview, add_matchup
 from test_frontdesk_matchup import CONFIG, SECRET, form
 
 from aiportal.db import open_db
+from aiportal.frontdesk import wsgi
 from aiportal.frontdesk.app import create_app
 from aiportal.page_totals import KINDS, PageTotals, read_totals
+from aiportal.settings import load_settings
 
 DAY = "2026-12-25"
 ASIDE = "page-totals.json.unreadable-20261225T183000Z"
@@ -81,6 +87,7 @@ def test_flush_writes_only_what_is_new(path):
     "[]",
     '{"2026-13-01": {}}',
     '{"20261225": {}}',
+    '{"2026-W52-5": {}}',
     '{"2026-12-25": []}',
     '{"2026-12-25": {"nope": 1}}',
     '{"2026-12-25": {"home": -1}}',
@@ -110,6 +117,56 @@ def test_a_file_that_cannot_be_opened_is_left_alone(path):
     assert names(path) == before
     path.chmod(0o600)
     assert path.read_bytes() == text
+
+
+@pytest.mark.parametrize("why", ["the rename is refused", "the name is taken"])
+def test_a_bad_file_that_cannot_be_moved_is_left_alone(path, monkeypatch, why):
+    path.write_bytes(b"[")
+    if why == "the name is taken":
+        path.with_name(ASIDE).write_bytes(b"kept before")
+    else:
+        def rename(source, target):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(Path, "rename", rename)
+
+    def contents():
+        return {name: path.with_name(name).read_bytes() for name in names(path)}
+
+    before = contents()
+    totals = PageTotals(path, Clock())
+    totals.count("home")
+    assert totals.snapshot() == {DAY: {"home": 1}}
+    totals.flush()
+    assert contents() == before
+
+
+class YieldingKind(str):
+    """A kind that hands over to another thread each time it is looked up: between reading a count and
+    storing the next one, where the switch interval or a yield in the clock only sometimes does."""
+
+    def __hash__(self):
+        time.sleep(0)
+        return super().__hash__()
+
+
+def test_counts_from_several_threads_add_up(path):
+    totals = PageTotals(path, Clock())
+    home = YieldingKind("home")
+
+    def count():
+        for _ in range(500):
+            totals.count(home)
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with ThreadPoolExecutor(4) as pool:
+            for counter in [pool.submit(count) for _ in range(4)]:
+                counter.result()
+    finally:
+        sys.setswitchinterval(interval)
+    assert totals.snapshot() == {DAY: {"home": 2000}}
 
 
 def test_a_failed_write_is_tried_again(path, monkeypatch, caplog):
@@ -190,6 +247,22 @@ def test_only_whole_pages_are_counted(tmp_path, roster):
     assert client.post("/matchup/1/react", data=vote).status_code == 303
     assert client.get("/static/site.css").status_code == 200
     assert seen == []
+
+
+def test_the_frontdesk_command_counts_nothing(tmp_path, monkeypatch):
+    with closing(open_db(tmp_path / "a.db")) as db:
+        add_matchup(db)
+    settings = load_settings({**FROZEN_ENV, "AIPORTAL_DB_FILE": str(tmp_path / "a.db"),
+                              "AIPORTAL_DATA_DIR": str(tmp_path / "data"),
+                              "AIPORTAL_COOKIE_SECRET_FILE": str(tmp_path / "cookie.secret")})
+    clock = Clock()
+    # A counter writes only when an interval has passed, so without this no file would show either way.
+    monkeypatch.setattr(wsgi, "_now", clock)
+    client = wsgi.make_app(settings, CONFIG).test_client()
+    for _ in range(2):
+        clock.advance(3600)
+        assert client.get("/about").status_code == 200
+    assert list(tmp_path.glob("page-totals*")) == []
 
 
 def test_a_failure_to_count_does_not_fail_the_page(tmp_path, roster, caplog):

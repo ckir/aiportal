@@ -20,7 +20,7 @@ def folder(tmp_path, monkeypatch):
     with closing(open_db(tmp_path / "a.db")) as db:
         one = add_matchup(db, published_at=first, voting_hours=72)
         two = add_matchup(db, published_at=first, voting_hours=72)
-        for matchup, reader, day in ((one, "A", 0), (two, "A", 1), (one, "B", 1)):
+        for matchup, reader, day in ((one, "A", 0), (two, "A", 1), (one, "B", 1), (two, "B", 1)):
             outcome = record_reaction(db, matchup_id=matchup, reader_id=reader, kind="skip", entry_id=None,
                                       range_digest=reader, entry_order=(1, 2, 3),
                                       now=first + timedelta(days=day, hours=1))
@@ -33,6 +33,12 @@ def test_pages_and_readers_newest_day_first(folder, capsys):
     assert cli.main(["readers"]) == 0
     captured = capsys.readouterr()
     assert captured.out == READERS.format(15, " (home 3, matchup 12)") and captured.err == ""
+
+
+def test_a_day_with_one_page(folder, capsys):
+    (folder / "page-totals.json").write_text('{"2026-12-25": {"home": 1}}', encoding="utf-8")
+    assert cli.main(["readers"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "2026-12-25  1 page (home 1)  2 readers acted"
 
 
 def test_no_page_totals_yet(folder, capsys):
