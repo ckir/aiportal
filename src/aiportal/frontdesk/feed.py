@@ -12,7 +12,7 @@ from aiportal.frontdesk.store import MatchupView
 from aiportal.roster import Roster
 
 _MATCHUPS = 50
-_INTERVIEWS = 20
+INTERVIEWS = 20
 # What XML 1.0 does not allow; ElementTree writes it out all the same, and no reader can parse the result.
 _NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 _AI_LINE = "Everything on this site is written by AI models."
@@ -76,7 +76,7 @@ def build(matchups: Sequence[MatchupView], *, config: FrontDeskConfig, roster: R
         if now >= view.voting_closes_at:
             items.append((link, "results", f"Results: {view.prompt_text}", view.voting_closes_at,
                           _results(view, config, roster)))
-    for line in interviews[:_INTERVIEWS]:
+    for line in interviews[:INTERVIEWS]:
         items.append((f"{config.site_url}/interviews/{line.id}", "interview",
                       f"Interview with {line.display_name}: {line.group_title}", line.published_at, _SIGNED))
     # By date alone: the sort is stable, so items of one date keep the order they were built in.

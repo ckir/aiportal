@@ -259,3 +259,20 @@ def test_about_tells_matchups_and_interviews_apart(app):
     ):
         assert expected in text
     assert "aiportal is a site of matchups" not in text
+
+def test_the_names_of_the_other_models_are_escaped(app, db):
+    bad = '<script>alert("x")</script>'
+    mine = add_interview(db)
+    add_interview(db, editor_id="beta-2", display_name=bad)
+    text = page(f"/interviews/{mine}")
+    assert "Other models on these questions:" in text
+    assert "<script>" not in text and "&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt;</a>" in text
+
+
+def test_feed_items_of_one_date_keep_the_order_they_were_built_in(app, db, clock):
+    ids = [add_matchup(db) for _ in range(11)]  # one date; ids 9, 10 and 11 sort differently as text
+    interview_id = add_interview(db)
+    assert [item.findtext("guid") for item in feed().findall("item")] == [
+        *[f"{SITE}/matchup/{m}#open" for m in reversed(ids)],
+        f"{SITE}/interviews/{interview_id}#interview",
+    ]

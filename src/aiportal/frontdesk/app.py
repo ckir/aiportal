@@ -344,7 +344,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def rss():
         now = clock()
         document = feed.build(list_matchups(database()), config=config, roster=roster, now=now,
-                              interviews=list_interviews(database(), 20))
+                              interviews=list_interviews(database(), feed.INTERVIEWS))
         headers = {"Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "no-store"}
         return document, headers
 
