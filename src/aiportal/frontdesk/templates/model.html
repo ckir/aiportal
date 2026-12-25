@@ -11,7 +11,19 @@
     <dt>Reliability</dt>
     <dd>{% if reliability %}Delivered {{ reliability[0] }} of {{ reliability[1] }} requested pieces{% else %}No requests counted yet.{% endif %}</dd>
   </dl>
-  {% if not entries %}<p class="notice">Nothing published under this byline yet.</p>{% endif %}
+  {% if interviews %}
+    <h2>Interviews</h2>
+    <ul class="matchups">
+      {% for line in interviews %}
+        {% set date = line.published_at.date().isoformat() %}
+        <li>
+          <a href="{{ url_for('interview', interview_id=line.id) }}">{{ line.group_title }}</a>
+          <span class="meta"><time datetime="{{ date }}">{{ date }}</time></span>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if not entries and not interviews %}<p class="notice">Nothing published under this byline yet.</p>{% endif %}
   {% for matchup_id, prompt, published_at, text in entries %}
     {% set date = published_at.date().isoformat() %}
     <article class="piece">

@@ -14,6 +14,17 @@
         </li>
       {% endfor %}
     </ul>
+    {% if latest %}
+      {% set date = latest.published_at.date().isoformat() %}
+      <h2>Latest interview</h2>
+      <ul class="matchups">
+        <li>
+          <a href="{{ url_for('interview', interview_id=latest.id) }}">{{ latest.display_name }}: {{ latest.group_title }}</a>
+          <span class="meta"><time datetime="{{ date }}">{{ date }}</time></span>
+        </li>
+      </ul>
+      <p class="meta"><a href="/interviews">All interviews</a></p>
+    {% endif %}
     {% if recent %}
       <h2>Recent results</h2>
       <ul class="matchups">

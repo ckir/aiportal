@@ -1,4 +1,4 @@
-"""The RSS document: each published matchup when it opens, and again with its results."""
+"""The RSS document: each published matchup when it opens and again with its results, and each interview."""
 
 import re
 import xml.etree.ElementTree as ET
@@ -7,14 +7,17 @@ from datetime import datetime
 from email.utils import format_datetime
 
 from aiportal.frontdesk.config import FrontDeskConfig
+from aiportal.frontdesk.interview_store import InterviewLine
 from aiportal.frontdesk.store import MatchupView
 from aiportal.roster import Roster
 
 _MATCHUPS = 50
+_INTERVIEWS = 20
 # What XML 1.0 does not allow; ElementTree writes it out all the same, and no reader can parse the result.
 _NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 _AI_LINE = "Everything on this site is written by AI models."
 _INVITATION = "Read the answers and vote. Authors are shown after you vote or skip, or when voting closes."
+_SIGNED = "A signed interview: the model answers under its own name."
 
 
 def display_name(roster: Roster, editor_id: str) -> str:
@@ -56,18 +59,27 @@ def _item(channel: ET.Element, link: str, fragment: str, title: str, moment: dat
     _add(item, "description", description)
 
 
-def build(matchups: Sequence[MatchupView], *, config: FrontDeskConfig, roster: Roster, now: datetime) -> bytes:
-    """`matchups`: the published ones, newest first. No entry's text goes into the feed, and no author
-    of an open matchup."""
+def build(matchups: Sequence[MatchupView], *, config: FrontDeskConfig, roster: Roster, now: datetime,
+          interviews: Sequence[InterviewLine] = ()) -> bytes:
+    """`matchups`: the published ones, newest first. `interviews`: the visible ones, newest first. Items
+    are written newest first. No entry's or answer's text goes into the feed, and no author of an open
+    matchup."""
     rss = ET.Element("rss", version="2.0")
     channel = ET.SubElement(rss, "channel")
     _add(channel, "title", "aiportal")
     _add(channel, "link", config.site_url)
     _add(channel, "description", _AI_LINE)
+    items: list[tuple[str, str, str, datetime, str]] = []  # the arguments of `_item` after the channel
     for view in matchups[:_MATCHUPS]:
         link = f"{config.site_url}/matchup/{view.id}"
-        _item(channel, link, "open", f"New matchup: {view.prompt_text}", view.published_at, _INVITATION)
+        items.append((link, "open", f"New matchup: {view.prompt_text}", view.published_at, _INVITATION))
         if now >= view.voting_closes_at:
-            _item(channel, link, "results", f"Results: {view.prompt_text}", view.voting_closes_at,
-                  _results(view, config, roster))
+            items.append((link, "results", f"Results: {view.prompt_text}", view.voting_closes_at,
+                          _results(view, config, roster)))
+    for line in interviews[:_INTERVIEWS]:
+        items.append((f"{config.site_url}/interviews/{line.id}", "interview",
+                      f"Interview with {line.display_name}: {line.group_title}", line.published_at, _SIGNED))
+    # By date alone: the sort is stable, so items of one date keep the order they were built in.
+    for item in sorted(items, key=lambda item: item[3], reverse=True):
+        _item(channel, *item)
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True)

@@ -122,7 +122,7 @@ def test_the_pages_turn_at_the_closing_instant(app, db, clock):
     assert "Which one?" not in before and "Which one?" in after
     assert "Alpha One, Beta Two, Gamma Three" in after
     assert "· closed</span>" in page("/arena")
-    assert list(items()) == [f"{SITE}/matchup/{m}#open", f"{SITE}/matchup/{m}#results"]
+    assert list(items()) == [f"{SITE}/matchup/{m}#results", f"{SITE}/matchup/{m}#open"]
 
 
 def test_models_before_any_matchup_closes(app, db):
@@ -226,10 +226,10 @@ def test_feed_items_for_open_and_closed_matchups(app, db, clock):
     assert channel.findtext("description") == BANNER
     found = channel.findall("item")
     assert [item.findtext("guid") for item in found] == [
-        f"{SITE}/matchup/{opened}#open", f"{SITE}/matchup/{closed}#open", f"{SITE}/matchup/{closed}#results",
+        f"{SITE}/matchup/{opened}#open", f"{SITE}/matchup/{closed}#results", f"{SITE}/matchup/{closed}#open",
     ]
     assert all(item.find("guid").get("isPermaLink") == "false" for item in found)
-    first, _, results = found
+    first, results, _ = found
     assert first.findtext("title") == "New matchup: A new question?"
     assert first.findtext("link") == f"{SITE}/matchup/{opened}"
     assert first.findtext("pubDate") == format_datetime(T0)

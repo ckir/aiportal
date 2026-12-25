@@ -1,9 +1,10 @@
 """The front desk's interview pages: the list, one interview, one question."""
 
 from datetime import timedelta
+from email.utils import format_datetime
 
 import pytest
-from frontdesk_data import T0, add_interview
+from frontdesk_data import T0, add_interview, add_matchup
 from test_frontdesk_matchup import (
     BANNER,
     NOT_FOUND,
@@ -14,7 +15,7 @@ from test_frontdesk_matchup import (
     remove_database,
     text_of,
 )
-from test_frontdesk_pages import page
+from test_frontdesk_pages import SITE, feed, items, page
 
 
 def test_the_list_with_nothing_published(app, db):
@@ -122,6 +123,7 @@ def test_the_new_pages_set_no_cookie_are_not_cached_and_carry_the_banner(app, db
     interview_id = add_interview(db)
     for path in ("/interviews", f"/interviews/{interview_id}", "/questions/q01"):
         response = browser().get(path)
+        assert response.status_code == 200
         assert "Set-Cookie" not in response.headers and response.headers["Cache-Control"] == "no-store"
         assert BANNER in text_of(response)
         assert "<form" not in text_of(response) and "<script" not in text_of(response)
@@ -131,3 +133,113 @@ def test_a_missing_database_says_the_records_cannot_be_read(app, db, path):
     remove_database(db)
     response = browser().get(path)
     assert response.status_code == 503 and "The site cannot read its records right now." in text_of(response)
+
+def test_home_links_the_newest_interview(app, db, clock):
+    add_matchup(db)
+    add_interview(db, published_at=T0 - timedelta(days=7))
+    new = add_interview(db, editor_id="beta-2", display_name="Beta Two")
+    text = page("/")
+    assert "Latest interview" in text and f'href="/interviews/{new}"' in text and "Beta Two: On its existence" in text
+    assert text.count('href="/interviews/') == 1 and 'href="/interviews">All interviews</a>' in text
+    assert text.index("Open for voting") < text.index("Latest interview")
+
+def test_home_with_an_interview_and_no_matchup(app, db):
+    add_interview(db)
+    text = page("/")
+    assert "Nothing has been published yet." not in text and "Latest interview" in text
+    assert "No matchup is open for voting right now." in text
+
+def test_home_without_a_visible_interview_is_as_before(app, db):
+    add_interview(db, withdrawn=True)
+    text = page("/")
+    assert "Nothing has been published yet." in text and "Latest interview" not in text
+
+def test_a_profile_lists_the_models_interviews(app, db):
+    first = add_interview(db, published_at=T0 - timedelta(days=7))
+    second = add_interview(db, group_id="memory", group_title="On memory and continuity")
+    add_interview(db, editor_id="beta-2", display_name="Beta Two", group_id="truth", group_title="On truth and error")
+    add_interview(db, group_id="creation", group_title="On creation", withdrawn=True)
+    add_interview(db, group_id="people", group_title="On its relationship with people", state="failed")
+    add_interview(db, group_id="future", group_title="On the future and desire", state="open")
+    text = page("/models/alpha-1")
+    assert "<h2>Interviews</h2>" in text
+    assert text.index(f'href="/interviews/{second}"') < text.index(f'href="/interviews/{first}"')
+    assert "On memory and continuity" in text and "On truth and error" not in text and "On creation" not in text
+    assert "On its relationship with people" not in text and "On the future and desire" not in text
+    assert "Nothing published under this byline yet." not in text
+    assert "<h2>Interviews</h2>" not in page("/models/gamma-3")
+    assert "Nothing published under this byline yet." in page("/models/gamma-3")
+
+def test_a_profile_of_a_departed_model_with_an_interview(app, db):
+    add_interview(db, editor_id="old-1", display_name="Old One, earlier name", maker="Old maker",
+                  published_at=T0 - timedelta(days=7))
+    add_interview(db, editor_id="old-1", display_name="Old One", maker="Old maker", group_id="memory")
+    text = page("/models/old-1")
+    assert "<h1>Old One</h1>" in text and "Made by Old maker · family Old" in text
+    assert "<h2>Interviews</h2>" in text
+
+def test_a_profile_on_the_roster_keeps_the_rosters_name(app, db):
+    add_interview(db, display_name="An older name")
+    assert "<h1>Alpha One</h1>" in page("/models/alpha-1")
+
+def test_a_departed_model_whose_only_interview_is_not_visible_is_not_found(app, db):
+    interview_id = add_interview(db, editor_id="old-1", display_name="Old One")
+    assert browser().get("/models/old-1").status_code == 200
+    db.execute("UPDATE interview SET withdrawn_at = published_at WHERE id = ?", (interview_id,))
+    assert browser().get("/models/old-1").status_code == 404
+    add_interview(db, editor_id="old-2", state="failed")
+    assert browser().get("/models/old-2").status_code == 404
+    add_interview(db, editor_id="old-3", state="open")
+    assert browser().get("/models/old-3").status_code == 404
+
+@pytest.mark.parametrize("how", [{"state": "open"}, {"state": "failed"}, {"withdrawn": True}])
+def test_home_and_feed_leave_out_what_a_reader_may_not_see(app, db, how):
+    shown = add_interview(db, editor_id="beta-2", display_name="Beta Two", published_at=T0 - timedelta(days=7))
+    hidden = add_interview(db, **how)
+    text = page("/")
+    assert f'href="/interviews/{shown}"' in text and "Alpha One" not in text
+    assert [guid for guid in items() if "/interviews/" in guid] == [f"{SITE}/interviews/{shown}#interview"]
+    assert f"/interviews/{hidden}" not in text
+
+def test_stored_names_are_escaped_on_the_home_page_and_the_profile(app, db):
+    bad = '<script>alert("x")</script>'
+    add_interview(db, editor_id="old-1", display_name=bad, maker=bad, group_title=bad, group_title_el=bad)
+    for path in ("/", "/models/old-1"):
+        text = page(path)
+        assert "<script>" not in text and "&lt;script&gt;" in text
+    assert "Made by &lt;script&gt;" in page("/models/old-1")
+
+def test_the_feed_carries_an_interview_item(app, db, clock):
+    interview_id = add_interview(db, texts=["A secret answer.", "Another."])
+    item = items()[f"{SITE}/interviews/{interview_id}#interview"]
+    assert item.find("guid").get("isPermaLink") == "false"
+    assert item.findtext("title") == "Interview with Alpha One: On its existence"
+    assert item.findtext("link") == f"{SITE}/interviews/{interview_id}"
+    assert item.findtext("pubDate") == format_datetime(T0)
+    assert item.findtext("description") == "A signed interview: the model answers under its own name."
+    assert b"A secret answer." not in browser().get("/feed.xml").data
+
+def test_the_feed_is_ordered_by_date_newest_first(app, db, clock):
+    closed = add_matchup(db, published_at=T0 - timedelta(days=2))        # results dated T0 - 1 day
+    opened = add_matchup(db)                                              # dated T0
+    between = add_interview(db, published_at=T0 - timedelta(hours=36))
+    same = add_interview(db, editor_id="beta-2", display_name="Beta Two")  # dated T0, as the open matchup
+    assert [item.findtext("guid") for item in feed().findall("item")] == [
+        f"{SITE}/matchup/{opened}#open", f"{SITE}/interviews/{same}#interview",
+        f"{SITE}/matchup/{closed}#results", f"{SITE}/interviews/{between}#interview",
+        f"{SITE}/matchup/{closed}#open",
+    ]
+
+def test_the_feed_holds_the_twenty_newest_interviews_and_none_a_reader_may_not_see(app, db):
+    ids = [add_interview(db, editor_id=f"e-{n}", published_at=T0 - timedelta(days=n)) for n in range(22)]
+    hidden = [add_interview(db, editor_id="h-1", withdrawn=True), add_interview(db, editor_id="h-2", state="open"),
+              add_interview(db, editor_id="h-3", state="failed")]
+    found = [guid for guid in items() if "/interviews/" in guid]
+    assert found == [f"{SITE}/interviews/{i}#interview" for i in ids[:20]]
+    assert not any(f"/interviews/{h}#" in guid for guid in found for h in hidden)
+
+def test_the_feed_escapes_and_cleans_stored_names(app, db):
+    interview_id = add_interview(db, display_name="A<b>\x00B", group_title="T & \x0bU")
+    assert b"<b>" not in browser().get("/feed.xml").data
+    title = items()[f"{SITE}/interviews/{interview_id}#interview"].findtext("title")
+    assert title == "Interview with A<b>B: T & U"

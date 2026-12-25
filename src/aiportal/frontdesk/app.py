@@ -22,6 +22,7 @@ from aiportal.frontdesk.feed import display_name
 from aiportal.frontdesk.identity import FormToken, Signer, new_reader_id, range_digest
 from aiportal.frontdesk.interview_store import (
     answers_to,
+    interviews_of,
     list_interviews,
     load_interview,
 )
@@ -261,9 +262,11 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         views = list_matchups(database())
         closed = [view for view in views if _visible(view, now)[1]]
         closed.sort(key=lambda view: view.voting_closes_at, reverse=True)
+        latest = next(iter(list_interviews(database(), 1)), None)
         return _page(
             "home.html",
-            published=bool(views),
+            published=bool(views) or latest is not None,
+            latest=latest,
             open_matchups=[(view, _time_left(view, now)) for view in views if not _visible(view, now)[1]],
             recent=[
                 (view, [display_name(roster, entry.editor_id) for entry in view.entries])
@@ -288,16 +291,20 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         now = clock()
         views = list_matchups(database())
         editor = roster.get(editor_id)
-        if editor is None and not any(entry.editor_id == editor_id for view in views for entry in view.entries):
+        lines = interviews_of(database(), editor_id)
+        if (editor is None and not lines
+                and not any(entry.editor_id == editor_id for view in views for entry in view.entries)):
             abort(404)
+        newest = lines[0] if lines else None
         standing = next(
             (standing for standing in _standings(views, now, config) if standing.editor_id == editor_id),
             Standing(editor_id, None, 0, 0, 0, 0),
         )
         return _page(
             "model.html",
-            name=display_name(roster, editor_id),
-            editor=editor,
+            name=newest.display_name if editor is None and newest else display_name(roster, editor_id),
+            editor=editor or newest,  # both carry a maker and a family
+            interviews=lines,
             standing=standing,
             reliability=attempts_by_editor(database(), now).get(editor_id),
             entries=closed_entries_of(database(), editor_id, now),
@@ -336,7 +343,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @app.get("/feed.xml")
     def rss():
         now = clock()
-        document = feed.build(list_matchups(database()), config=config, roster=roster, now=now)
+        document = feed.build(list_matchups(database()), config=config, roster=roster, now=now,
+                              interviews=list_interviews(database(), 20))
         headers = {"Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "no-store"}
         return document, headers
 
