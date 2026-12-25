@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - The gateway access key is never written to a log, an exception message, a measurement file, terminal output or a commit.
-- Implementers and reviewers make no call to the real gateway (127.0.0.1:31415) and never touch `~/.local/share/aiportal` or `~/.config/aiportal`. Tests use the stand-in gateway (`tests/conftest.py:36`). Only the controller runs Task 9.
+- Implementers and reviewers make no call to the real gateway (127.0.0.1:31415) and never touch `~/.local/share/aiportal` or `~/.config/aiportal`. Tests use the stand-in gateway (`tests/conftest.py:37`). Only the controller runs Task 9.
 - Never run `aiportal newsroom-run` or `aiportal db-upgrade` from this branch without BOTH `AIPORTAL_DB_FILE` and `AIPORTAL_DATA_DIR` set to scratch paths: the live database is at version 2 and must stay there until the owner orders the rollout.
 - Test gate, as the repository uses it: `uv run pytest -q` (today: `948 passed`) and `uv run ruff check .` (`All checks passed!`). No stricter flags.
 - No gateway call inside a database transaction (`src/aiportal/newsroom.py:3`): each call sits between two short ones.
@@ -27,7 +27,7 @@
 
 ## Decisions made here (the owner may overrule each)
 
-1. **A model must have `upstream_ids` to be interviewed**, as for matchups (`src/aiportal/newsroom.py:103`): without them authorship cannot be checked.
+1. **A model must have `upstream_ids` to be interviewed**, as for matchups (`src/aiportal/newsroom.py:104`): without them authorship cannot be checked.
 2. **A firing may start an interview at any local time at or past the newsroom's `not_before`**, on any day of the interview week (the spec's "past the `not_before` hour on its day", read the way `_may_start` reads it, `src/aiportal/newsroom.py:509-510`).
 3. **A timeout or an error is asked again at the next firing** and counts as a call; only a refusal waits `interview_refusal_wait_minutes` or to the named retry time.
 4. **Two commands the spec does not name: `aiportal interviews` and `aiportal interview-show <id>`.** Under the two-plan split nothing is shown on the site after this plan, so without them the owner could read an interview only with `sqlite3`.
@@ -65,7 +65,7 @@ Each line has its test in the task named.
 ### Task 1: Schema version 3
 
 **Files:**
-- Modify: `src/aiportal/db.py` (`SCHEMA_VERSION` at line 10, `_SCHEMA` at 18-126, `_prepare` at 191-203)
+- Modify: `src/aiportal/db.py` (`SCHEMA_VERSION` at line 10, `_SCHEMA` at 18-126, `_prepare` at 198-209)
 - Modify: `tests/test_db.py`, `tests/test_cli.py` (the lines that pin version 2, listed in Step 1)
 
 **Interfaces:**
@@ -150,12 +150,12 @@ In `_SCHEMA` the tables are written with `IF NOT EXISTS` like their neighbours a
   - `test_a_version_1_file_goes_through_2_to_3`: the version 1 fixture opens at 3.
   - extend `test_an_upgraded_file_and_a_new_file_have_the_same_schema` (line 486) to compare a file upgraded from 1, one upgraded from 2 and a new one.
   - `test_only_one_interview_may_be_open`, `test_a_model_has_one_published_interview_per_group`, `test_only_a_published_interview_can_be_withdrawn`, `test_a_failed_interview_needs_a_reason`, `test_one_try_per_editor_group_and_week`: each inserts the offending row and expects `sqlite3.IntegrityError`.
-  - Change the pinned numbers: `tests/test_db.py:197` (`== SCHEMA_VERSION == 3`), `:212` and `:311` (unknown version becomes 4), `:348`, `:377`, `:531` (end at 3), `:460` (`"has schema version 1; this program knows 3"`); `tests/test_cli.py:503` (unknown becomes 4), `:521` and `:524` (version 3). Lines 359-362 and `tests/test_cli.py:541` keep their numbers: a failed first step still leaves version 1 and still says "schema version 2".
+  - Change the pinned numbers: `tests/test_db.py:197` (`== SCHEMA_VERSION == 3`), `:212` and `:311` (unknown version becomes 4) with their messages at `:216` and `:314` (`"has schema version 4; this program knows 3"`), `:348`, `:377`, `:531` (end at 3), `:460` (`"has schema version 1; this program knows 3"`); `tests/test_cli.py:503` (unknown becomes 4) with its message at `:509`, `:521` and `:524` (version 3). Lines 359-362 and `tests/test_cli.py:541` keep their numbers: a failed first step still leaves version 1 and still says "schema version 2".
   - `test_frontdesk_open_refuses_version_2`: a version 2 file is refused by `open_db_frontdesk` with `"has schema version 2; this program knows 3"`.
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_db.py tests/test_cli.py -q`. Expected: the new and changed tests fail.
 
-- [ ] **Step 3: Implement.** `SCHEMA_VERSION = 3`; add the tables to `_SCHEMA`; add `_UPGRADE_FROM_2` (a tuple of single statements, the DDL above without `IF NOT EXISTS`) and `_upgrade_from_2(connection, path)` shaped like `_upgrade_from_1` (`src/aiportal/db.py:174-188`): returns when the version is already 3, sets `PRAGMA user_version = 3` as a literal, raises `DatabaseError("database {path} cannot be moved to schema version 3: {error}")`. `_upgrade_from_1` now returns when the version is 2 **or more**. `_prepare` accepts versions 1, 2 and `SCHEMA_VERSION`; a version 1 file runs both steps, a version 2 file the second.
+- [ ] **Step 3: Implement.** `SCHEMA_VERSION = 3`; add the tables to `_SCHEMA`; add `_UPGRADE_FROM_2` (a tuple of single statements, the DDL above without `IF NOT EXISTS`) and `_upgrade_from_2(connection, path)` shaped like `_upgrade_from_1` (`src/aiportal/db.py:182-195`): returns when the version is already 3, sets `PRAGMA user_version = 3` as a literal, raises `DatabaseError("database {path} cannot be moved to schema version 3: {error}")`. `_upgrade_from_1` now returns when the version is 2 **or more**. `_prepare` accepts versions 1, 2 and `SCHEMA_VERSION`; a version 1 file runs both steps, a version 2 file the second.
 
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass (948 plus the new tests), none failed.
 
@@ -164,8 +164,8 @@ In `_SCHEMA` the tables are written with `IF NOT EXISTS` like their neighbours a
 ### Task 2: The roster flag and the settings path
 
 **Files:**
-- Modify: `src/aiportal/roster.py` (`Editor` at 16-24, `load_roster` at 51-109)
-- Modify: `src/aiportal/settings.py` (`Settings` at 16-26, `load_settings` at 37-47)
+- Modify: `src/aiportal/roster.py` (`Editor` at 16-24, `load_roster` at 50-111)
+- Modify: `src/aiportal/settings.py` (`Settings` at 16-26, `load_settings` at 28-47)
 - Modify: `tests/conftest.py` (`FROZEN_ENV` at 14-18), `tests/test_roster.py`, `tests/test_settings.py`
 
 **Interfaces:**
@@ -326,8 +326,9 @@ import re, tomllib
 spec = open("docs/superpowers/specs/2026-12-25-aiportal-interviews-design.md", encoding="utf-8").read()
 appendix = spec[spec.index("## Appendix: the questions in English"):]
 config = tomllib.load(open("config/interview.toml", "rb"))
-missing = [q["id"] for g in config["groups"] for q in g["questions"] if f"- {q['id']}. {q['text']}" not in appendix]
-missing += [g["id"] for g in config["groups"] if f"{g['title']}** (`{g['id']}`)" not in appendix]
+lines = {line.removesuffix(" (`asks_for_questions`)") for line in appendix.splitlines()}
+missing = [q["id"] for g in config["groups"] for q in g["questions"] if f"- {q['id']}. {q['text']}" not in lines]
+missing += [g["id"] for g in config["groups"] if not any(l.endswith(f". {g['title']}** (`{g['id']}`)") for l in lines)]
 print("not in the appendix:", missing or "none")
 EOF
 uv run pytest -q
@@ -341,10 +342,10 @@ Expected: `not in the appendix: none`; all tests pass.
 
 **Files:**
 - Create: `src/aiportal/interview.py`, `tests/test_interview.py`, `tests/newsroom_data.py`
-- Modify: `src/aiportal/newsroom.py` (`Newsroom` at 41-47), `tests/test_newsroom.py` (its helpers at lines 33-143 move out; no test changes)
+- Modify: `src/aiportal/newsroom.py` (`Newsroom` at 40-46), `tests/test_newsroom.py` (its helpers at lines 33-143 move out; no test changes)
 
 **Interfaces:**
-- Consumes: `InterviewConfig`, `Group` (Task 3); `Editor.interviews` (Task 2); the tables (Task 1); `Newsroom`, `_write_note`, `_on_duty` (`src/aiportal/newsroom.py:41`, `:54`, `:71`); `transaction`, `to_db`, `from_db`.
+- Consumes: `InterviewConfig`, `Group` (Task 3); `Editor.interviews` (Task 2); the tables (Task 1); `Newsroom`, `_write_note`, `_on_duty` (`src/aiportal/newsroom.py:40`, `:54`, `:72`); `transaction`, `to_db`, `from_db`.
 - Produces:
   - `Newsroom.interview: InterviewConfig | None = None` (a last field with a default, so every existing construction still works).
   - In `interview.py`:
@@ -409,7 +410,7 @@ Rules (spec 6.2), in the order `start_interview` applies them:
 - Modify: `tests/newsroom_data.py` (`check_invariants`), `tests/test_cli.py:195`
 
 **Interfaces:**
-- Consumes: Task 5; `check_answer`, `links_in` (`src/aiportal/checks.py:58`, `:30`); `authorship_ok` (`src/aiportal/roster.py:113`); `_close_attempt`, `_clean`.
+- Consumes: Task 5; `check_answer`, `links_in` (`src/aiportal/checks.py:58`, `:30`); `authorship_ok` (`src/aiportal/roster.py:114`); `_close_attempt`, `_clean`.
 - Produces:
 
 ```python
@@ -497,10 +498,10 @@ Add to `check_invariants`: a published interview has an answer without text; an 
 
 **Files:**
 - Create: `src/aiportal/interview_admin.py`, `tests/test_interview_admin.py`
-- Modify: `src/aiportal/cli.py` (the command table at 346-376), `tests/test_cli.py`
+- Modify: `src/aiportal/cli.py` (`main` at 346-386), `tests/test_cli.py`
 
 **Interfaces:**
-- Consumes: the tables; `open_db_frontdesk` (`src/aiportal/db.py:238`) for the two writing commands and `open_db_readonly` (`:273`) for the reading ones.
+- Consumes: the tables; `open_db_frontdesk` (`src/aiportal/db.py:238`) for the two writing commands and `open_db_readonly` (`:226`) for the reading ones.
 - Produces, in `interview_admin.py` (each returns the lines to print; `ValueError` with the message to print on a refusal):
 
 ```python
@@ -528,7 +529,7 @@ Output, exactly:
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_interview_admin.py tests/test_cli.py -q`. Expected: the new tests fail.
 
-- [ ] **Step 3: Implement.** In `cli.py`, add the six parsers (`interview_id`/`--done` as `type=int`) and their branches before the `settings = load_settings()` line at 368; the handlers catch `ValueError` from `interview_admin` only.
+- [ ] **Step 3: Implement.** In `cli.py`, add the six parsers (`interview_id`/`--done` as `type=int`) and their branches before the `settings = load_settings()` line at 372; the handlers catch `ValueError` from `interview_admin` only.
 
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
 
@@ -537,7 +538,7 @@ Output, exactly:
 ### Task 8: Wiring, status, unit file and README
 
 **Files:**
-- Modify: `src/aiportal/cli.py` (`_newsroom_run` at 165-180, `_status_of_database` at 228-281, `_newsroom_status` at 284-345)
+- Modify: `src/aiportal/cli.py` (`_newsroom_run` at 165-180, `_status_of_database` at 230-282, `_newsroom_status` at 285-343)
 - Modify: `ops/dev/aiportal-newsroom.service` (lines 8-9), `README.md`, `tests/test_cli.py`
 - Create: `tests/data/interview-off.toml`
 
@@ -547,7 +548,7 @@ Output, exactly:
   - `last interview: none` or `last interview: id=<id> week=<week> model=<editor id> group=<group id> state=<state> answers=<accepted>/<questions> calls=<used>/<interview_max_calls>` and, when failed, ` reason=<reason>`, when withdrawn, ` withdrawn`.
   - `next interview: model=<editor id> group=<group id>` (the editor `start_interview`'s rule 8 would choose among all owing editors, readiness not asked), or `next interview: none (the questions are used up)`, or `next interview: this week's is made` when a row has this week.
   - `new suggestions: <count of unhandled>`.
-  The three interview note kinds appear through the existing notes loop (`src/aiportal/cli.py:234-240`) with no change.
+  The three interview note kinds appear through the existing notes loop (`src/aiportal/cli.py:236-242`) with no change.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`. First the environment: add `tests/data/interview-off.toml`, the frozen file with `interviews_enabled = false`, and point the command tests' environment at it (in the autouse fixture at `tests/test_cli.py:41`, after its loop over `FROZEN_ENV`), so that every existing `newsroom-run` test keeps its calls and its output but for the added ` interview=none`; the new tests below set `AIPORTAL_INTERVIEW_FILE` to `tests/data/interview.toml` themselves. Then, in the manner of the status test at line 244: the three lines on a database with no interview; with an open one (`answers=1/2 calls=1/5`); with a failed one (`reason=checks`); with a published, withdrawn one and one unhandled suggestion; `test_a_bad_interview_file_does_not_stop_the_matchup` (a full edition is published, exit 0, the error on standard error, the line ends ` interview=none`, no interview row); `test_status_names_a_bad_interview_file`; `test_newsroom_run_prints_the_interview_state`.
 
@@ -579,7 +580,7 @@ After the capstone review, the test audit and the owner's merge: (1) stop `aipor
 
 - None yet.
 
-Round 1, solo, folded: a bad interview file no longer stops the firing; Task 5's file list names the moved test helpers.
+Round 1, folded: a bad interview file no longer stops the firing; Task 5's file list names the moved test helpers (solo); twelve line citations corrected, three message lines added to Task 1, the English check compares whole lines (agy, each measured).
 
 ## Self-audit (2026-12-25)
 
