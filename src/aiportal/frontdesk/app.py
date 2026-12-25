@@ -64,6 +64,8 @@ _HTTP_MESSAGES = {
     413: "That request was too large.",
     500: _WENT_WRONG,
 }
+_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"})
+_LONGEST_ERROR_TEXT = 300  # characters of a database's or a file's own error
 
 
 class RateLimiter:
@@ -184,10 +186,29 @@ def _message(status: int, message: str, matchup_id: int | None = None):
     return page, status, {"Cache-Control": "no-store"}
 
 
+def _asked() -> str:
+    """The method and route of this request, for the log: nothing in it is the reader's own text."""
+    method = request.method if request.method in _METHODS else "OTHER"
+    return f"{method} {request.endpoint or '-'}"
+
+
+def _raised_at(error: BaseException) -> str:
+    """The error's type and where it was raised, by file name alone; never its text."""
+    frames = traceback.extract_tb(error.__traceback__)
+    where = f" (at {Path(frames[-1].filename).name}:{frames[-1].lineno})" if frames else ""
+    return type(error).__name__ + where
+
+
+class _FrontDesk(Flask):
+    def log_exception(self, exc_info) -> None:
+        # Flask's own line quotes the path, and its traceback the error's text.
+        self.logger.error("%s: %s", _asked(), _raised_at(exc_info[1]))
+
+
 def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
                clock: Callable[[], datetime],
                shuffle: Callable[[list[int]], None] = random.shuffle) -> Flask:
-    app = Flask(__name__)
+    app = _FrontDesk(__name__)
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.add_template_filter(_paragraphs, "paragraphs")
     signer = Signer(secret)
@@ -231,13 +252,6 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         response.headers.update(_HEADERS)
         return response
 
-    def log_failure(error: Exception, where: str = "") -> None:
-        # Never the address or the cookie. The path is what the reader sent, decoded.
-        app.logger.error(
-            "%s %s: %s: %s%s",
-            request.method, printable(request.path), type(error).__name__, printable(str(error)), where,
-        )
-
     def posted_matchup() -> int | None:
         """The matchup a refused vote links back to."""
         return (request.view_args or {}).get("matchup_id") if request.method == "POST" else None
@@ -251,15 +265,16 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
 
     @app.errorhandler(Exception)
     def failed(error):
-        # Nobody expected this one: say where it was raised, by file name alone.
-        frame = traceback.extract_tb(error.__traceback__)[-1]
-        log_failure(error, f" (at {Path(frame.filename).name}:{frame.lineno})")
+        # Nobody expected this one, so its text may quote what the reader sent.
+        app.logger.error("%s: %s", _asked(), _raised_at(error))
         return _message(500, _WENT_WRONG, posted_matchup())
 
     @app.errorhandler(DatabaseError)
     @app.errorhandler(sqlite3.Error)
     def database_failed(error):
-        log_failure(error)
+        # The database or the system wrote this text, not the reader.
+        text = printable(str(error))[:_LONGEST_ERROR_TEXT]
+        app.logger.error("%s: %s: %s", _asked(), type(error).__name__, text)
         return _message(503, _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ, posted_matchup())
 
     @app.errorhandler(OSError)

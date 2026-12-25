@@ -137,7 +137,6 @@ def build():
 """
 
 
-@pytest.mark.xfail(strict=True, reason="the application's own log lines still quote the path")
 def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
     make_database(tmp_path)
     (tmp_path / "failing.py").write_text(FAILING, encoding="utf-8")

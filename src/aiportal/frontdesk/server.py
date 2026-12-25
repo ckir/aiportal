@@ -28,8 +28,8 @@ class SilentRequestHandler(WSGIRequestHandler):
         try:
             super().handle()
         except Exception as error:
-            # Not let through: the server would print it under the reader's address. No traceback, and
-            # nothing that could break the line, for the text may quote what the reader sent.
+            # Not let through: the server would print it under the reader's address. No traceback and
+            # no text, for either may quote what the reader sent.
             logging.getLogger("aiportal.frontdesk").error(
-                "request failed outside the application: %s: %s", type(error).__name__, printable(str(error))
+                "request failed outside the application: %s", type(error).__name__
             )

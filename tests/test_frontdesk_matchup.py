@@ -12,6 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from flask import render_template
 from frontdesk_data import T0, add_matchup, add_votes, entry_ids
 
 from aiportal.db import open_db
@@ -478,7 +479,7 @@ def test_a_vote_when_the_database_is_gone_tells_the_reader(app, db, caplog):
     assert_refused(react(reader, m, token, "1"), 503, NOT_SAVED, m)
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
-    assert "POST /matchup/1/react: DatabaseError: " in message and "does not exist" in message
+    assert "POST react: DatabaseError: " in message and "does not exist" in message
     assert ADDRESS not in message
 
 
@@ -600,7 +601,7 @@ def test_a_page_that_cannot_be_read_is_logged_without_the_address(app, db, caplo
     remove_database(db)
     assert browser().get(f"/matchup/{m}").status_code == 503
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
-    assert f"GET /matchup/{m}: DatabaseError: " in record.getMessage() and ADDRESS not in record.getMessage()
+    assert "GET matchup: DatabaseError: " in record.getMessage() and ADDRESS not in record.getMessage()
 
 
 def assert_error_page(response, status, message):
@@ -662,7 +663,8 @@ def test_an_unexpected_error_is_a_plain_page_and_is_logged(app, db, monkeypatch,
     assert "something odd" not in text_of(response)
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
-    assert f"GET /matchup/{m}: RuntimeError: something odd" in message and ADDRESS not in message
+    assert "GET matchup: RuntimeError (at " in message and ADDRESS not in message
+    assert "something odd" not in message
 
 
 @pytest.mark.parametrize("name", ["open_db_frontdesk", "load_matchup"])
@@ -699,7 +701,7 @@ def test_a_path_cannot_forge_a_log_line(app, db, caplog):
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
     assert len(message.splitlines()) == 1 and "\x1b" not in message
-    assert "GET /models/xforged: DatabaseError: " in message
+    assert message.startswith("GET profile: DatabaseError: ") and "forged" not in message
 
 
 def test_an_unexpected_error_s_text_cannot_forge_a_log_line(app, db, monkeypatch, caplog):
@@ -711,7 +713,7 @@ def test_an_unexpected_error_s_text_cannot_forge_a_log_line(app, db, monkeypatch
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
     assert len(message.splitlines()) == 1 and "\x1b" not in message
-    assert "RuntimeError: oddforged" in message
+    assert "oddforged" not in message
 
 
 def test_an_unexpected_error_is_logged_with_where_it_was_raised(app, db, monkeypatch, caplog):
@@ -723,5 +725,45 @@ def test_an_unexpected_error_is_logged_with_where_it_was_raised(app, db, monkeyp
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
     line = fail.__code__.co_firstlineno + 1
-    assert message.endswith(f"RuntimeError: something odd (at {Path(__file__).name}:{line})")
+    assert message.endswith(f"RuntimeError (at {Path(__file__).name}:{line})")
     assert str(Path(__file__).parent) not in message
+
+
+def test_a_database_error_s_text_is_cut(app, db, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("x" * 2000)
+
+    monkeypatch.setattr("aiportal.frontdesk.app.load_matchup", fail)
+    assert browser().get("/matchup/1").status_code == 503
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert "x" * 300 in message and "x" * 301 not in message
+
+
+def test_a_failure_outside_the_handlers_names_no_path(app, db, monkeypatch, caplog):
+    add_matchup(db)
+    calls = []
+
+    def fail_twice(*args, **kwargs):
+        calls.append(None)
+        if len(calls) <= 2:  # the page, then the error page: Flask's own handling is what is left
+            raise RuntimeError("zq9marker")
+        return render_template(*args, **kwargs)
+
+    monkeypatch.setattr("aiportal.frontdesk.app.render_template", fail_twice)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    assert browser().get("/matchup/1?q=zq9marker").status_code == 500
+    records = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(records) == 2
+    for record in records:
+        assert "zq9marker" not in record.getMessage() and not record.exc_info
+
+
+def test_an_unknown_method_is_not_logged_as_sent(app, db, caplog):
+    def fail():
+        raise RuntimeError("something odd")
+
+    app.before_request(fail)
+    assert browser().open("/matchup/1", method="ZQ9MARKER").status_code == 500
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert record.getMessage().startswith("OTHER -: ")
