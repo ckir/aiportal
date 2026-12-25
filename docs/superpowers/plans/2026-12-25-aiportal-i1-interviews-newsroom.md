@@ -340,8 +340,8 @@ Expected: `not in the appendix: none`; all tests pass.
 ### Task 5: Who is interviewed, and when
 
 **Files:**
-- Create: `src/aiportal/interview.py`, `tests/test_interview.py`
-- Modify: `src/aiportal/newsroom.py` (`Newsroom` at 41-47)
+- Create: `src/aiportal/interview.py`, `tests/test_interview.py`, `tests/newsroom_data.py`
+- Modify: `src/aiportal/newsroom.py` (`Newsroom` at 41-47), `tests/test_newsroom.py` (its helpers at lines 33-143 move out; no test changes)
 
 **Interfaces:**
 - Consumes: `InterviewConfig`, `Group` (Task 3); `Editor.interviews` (Task 2); the tables (Task 1); `Newsroom`, `_write_note`, `_on_duty` (`src/aiportal/newsroom.py:41`, `:54`, `:71`); `transaction`, `to_db`, `from_db`.
@@ -543,17 +543,17 @@ Output, exactly:
 
 **Interfaces:**
 - Consumes: `load_interview_config`, `current_group`, `owing`, `week_of`.
-- Produces: `newsroom-run` loads `settings.interview_file` and passes `interview=` to `Newsroom`; a bad interview file ends the command with its `ConfigError` (already caught at `src/aiportal/cli.py:375`), before any call. Three more status lines, after `check codes:`:
+- Produces: `newsroom-run` loads `settings.interview_file` and passes `interview=` to `Newsroom`. **A missing or bad interview file must not stop the daily matchup:** the firing then runs with `interview=None`, the `ConfigError`'s text goes to standard error, the run line is printed as usual (`interview=none`) and the command returns 0. `newsroom-status` in that case prints `interview settings: <the error>` in place of the `next interview:` line and still returns 0. Three more status lines, after `check codes:`:
   - `last interview: none` or `last interview: id=<id> week=<week> model=<editor id> group=<group id> state=<state> answers=<accepted>/<questions> calls=<used>/<interview_max_calls>` and, when failed, ` reason=<reason>`, when withdrawn, ` withdrawn`.
   - `next interview: model=<editor id> group=<group id>` (the editor `start_interview`'s rule 8 would choose among all owing editors, readiness not asked), or `next interview: none (the questions are used up)`, or `next interview: this week's is made` when a row has this week.
   - `new suggestions: <count of unhandled>`.
   The three interview note kinds appear through the existing notes loop (`src/aiportal/cli.py:234-240`) with no change.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`. First the environment: add `tests/data/interview-off.toml`, the frozen file with `interviews_enabled = false`, and point the command tests' environment at it (in the autouse fixture at `tests/test_cli.py:41`, after its loop over `FROZEN_ENV`), so that every existing `newsroom-run` test keeps its calls and its output but for the added ` interview=none`; the new tests below set `AIPORTAL_INTERVIEW_FILE` to `tests/data/interview.toml` themselves. Then, in the manner of the status test at line 244: the three lines on a database with no interview; with an open one (`answers=1/2 calls=1/5`); with a failed one (`reason=checks`); with a published, withdrawn one and one unhandled suggestion; `test_newsroom_run_refuses_a_bad_interview_file` (exit 1, the message on standard error, no attempt row); `test_newsroom_run_prints_the_interview_state`.
+- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`. First the environment: add `tests/data/interview-off.toml`, the frozen file with `interviews_enabled = false`, and point the command tests' environment at it (in the autouse fixture at `tests/test_cli.py:41`, after its loop over `FROZEN_ENV`), so that every existing `newsroom-run` test keeps its calls and its output but for the added ` interview=none`; the new tests below set `AIPORTAL_INTERVIEW_FILE` to `tests/data/interview.toml` themselves. Then, in the manner of the status test at line 244: the three lines on a database with no interview; with an open one (`answers=1/2 calls=1/5`); with a failed one (`reason=checks`); with a published, withdrawn one and one unhandled suggestion; `test_a_bad_interview_file_does_not_stop_the_matchup` (a full edition is published, exit 0, the error on standard error, the line ends ` interview=none`, no interview row); `test_status_names_a_bad_interview_file`; `test_newsroom_run_prints_the_interview_state`.
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_cli.py -q`. Expected: the new tests fail.
 
-- [ ] **Step 3: Implement.** `_status_of_database` gains the parameters `roster: Roster` and `interview: InterviewConfig`. In the unit file: `TimeoutStartSec=70min` and the comment `# 16 calls of at most 180 seconds is 48 minutes, plus one interview call of at most 240 seconds, plus the model lists`. README: the six commands in the table at lines 76-83; a paragraph on `config/interview.toml` and `AIPORTAL_INTERVIEW_FILE`; "schema version 2" at line 107 becomes 3; a line under Status that interviews are made but not yet shown.
+- [ ] **Step 3: Implement.** `_status_of_database` gains the parameters `roster: Roster` and `interview: InterviewConfig | None`; its existing callers in the tests pass them. In the unit file: `TimeoutStartSec=70min` and the comment `# 16 calls of at most 180 seconds is 48 minutes, plus one interview call of at most 240 seconds, plus the model lists`. README: the six commands in the table at lines 76-83; a paragraph on `config/interview.toml` and `AIPORTAL_INTERVIEW_FILE`; "schema version 2" at line 107 becomes 3; a line under Status that interviews are made but not yet shown.
 
 - [ ] **Step 4: Run** `uv run pytest -q` and `uv run ruff check .`. Expected: all pass; `All checks passed!`.
 
@@ -578,6 +578,8 @@ After the capstone review, the test audit and the owner's merge: (1) stop `aipor
 ## Stand-downs
 
 - None yet.
+
+Round 1, solo, folded: a bad interview file no longer stops the firing; Task 5's file list names the moved test helpers.
 
 ## Self-audit (2026-12-25)
 
