@@ -49,6 +49,22 @@ def check_invariants(db):
         "a published matchup has no salt": (
             "SELECT id FROM matchup WHERE state = 'published' AND (range_salt IS NULL OR range_v4_bits IS NULL)"
         ),
+        "a published interview has an answer without text": (
+            "SELECT interview.id FROM interview JOIN interview_answer ON interview_answer.interview_id = interview.id"
+            " WHERE interview.state = 'published' AND interview_answer.text IS NULL"
+        ),
+        "an interview that is not published has a suggestion": (
+            "SELECT question_suggestion.id FROM question_suggestion"
+            " JOIN interview ON interview.id = question_suggestion.interview_id WHERE interview.state != 'published'"
+        ),
+        "an interview attempt has an assignment or an edition": (
+            "SELECT id FROM attempt WHERE purpose = 'interview'"
+            " AND (assignment_id IS NOT NULL OR edition_id IS NOT NULL)"
+        ),
+        "an interview has used more calls than it has attempts": (
+            "SELECT id FROM interview WHERE calls_used >"
+            " (SELECT count(*) FROM attempt WHERE attempt.interview_id = interview.id)"
+        ),
     }
     broken = [problem for problem, sql in bad.items() if db.execute(sql).fetchone() is not None]
     assert not broken, broken

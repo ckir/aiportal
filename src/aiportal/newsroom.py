@@ -136,12 +136,20 @@ def unused_prompts(newsroom: Newsroom) -> list[Prompt]:
 
 
 def _open_attempt(
-    newsroom: Newsroom, editor_id: str, purpose: str, assignment_id: int | None = None, edition_id: int | None = None
+    newsroom: Newsroom,
+    editor_id: str,
+    purpose: str,
+    assignment_id: int | None = None,
+    edition_id: int | None = None,
+    *,
+    interview_id: int | None = None,
+    position: int | None = None,
 ) -> int:
     """The row written before a call; a null outcome marks a call that has not come back."""
     return newsroom.db.execute(
-        "INSERT INTO attempt (assignment_id, edition_id, editor_id, purpose, started_at) VALUES (?, ?, ?, ?, ?)",
-        (assignment_id, edition_id, editor_id, purpose, to_db(newsroom.clock())),
+        "INSERT INTO attempt (assignment_id, edition_id, editor_id, purpose, started_at, interview_id, position)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (assignment_id, edition_id, editor_id, purpose, to_db(newsroom.clock()), interview_id, position),
     ).lastrowid
 
 
@@ -519,6 +527,9 @@ def _may_start(newsroom: Newsroom) -> bool:
 
 def run_once(newsroom: Newsroom) -> dict:
     """One firing: close, continue, publish and start what can be done without waiting."""
+    # Here, not at the top: that module imports this one.
+    from aiportal.interview import work_interview
+
     notes: list[str] = []
     token = _firing_notes.set(notes)
     try:
@@ -534,11 +545,18 @@ def run_once(newsroom: Newsroom) -> dict:
             if started is not None:
                 edition_id = started
                 state = _work(newsroom, edition_id)
+        interview_state = work_interview(newsroom) if newsroom.interview is not None else None
         # Every call has its attempt row; one that did not reach the gateway is not counted.
         calls = newsroom.db.execute(
             "SELECT count(*) FROM attempt WHERE id > ? AND outcome != 'unreachable'", (before,)
         ).fetchone()[0]
-        result = {"edition": edition_id, "matchup": state, "calls": calls, "note": notes[-1] if notes else None}
+        result = {
+            "edition": edition_id,
+            "matchup": state,
+            "calls": calls,
+            "note": notes[-1] if notes else None,
+            "interview": interview_state,
+        }
         # Last, and not in the `finally`: a killed run leaves no such note.
         _write_note(newsroom, "last_run", "a firing finished")
     finally:

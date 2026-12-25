@@ -1,3 +1,5 @@
+import json
+import re
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -6,10 +8,13 @@ from zoneinfo import ZoneInfo
 import pytest
 from conftest import FROZEN_ENV
 from newsroom_data import (
+    GOOD,
     START,
     WRITERS,
     Clock,
+    answers,
     check_invariants,
+    completions,
     note_kinds,
     on_duty,
     one,
@@ -17,9 +22,16 @@ from newsroom_data import (
 )
 
 from aiportal.db import open_db, to_db
-from aiportal.interview import current_group, owing, start_interview, week_of
+from aiportal.frontdesk.store import attempts_by_editor
+from aiportal.interview import (
+    INTERVIEW_INSTRUCTIONS,
+    current_group,
+    owing,
+    start_interview,
+    week_of,
+)
 from aiportal.interview_config import load_interview_config
-from aiportal.newsroom import Newsroom
+from aiportal.newsroom import Newsroom, _open_attempt, eligible_editors, run_once
 from aiportal.newsroom_config import load_newsroom_config, load_prompts
 from aiportal.roster import Roster
 from aiportal.settings import load_settings
@@ -373,3 +385,377 @@ def test_current_group_reads_only(newsroom):
     assert found == group(newsroom, "future")
     assert passed(newsroom) == []
     assert note_kinds(newsroom) == []
+
+
+def no_edition_today(newsroom):
+    """A closed edition for the local day, so that a firing makes none."""
+    day = newsroom.clock.now.astimezone(newsroom.config.timezone).date().isoformat()
+    at = to_db(newsroom.clock.now)
+    newsroom.db.execute(
+        "INSERT OR IGNORE INTO edition (day, started_at, deadline_at, planned_by, closed_at)"
+        " VALUES (?, ?, ?, 'fallback', ?)",
+        (day, at, at, at),
+    )
+
+
+def fire(newsroom, *, minutes=15):
+    newsroom.clock.now += timedelta(minutes=minutes)
+    no_edition_today(newsroom)
+    return run_once(newsroom)
+
+
+def interview(newsroom):
+    return one(newsroom, "SELECT * FROM interview")
+
+
+def answered(newsroom):
+    return rows(newsroom, "SELECT * FROM interview_answer ORDER BY position")
+
+
+def interview_attempts(newsroom):
+    return rows(newsroom, "SELECT * FROM attempt WHERE purpose = 'interview' ORDER BY id")
+
+
+def codes(newsroom):
+    return [None if a["check_codes"] is None else json.loads(a["check_codes"]) for a in interview_attempts(newsroom)]
+
+
+def text_of(words):
+    return " ".join(["word"] * words)
+
+
+def assert_failed(newsroom, reason):
+    row = interview(newsroom)
+    assert (row["state"], row["failed_reason"], row["published_at"]) == ("failed", reason, None)
+    assert tries(newsroom) == [(A, "existence", WEEK, "failed")]
+    assert rows(newsroom, "SELECT * FROM question_suggestion") == []
+    detail = one(newsroom, "SELECT detail FROM note WHERE kind = 'interview_failed'")["detail"]
+    assert json.loads(detail)["text"] == f"{A} on existence: {reason}"
+
+
+def test_two_firings_make_a_two_question_interview(newsroom, g):
+    on_duty(g, A)
+    answers(g, A, f"first {GOOD}")
+    assert fire(newsroom)["interview"] == "open"
+    first = answered(newsroom)
+    assert first[0]["text"] == f"first {GOOD}"
+    assert first[0]["routed_via"] == f"host/up/{A}"
+    assert first[0]["accepted_at"] == to_db(newsroom.clock.now)
+    assert first[1]["text"] is None
+
+    answers(g, A, f"second {GOOD}")
+    assert fire(newsroom)["interview"] == "published"
+    assert interview(newsroom)["published_at"] == to_db(newsroom.clock.now)
+    assert [row["text"] for row in answered(newsroom)] == [f"first {GOOD}", f"second {GOOD}"]
+    attempts = interview_attempts(newsroom)
+    assert [a["position"] for a in attempts] == [1, 2]
+    assert [(a["interview_id"], a["accepted"]) for a in attempts] == [(interview(newsroom)["id"], 1)] * 2
+    assert codes(newsroom) == [[], []]
+
+
+def test_each_call_carries_the_conversation_so_far(newsroom, g):
+    sent = []
+    g.on_request(A, lambda request: sent.append(json.loads(request.content)))
+    on_duty(g, A)
+    answers(g, A, f"first {GOOD}")
+    fire(newsroom)
+    answers(g, A, f"second {GOOD}")
+    fire(newsroom)
+
+    system = {"role": "system", "content": INTERVIEW_INSTRUCTIONS}
+    question = {"role": "user", "content": "First question?"}
+    assert sent[0]["messages"] == [system, question]
+    assert sent[1]["messages"] == [
+        system,
+        question,
+        {"role": "assistant", "content": f"first {GOOD}"},
+        {"role": "user", "content": "Second question?"},
+    ]
+    assert sent[0]["max_tokens"] == newsroom.interview.interview_max_tokens
+    greek = re.compile("[\u0370-\u03ff\u1f00-\u1fff]")
+    assert not any(greek.search(m["content"]) for body in sent for m in body["messages"])
+
+
+def test_one_interview_call_per_firing(newsroom, g):
+    on_duty(g, A)
+    answers(g, A)
+    fire(newsroom)
+    assert len(completions(g)) == 1
+    assert interview(newsroom)["calls_used"] == 1
+
+
+def test_a_failed_check_is_asked_again_once(newsroom, g):
+    on_duty(g, A)
+    answers(g, A, text_of(20))
+    assert fire(newsroom)["interview"] == "open"
+    assert answered(newsroom)[0]["reasks"] == 1
+    assert answered(newsroom)[0]["text"] is None
+    answers(g, A)
+    fire(newsroom)
+    assert fire(newsroom)["interview"] == "published"
+
+    assert [row["reasks"] for row in answered(newsroom)] == [1, 0]
+    assert codes(newsroom) == [["too_short"], [], []]
+    assert [a["accepted"] for a in interview_attempts(newsroom)] == [0, 1, 1]
+
+
+def test_a_second_failed_check_on_one_question_fails_the_interview(newsroom, g):
+    on_duty(g, A)
+    answers(g, A, finish_reason="length")
+    assert fire(newsroom)["interview"] == "open"
+    assert fire(newsroom)["interview"] == "failed"
+    assert codes(newsroom) == [["not_finished"], ["not_finished"]]
+    assert_failed(newsroom, "checks")
+
+
+@pytest.mark.parametrize(
+    ("text", "routed_via", "expected"),
+    [
+        (f"{GOOD} https://example.org/a", f"host/up/{A}", ["has_link"]),
+        (GOOD, "host/up/someone-else", ["wrong_author"]),
+    ],
+)
+def test_an_answer_with_a_link_or_from_another_model_fails_the_check(newsroom, g, text, routed_via, expected):
+    on_duty(g, A)
+    g.answer(A, text, routed_via=routed_via)
+    assert fire(newsroom)["interview"] == "open"
+    assert codes(newsroom) == [expected]
+    assert answered(newsroom)[0]["text"] is None
+    assert answered(newsroom)[0]["reasks"] == 1
+
+
+def test_an_answer_may_name_its_model(newsroom, g):
+    text = f"I am {newsroom.roster.get(A).display_name}. {GOOD}"
+    on_duty(g, A)
+    answers(g, A, text)
+    fire(newsroom)
+    assert answered(newsroom)[0]["text"] == text
+
+
+def waits_until(newsroom, g, until):
+    """No call 15 minutes before `until`; one call at it."""
+    answers(g, A)
+    newsroom.clock.now = until - timedelta(minutes=30)
+    assert fire(newsroom)["interview"] == "open"
+    assert len(completions(g)) == 1
+    fire(newsroom)
+    assert len(completions(g)) == 2
+    assert interview(newsroom)["wait_until"] is None
+    assert interview(newsroom)["calls_used"] == 1
+
+
+def test_a_refused_first_call_waits_and_costs_nothing(newsroom, g):
+    on_duty(g, A)
+    until = START + timedelta(minutes=45)  # 30 minutes after the first firing
+    g.refuse(A, retry_at_ms=int(until.timestamp() * 1000))
+    result = fire(newsroom)
+    assert (result["interview"], result["calls"]) == ("open", 1)
+    row = interview(newsroom)
+    assert (row["calls_used"], row["wait_until"]) == (0, to_db(until))
+    assert codes(newsroom) == [None]
+    assert interview_attempts(newsroom)[0]["accepted"] is None
+
+    waits_until(newsroom, g, until)
+
+
+def test_a_refusal_without_a_retry_time_waits_sixty_minutes(newsroom, g):
+    on_duty(g, A)
+    g.refuse(A)
+    fire(newsroom)
+    until = newsroom.clock.now + timedelta(minutes=60)
+    assert interview(newsroom)["wait_until"] == to_db(until)
+
+    waits_until(newsroom, g, until)
+
+
+@pytest.mark.parametrize(("behaviour", "outcome"), [("hang", "timeout"), ("server_error", "error")])
+def test_a_timeout_counts_and_is_asked_again_at_the_next_firing(newsroom, g, behaviour, outcome):
+    on_duty(g, A)
+    getattr(g, behaviour)(A)
+    assert fire(newsroom)["interview"] == "open"
+    assert (interview(newsroom)["calls_used"], interview(newsroom)["wait_until"]) == (1, None)
+    attempt = interview_attempts(newsroom)[0]
+    assert (attempt["outcome"], attempt["check_codes"], attempt["accepted"]) == (outcome, None, None)
+
+    answers(g, A)
+    fire(newsroom)
+    assert answered(newsroom)[0]["text"] == GOOD
+    assert (interview(newsroom)["calls_used"], answered(newsroom)[0]["reasks"]) == (2, 0)
+
+
+def test_an_unreachable_call_costs_nothing(newsroom, g):
+    on_duty(g, A)
+    g.disconnect(A)
+    result = fire(newsroom)
+    assert (result["interview"], result["calls"]) == ("open", 0)
+    assert (interview(newsroom)["calls_used"], interview(newsroom)["wait_until"]) == (0, None)
+    assert [a["outcome"] for a in interview_attempts(newsroom)] == ["unreachable"]
+
+
+def test_the_call_limit_fails_the_interview(newsroom, g):
+    on_duty(g, A)
+    g.hang(A)
+    assert [fire(newsroom)["interview"] for _ in range(5)] == ["open"] * 5
+    assert fire(newsroom)["interview"] == "failed"
+    assert len(completions(g)) == 5
+    assert_failed(newsroom, "calls")
+
+
+def test_the_last_allowed_call_may_still_publish(newsroom, g):
+    on_duty(g, A)
+    answers(g, A)
+    fire(newsroom)
+    g.hang(A)
+    for _ in range(3):
+        fire(newsroom)
+    answers(g, A)
+    assert fire(newsroom)["interview"] == "published"
+    assert interview(newsroom)["calls_used"] == newsroom.interview.interview_max_calls
+
+
+def test_the_deadline_fails_an_unfinished_interview(newsroom, g):
+    on_duty(g, A)
+    g.refuse(A, retry_at_ms=int((START + timedelta(days=30)).timestamp() * 1000))
+    fire(newsroom)
+    deadline = newsroom.clock.now + timedelta(hours=72)
+    newsroom.clock.now = deadline - timedelta(minutes=16)
+    assert fire(newsroom)["interview"] == "open"
+    assert fire(newsroom, minutes=1)["interview"] == "failed"
+    assert len(completions(g)) == 1
+    assert_failed(newsroom, "deadline")
+
+
+def test_an_interview_whose_answers_are_all_in_is_published_at_the_next_firing(newsroom, g):
+    on_duty(g, A)
+    answers(g, A)
+    fire(newsroom)
+    newsroom.db.execute(
+        "UPDATE interview_answer SET text = ?, accepted_at = ? WHERE position = 2", (GOOD, to_db(newsroom.clock.now))
+    )
+    assert fire(newsroom)["interview"] == "published"
+    assert len(completions(g)) == 1
+
+
+@pytest.mark.parametrize("how", ["switched off", "removed"])
+def test_a_model_that_left_the_roster_fails_its_open_interview(newsroom, g, how):
+    on_duty(g, A)
+    answers(g, A)
+    fire(newsroom)
+    if how == "removed":
+        roster = Roster(tuple(editor for editor in newsroom.roster.editors if editor.id != A))
+        left = replace(newsroom, roster=roster)
+    else:
+        left = with_editors(newsroom, **{A: {"interviews": False}})
+    # Even with every answer in, it is failed and not published.
+    left.db.execute(
+        "UPDATE interview_answer SET text = ?, accepted_at = ? WHERE position = 2", (GOOD, to_db(left.clock.now))
+    )
+    assert fire(left)["interview"] == "failed"
+    assert len(completions(g)) == 1
+    assert_failed(left, "left_roster")
+
+
+def test_a_list_answer_to_the_questions_question_is_stored_whole(newsroom, g):
+    newsroom.db.execute("INSERT INTO interview_group VALUES ('existence', ?)", (to_db(START),))
+    text = "\n".join(f"{n}. " + text_of(9) for n in range(1, 11))
+    on_duty(g, A)
+    answers(g, A, text)
+    assert fire(newsroom)["interview"] == "published"
+    suggestion = one(newsroom, "SELECT * FROM question_suggestion")
+    assert (suggestion["interview_id"], suggestion["question_id"]) == (interview(newsroom)["id"], "q03")
+    assert suggestion["text"] == text
+    assert suggestion["created_at"] == to_db(newsroom.clock.now)
+
+
+def test_an_open_interview_keeps_its_questions_when_the_file_changes(newsroom, g):
+    sent = []
+    g.on_request(A, lambda request: sent.append(json.loads(request.content)["messages"]))
+    on_duty(g, A)
+    answers(g, A)
+    fire(newsroom)
+
+    first = newsroom.interview.groups[0]
+    reworded = tuple(replace(q, text=f"Other {q.id}?", asks_for_questions=True) for q in first.questions)
+    third = replace(reworded[0], id="q09")
+    groups = (replace(first, questions=(*reworded, third)), *newsroom.interview.groups[1:])
+    changed = replace(newsroom, interview=replace(newsroom.interview, groups=groups))
+
+    assert fire(changed)["interview"] == "published"
+    assert sent[1][-1] == {"role": "user", "content": "Second question?"}
+    assert sent[1][1] == {"role": "user", "content": "First question?"}
+    assert len(answered(changed)) == 2
+    assert rows(changed, "SELECT * FROM question_suggestion") == []
+
+
+def test_a_killed_interview_call_is_closed_and_counts_as_a_call_only(newsroom, g):
+    on_duty(g, A)
+    no_edition_today(newsroom)
+    interview_id = start_interview(newsroom)
+    # What a run killed during the call leaves behind.
+    _open_attempt(newsroom, A, "interview", interview_id=interview_id, position=1)
+    newsroom.db.execute("UPDATE interview SET calls_used = 1")
+
+    answers(g, A)
+    fire(newsroom)
+
+    killed, again = interview_attempts(newsroom)
+    assert (killed["outcome"], json.loads(killed["check_codes"])) == ("error", ["interrupted"])
+    assert (again["position"], again["outcome"]) == (1, "answered")
+    # The killed call stays counted, beside the one that asked again.
+    assert interview(newsroom)["calls_used"] == 2
+    assert answered(newsroom)[0]["reasks"] == 0
+    assert answered(newsroom)[0]["text"] == GOOD
+
+
+def test_interview_attempts_do_not_change_the_matchup_order(newsroom, g):
+    on_duty(g, A, B, C)
+    before = eligible_editors(newsroom)
+    answers(g, A, text_of(20))
+    fire(newsroom)
+    assert [a["editor_id"] for a in interview_attempts(newsroom)] == [before[0].id]
+    assert eligible_editors(newsroom) == before
+
+
+def test_the_firing_counts_the_interview_call(newsroom, g):
+    on_duty(g, A)
+    answers(g, A)
+    result = fire(newsroom)
+    assert result == {"edition": None, "matchup": None, "calls": 1, "note": None, "interview": "open"}
+    assert list(result)[-1] == "interview"
+
+
+def test_interview_attempts_are_not_in_the_reliability_figures(newsroom, g):
+    on_duty(g, A)
+    answers(g, A)
+    fire(newsroom)
+    assert fire(newsroom)["interview"] == "published"
+    assert attempts_by_editor(newsroom.db, newsroom.clock.now) == {}
+
+
+def test_an_open_interview_is_finished_after_interviews_are_switched_off(newsroom, g):
+    on_duty(g, A)
+    answers(g, A)
+    fire(newsroom)
+    off = replace(newsroom, interview=replace(newsroom.interview, interviews_enabled=False))
+    assert fire(off)["interview"] == "published"
+
+
+def test_without_interview_settings_a_firing_makes_no_interview(newsroom, g):
+    on_duty(g, A)
+    newsroom = replace(newsroom, interview=None)
+    assert fire(newsroom)["interview"] is None
+    assert rows(newsroom, "SELECT * FROM interview") == []
+
+
+def test_a_firing_with_nothing_to_start_reports_no_interview(newsroom, g):
+    on_duty(g, A)
+    off = replace(newsroom, interview=replace(newsroom.interview, interviews_enabled=False))
+    assert fire(off)["interview"] is None
+    assert completions(g) == []
+
+
+def test_surrogates_in_an_answer_are_replaced_before_storing(newsroom, g):
+    on_duty(g, A)
+    answers(g, A, f"\ud800 {GOOD}")
+    fire(newsroom)
+    assert answered(newsroom)[0]["text"] == f"? {GOOD}"

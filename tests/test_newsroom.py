@@ -680,7 +680,7 @@ def test_full_edition_in_one_firing(newsroom, g):
     g.on_request(CHIEF, behave)
     result = run_once(newsroom)
     edition = one(newsroom, "SELECT * FROM edition")
-    assert result == {"edition": edition["id"], "matchup": "published", "calls": 5, "note": None}
+    assert result == {"edition": edition["id"], "matchup": "published", "calls": 5, "note": None, "interview": None}
     row = matchup(newsroom)
     assert row["state"] == "published"
     assert from_db(row["voting_closes_at"]) == from_db(row["published_at"]) + timedelta(hours=24)
@@ -823,7 +823,7 @@ def test_every_firing_leaves_a_last_run_note(newsroom, g):
         return from_db(one(newsroom, "SELECT at FROM note WHERE kind = 'last_run'")["at"])
 
     newsroom.clock.now = datetime(2026, 12, 25, 1, 0, tzinfo=UTC)
-    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None}
+    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None}
     assert last_run() == newsroom.clock.now
     newsroom.clock.now += timedelta(minutes=15)
     run_once(newsroom)
@@ -884,14 +884,14 @@ def test_one_edition_a_day(newsroom, g):
     assert run_once(newsroom)["matchup"] == "published"
     sent = len(g.requests)
     newsroom.clock.now += timedelta(minutes=15)
-    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None}
+    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None}
     assert len(g.requests) == sent
 
 
 def test_nothing_starts_before_the_hour(newsroom, g):
     ready(newsroom, g, *WRITERS[:2])
     newsroom.clock.now = datetime(2026, 12, 25, 3, 59, tzinfo=UTC)
-    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None}
+    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None}
     assert g.requests == []
 
 
