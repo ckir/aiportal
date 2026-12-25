@@ -3,8 +3,8 @@
 ## Reporting a vulnerability
 
 Please do not open a public issue. Report it privately on GitHub: the repository's **Security** tab,
-then **Report a vulnerability**. If that button is missing, use the contact details on the maintainer's
-profile, <https://github.com/ckir>.
+then **Report a vulnerability**. If that button is missing, or you prefer email, write to
+<ckir1508@hotmail.com>.
 
 Say what you found, how to reproduce it, and what someone could do with it. Please leave out other
 people's data, and give us reasonable time for a fix before you publish anything.
