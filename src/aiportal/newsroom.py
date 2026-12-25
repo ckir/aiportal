@@ -15,6 +15,7 @@ from aiportal.chief import Choice, chief_messages, fallback_choice, read_choice
 from aiportal.checks import check_answer
 from aiportal.db import from_db, to_db, transaction
 from aiportal.gateway import Attempt, GatewayClient, GatewayUnreachable
+from aiportal.interview_config import InterviewConfig
 from aiportal.newsroom_config import NewsroomConfig, Prompt
 from aiportal.roster import Editor, Roster, authorship_ok
 
@@ -44,6 +45,7 @@ class Newsroom:
     prompts: tuple[Prompt, ...]
     config: NewsroomConfig
     clock: Callable[[], datetime]  # aware UTC, read afresh at each step
+    interview: InterviewConfig | None = None
 
 
 def _clean(text: str) -> str:
