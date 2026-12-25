@@ -9,6 +9,8 @@ matchup_size = 4
 deadline_minutes = 180
 retry_limit_minutes = 15
 voting_hours = 24
+# how much of a reader's IPv4 address makes one "network" for voting (design 6.7)
+vote_range_v4_bits = 24
 
 # an accepted answer's length, in words
 answer_min_words = 80

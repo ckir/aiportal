@@ -4,6 +4,7 @@ No gateway call is made inside a transaction: each call sits between two short o
 """
 
 import json
+import secrets
 import sqlite3
 from collections.abc import Callable, Collection
 from contextvars import ContextVar
@@ -426,8 +427,16 @@ def settle(newsroom: Newsroom, edition_id: int) -> str:
         if families >= 2 and (past_deadline or unsettled is None):
             state = "published"
             newsroom.db.execute(
-                "UPDATE matchup SET state = ?, published_at = ?, voting_closes_at = ? WHERE id = ?",
-                (state, to_db(now), to_db(now + timedelta(hours=newsroom.config.voting_hours)), row["id"]),
+                "UPDATE matchup SET state = ?, published_at = ?, voting_closes_at = ?,"
+                " range_salt = ?, range_v4_bits = ? WHERE id = ?",
+                (
+                    state,
+                    to_db(now),
+                    to_db(now + timedelta(hours=newsroom.config.voting_hours)),
+                    secrets.token_hex(16),
+                    newsroom.config.vote_range_v4_bits,
+                    row["id"],
+                ),
             )
         elif past_deadline:
             state = "returned"

@@ -25,6 +25,7 @@ class NewsroomConfig:
     deadline_minutes: int
     retry_limit_minutes: int
     voting_hours: int
+    vote_range_v4_bits: int
     answer_min_words: int
     answer_max_words: int
     answer_max_tokens: int
@@ -70,6 +71,8 @@ def load_newsroom_config(path: Path, roster: Roster) -> NewsroomConfig:
         raise refuse("matchup_size", "must be 2 or more")
     if values["answer_min_words"] >= values["answer_max_words"]:
         raise refuse("answer_min_words", "must be below answer_max_words")
+    if not 8 <= values["vote_range_v4_bits"] <= 32:
+        raise refuse("vote_range_v4_bits", "must be between 8 and 32")
 
     zone = values["timezone"]
     if not isinstance(zone, str):

@@ -3,12 +3,14 @@ from datetime import time
 from zoneinfo import ZoneInfo
 
 import pytest
+from conftest import FROZEN_ENV
 
 from aiportal.newsroom_config import ConfigError, Prompt, load_newsroom_config, load_prompts
 from aiportal.settings import load_settings
 
 NUMBERS = (
-    "matchup_size", "deadline_minutes", "retry_limit_minutes", "voting_hours", "answer_min_words",
+    "matchup_size", "deadline_minutes", "retry_limit_minutes", "voting_hours",
+    "vote_range_v4_bits", "answer_min_words",
     "answer_max_words", "answer_max_tokens", "answer_timeout_s", "chief_max_tokens", "chief_timeout_s",
     "max_calls_per_edition",
 )
@@ -23,6 +25,7 @@ matchup_size = 4
 deadline_minutes = 180
 retry_limit_minutes = 15
 voting_hours = 24
+vote_range_v4_bits = 24
 answer_min_words = 80
 answer_max_words = 600
 answer_max_tokens = 8000
@@ -57,7 +60,7 @@ def _refusal(tmp_path, roster, content):
 
 def test_shipped_files_load(shipped_roster):
     settings = load_settings({})
-    load_newsroom_config(settings.newsroom_file, shipped_roster)
+    assert load_newsroom_config(settings.newsroom_file, shipped_roster).vote_range_v4_bits == 24
     load_prompts(settings.prompts_file)
 
 
@@ -74,8 +77,26 @@ def test_every_setting_is_read(tmp_path, roster):
     path.write_text(GOOD, encoding="utf-8")
     config = load_newsroom_config(path, roster)
     assert (config.timezone, config.not_before) == (ZoneInfo("Europe/Athens"), time(6, 0))
-    assert tuple(getattr(config, key) for key in NUMBERS) == (4, 180, 15, 24, 80, 600, 8000, 180, 6000, 120, 16)
+    assert tuple(getattr(config, key) for key in NUMBERS) == (4, 180, 15, 24, 24, 80, 600, 8000, 180, 6000, 120, 16)
     assert config.chiefs == ("gpt-oss-120b", "nemotron-3-ultra-550b", "deepseek-v4.1-flash-1017")
+
+
+def test_the_frozen_file_sets_the_vote_range(roster):
+    path = load_settings(FROZEN_ENV).newsroom_file
+    assert load_newsroom_config(path, roster).vote_range_v4_bits == 24
+
+
+@pytest.mark.parametrize("bits", [7, 33])
+def test_a_vote_range_outside_8_to_32_is_refused(tmp_path, roster, bits):
+    refusal = _refusal(tmp_path, roster, _set("vote_range_v4_bits", str(bits)))
+    assert refusal == ": vote_range_v4_bits must be between 8 and 32"
+
+
+@pytest.mark.parametrize("bits", [8, 32])
+def test_the_ends_of_the_vote_range_are_accepted(tmp_path, roster, bits):
+    path = tmp_path / "newsroom.toml"
+    path.write_text(_set("vote_range_v4_bits", str(bits)), encoding="utf-8")
+    assert load_newsroom_config(path, roster).vote_range_v4_bits == bits
 
 
 def test_prompts_are_read_in_order(tmp_path):

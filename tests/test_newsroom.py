@@ -1,4 +1,5 @@
 import json
+import re
 from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -67,6 +68,9 @@ def check_invariants(db):
         "more than one edition is open": "SELECT count(*) FROM edition WHERE closed_at IS NULL HAVING count(*) > 1",
         "an answer attempt has no assignment": (
             "SELECT id FROM attempt WHERE purpose = 'answer' AND assignment_id IS NULL"
+        ),
+        "a published matchup has no salt": (
+            "SELECT id FROM matchup WHERE state = 'published' AND (range_salt IS NULL OR range_v4_bits IS NULL)"
         ),
     }
     broken = [problem for problem, sql in bad.items() if db.execute(sql).fetchone() is not None]
@@ -151,6 +155,10 @@ def add_matchup(newsroom, prompt_id, state, published_at=None):
             " VALUES (?, 'prompt', ?, 'text', 'instructions', ?, ?)",
             (edition_id, prompt_id, state, published_at and to_db(published_at)),
         ).lastrowid
+        if state == "published":
+            newsroom.db.execute(
+                "UPDATE matchup SET range_salt = ?, range_v4_bits = 24 WHERE id = ?", ("s" * 32, matchup_id)
+            )
         if state != "open":
             newsroom.db.execute("UPDATE edition SET closed_at = ? WHERE id = ?", (to_db(START), edition_id))
         # A published matchup has two entries of different families.
@@ -897,6 +905,24 @@ def test_deadline_with_one_entry_returns_the_prompt(newsroom, g):
     assert one(newsroom, "SELECT closed_at FROM edition")["closed_at"] is not None
     # The returned prompt ran last, so it is not among those offered next.
     assert unused_prompts(newsroom) == list(newsroom.prompts[1:])
+
+
+def test_a_published_matchup_gets_its_own_salt(newsroom, g):
+    ready(newsroom, g, *WRITERS[:2])
+    assert run_once(newsroom)["matchup"] == "published"
+    newsroom.clock.now = START + timedelta(days=1)
+    assert run_once(newsroom)["matchup"] == "published"
+    salts = [row["range_salt"] for row in rows(newsroom, "SELECT range_salt FROM matchup ORDER BY id")]
+    assert len(salts) == 2 and salts[0] != salts[1]
+    assert all(re.fullmatch(r"[0-9a-f]{32}", salt) for salt in salts)
+    assert one(newsroom, "SELECT DISTINCT range_v4_bits AS bits FROM matchup")["bits"] == 24
+
+
+def test_a_returned_matchup_has_no_salt(newsroom, g):
+    one_entry(newsroom, g)
+    past_deadline(newsroom)
+    assert run_once(newsroom)["matchup"] == "returned"
+    assert matchup(newsroom)["range_salt"] is None
 
 
 def test_entries_are_never_added_after_publication(newsroom, g):
