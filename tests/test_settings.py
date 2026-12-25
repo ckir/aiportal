@@ -75,6 +75,8 @@ def test_an_unreadable_key_path_leaves_no_context(tmp_path):
         "AIPORTAL_DB_FILE",
         "AIPORTAL_NEWSROOM_FILE",
         "AIPORTAL_PROMPTS_FILE",
+        "AIPORTAL_FRONTDESK_FILE",
+        "AIPORTAL_COOKIE_SECRET_FILE",
     ],
 )
 def test_an_empty_variable_is_unset(name, value):
@@ -90,14 +92,28 @@ def test_db_file_can_be_set():
     assert s.db_file == Path.home() / "b.db"
 
 
-@pytest.mark.parametrize("field,file_name", [("newsroom_file", "newsroom.toml"), ("prompts_file", "prompts.toml")])
+@pytest.mark.parametrize(
+    "field,file_name",
+    [("newsroom_file", "newsroom.toml"), ("prompts_file", "prompts.toml"), ("frontdesk_file", "frontdesk.toml")],
+)
 def test_config_file_default_sits_beside_the_roster(field, file_name):
     s = load_settings({})
     assert getattr(s, field) == s.roster_file.parent / file_name
 
 
 @pytest.mark.parametrize(
-    "field,name", [("newsroom_file", "AIPORTAL_NEWSROOM_FILE"), ("prompts_file", "AIPORTAL_PROMPTS_FILE")]
+    "field,name",
+    [
+        ("newsroom_file", "AIPORTAL_NEWSROOM_FILE"),
+        ("prompts_file", "AIPORTAL_PROMPTS_FILE"),
+        ("frontdesk_file", "AIPORTAL_FRONTDESK_FILE"),
+    ],
 )
 def test_config_file_can_be_set(field, name):
     assert getattr(load_settings({name: "~/c.toml"}), field) == Path.home() / "c.toml"
+
+
+def test_cookie_secret_file_has_a_default_and_can_be_set():
+    assert load_settings({}).cookie_secret_file == Path.home() / ".config/aiportal/cookie.secret"
+    s = load_settings({"AIPORTAL_COOKIE_SECRET_FILE": "~/s"})
+    assert s.cookie_secret_file == Path.home() / "s"

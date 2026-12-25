@@ -1,0 +1,108 @@
+"""Who a reader is, as far as the front desk knows: the cookie secret, the network-range
+digest, the reader cookie and the form token."""
+
+import hashlib
+import ipaddress
+import os
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from itsdangerous import BadData, URLSafeSerializer
+
+from aiportal.db import from_db, to_db
+from aiportal.settings import read_gateway_key
+
+_READER_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def load_or_create_secret(path: Path) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # The mode is given at creation, so the file is never readable by others, even briefly.
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(secrets.token_urlsafe(48))
+    return read_gateway_key(path)
+
+
+def new_reader_id() -> str:
+    return secrets.token_hex(16)
+
+
+def range_digest(address: str, salt: str, v4_bits: int) -> str | None:
+    """The salted digest of the address's IPv4 network; None without an IPv4 address."""
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return None
+    if isinstance(parsed, ipaddress.IPv6Address):
+        parsed = parsed.ipv4_mapped
+        if parsed is None:
+            return None
+    network = ipaddress.ip_network((parsed, v4_bits), strict=False).network_address
+    return hashlib.sha256(f"{salt}:{network}".encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class FormToken:
+    matchup_id: int
+    order: tuple[int, ...]
+    digest: str
+    reader: str  # the reader id this form will use when the browser has no cookie yet
+
+
+class Signer:
+    def __init__(self, secret: str) -> None:
+        # Two salts, so that neither kind of text is accepted as the other.
+        self._readers = URLSafeSerializer(secret, salt="reader")
+        self._forms = URLSafeSerializer(secret, salt="form")
+
+    def reader_cookie(self, reader_id: str) -> str:
+        return self._readers.dumps(reader_id)
+
+    def read_reader(self, cookie: str | None) -> str | None:
+        if cookie is None:
+            return None
+        try:
+            reader_id = self._readers.loads(cookie)
+        except BadData:
+            return None
+        if not isinstance(reader_id, str) or not _READER_ID.fullmatch(reader_id):
+            return None
+        return reader_id
+
+    def form_token(self, token: FormToken, now: datetime) -> str:
+        return self._forms.dumps(
+            {"m": token.matchup_id, "o": list(token.order), "d": token.digest, "r": token.reader, "t": to_db(now)}
+        )
+
+    def read_form_token(self, text: str | None, now: datetime, max_age: timedelta) -> FormToken | None:
+        if text is None:
+            return None
+        try:
+            payload = self._forms.loads(text)
+        except BadData:
+            return None
+        if not isinstance(payload, dict) or payload.keys() != {"m", "o", "d", "r", "t"}:
+            return None
+        matchup_id, order, digest, reader, issued_text = (payload[key] for key in ("m", "o", "d", "r", "t"))
+        if (
+            type(matchup_id) is not int
+            or type(order) is not list
+            or not all(type(entry) is int for entry in order)
+            or not all(type(value) is str for value in (digest, reader, issued_text))
+        ):
+            return None
+        try:
+            issued = from_db(issued_text)
+        except ValueError:
+            return None
+        if not timedelta(0) <= now - issued <= max_age:
+            return None
+        return FormToken(matchup_id, tuple(order), digest, reader)

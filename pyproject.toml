@@ -2,7 +2,10 @@
 name = "aiportal"
 version = "0.1.0"
 requires-python = ">=3.14"
-dependencies = ["httpx"]
+dependencies = [
+    "flask>=3.1.3",
+    "httpx",
+]
 
 [project.scripts]
 aiportal = "aiportal.cli:main"

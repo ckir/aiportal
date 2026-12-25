@@ -1,0 +1,23 @@
+# The front desk's settings. Each is a call the owner can overrule; the reasons
+# are in plan F, "Decisions made here".
+
+# the address the front desk listens on: this machine only
+host = "127.0.0.1"
+# the port it listens on; 3000 and 3001 are refused
+port = 31420
+# where readers reach the site, without a trailing slash: used in feed links and the Origin check
+site_url = "http://127.0.0.1:31420"
+
+# counted votes a matchup needs before it enters the rating (a starting guess)
+min_votes_per_matchup = 5
+# such matchups a model needs before it is given a rating (a starting guess)
+min_matchups_for_rating = 3
+# the weight of the rating's prior: higher holds ratings closer together (a starting guess)
+rating_prior = 1.0
+
+# how many vote and skip attempts one network range may make in any 60 seconds
+reactions_per_minute = 10
+# how long a voting form stays usable
+form_token_hours = 12
+# true sends the reader cookie over https only; false while the site is served over plain http
+cookie_secure = false
