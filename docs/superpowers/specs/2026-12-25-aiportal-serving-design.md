@@ -1,6 +1,6 @@
 # aiportal: serving the public (plan D)
 
-Date: 2026-12-25. Status: draft for the owner's approval.
+Date: 2026-12-25. Status: approved by the owner on 2026-12-25.
 
 Markers: **[owner]** the owner ruled it; **[measured]** read or run on this machine on the date
 given; **[call]** the designer's choice, which the owner can overrule; **[to measure]** a
@@ -45,7 +45,7 @@ Non-goals.
 - Counting visitors who did not act. No cookie is set on a reader who only reads.
 - Withstanding a deliberate flood of ordinary page requests. Reading is not rate-limited; every
   page reads the database. G6 is about clients that hold connections, not about volume.
-  **[call]**
+  **[owner, accepted 2026-12-25]**
 
 Anti-goals: outcomes that would make this a failure even if the site answers.
 
@@ -219,8 +219,7 @@ From `TODO.md`:
   a crash is replaced instead of blocking every later start: the new secret is written to a
   temporary file of mode 600 and moved into place, and the log says that a secret was created,
   without the secret.
-- The About page says what the site keeps about a voter. Proposed text, for the owner
-  **[owner to approve]**: "When you vote, the site does not store your address. It stores a
+- The About page says what the site keeps about a voter. Text **[owner, approved 2026-12-25]**: "When you vote, the site does not store your address. It stores a
   scrambled fingerprint of the network range your address belongs to, so that one range gets one
   counted vote per matchup. Someone holding the site's database could work out which range a
   fingerprint stands for; they could not see your exact address."
@@ -425,7 +424,7 @@ with `caddy validate`; Caddy is reloaded, not restarted.
   the other sites' error lines and is the owner's decision. Either way D2 proves it by stopping
   the front desk, fetching a page, and reading Caddy's journal.
 - The Contabo name's https block and the shared `(site)` snippet are removed. That name then
-  has no site **[call]**; its certificate is no longer renewed.
+  has no site **[owner, 2026-12-25]**; its certificate is no longer renewed.
 - `aishelter.kirgoussios.com` is not changed by a single character.
 - Server timeouts are a global Caddy option and would touch the owner's other sites. D2
   proposes values only if section 8's slow-client check fails without them, and then as a
@@ -487,11 +486,8 @@ again.
 Thread count and timeouts, with reasons written down. File and setting names. The page-totals
 file's exact shape. How the marker test forces each error path. The order of D1's tasks.
 
-## 10. Open, with an owner
+## 10. Open, with the owner, in D2
 
-- The About text in 5.4, for the owner to approve or reword.
-- Whether the Contabo name should redirect to `kirgoussios.com` instead of having no site
-  (section 6.4 proposes no site).
 - When the old database file and the Caddyfile backup may be removed after the cutover: D2 ends
   by asking.
 - Whether the owner's user services may be restarted once at the cutover (section 6.2), and
