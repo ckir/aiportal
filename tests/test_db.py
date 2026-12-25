@@ -1,3 +1,4 @@
+import os
 import re
 import sqlite3
 import threading
@@ -760,3 +761,20 @@ def test_open_gives_up_after_5_seconds_and_retries_nothing_else(tmp_path, monkey
         open_db(tmp_path / "a.db")
     assert e.value is other
     assert len(tries) == 1 and fake_time.sleeps == []
+
+
+def test_companion_files_take_the_database_files_mode(tmp_path):
+    """Two accounts in one group share the database; the umask of either must not shut the other out."""
+    path = tmp_path / "a.db"
+    companions = [tmp_path / "a.db-wal", tmp_path / "a.db-shm"]
+    previous = os.umask(0o077)
+    try:
+        open_db(path).close()
+        path.chmod(0o660)
+        for companion in companions:
+            companion.unlink(missing_ok=True)
+        with closing(open_db(path)) as connection:
+            connection.execute("CREATE TABLE written (x)")
+            assert [companion.stat().st_mode & 0o777 for companion in companions] == [0o660, 0o660]
+    finally:
+        os.umask(previous)

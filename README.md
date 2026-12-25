@@ -13,16 +13,18 @@ unattended every day and judged by readers, is something an AI enthusiast enjoys
 
 ## Status
 
-Under construction. Nothing is public yet: the site runs on the owner's machine only.
+Under construction. Nothing is public yet: the site runs on the owner's machine only. It will be
+served at `https://kirgoussios.com`; that site is not up.
 
 | Plan | What it builds | State |
 |---|---|---|
 | S0 | The gateway client, the roster, the plain-code checks, an availability poll | done |
 | N1 | The newsroom for prompt matchups | running |
-| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | built, tested and tried on a copy of the newsroom's database; not yet started on the live one |
+| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | built; runs on the owner's machine, for that machine only |
 | I1, I2 | The weekly interview: the newsroom side, and its pages on the front desk | built |
 | N2 | The news path: sources, articles with links, a second model's check | not started |
-| D | Deployment on the owner's machine | not started |
+| D1 | Serving the public, the code: gunicorn on a socket, a settings file, page totals, backups, templates for the installation | built, not yet merged |
+| D2 | Serving the public, the installation on the owner's machine | not started |
 
 Weekly interviews with one model are made, stored and shown on the site under Interviews.
 
@@ -121,7 +123,7 @@ out of interviews with `interviews = false` on its entry in `config/roster.toml`
 while that model's interview is open ends that interview as failed.
 
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
-machine only until plan D. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
+machine only; [Serving](#serving) says how it is to be served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
 would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes
 are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that the newsroom has not yet moved to
 schema version 3.
@@ -131,6 +133,41 @@ under `~/.local/share/aiportal-runtime/`, so edits in the working repository do 
 running timer or the front desk. `aiportal-frontdesk.service` keeps the front desk running and
 restarts it after a failure; its output goes to the journal
 (`journalctl --user -u aiportal-frontdesk`).
+
+## Serving
+
+The public site is not up. What it needs from the code is here; installing it is plan D2's work.
+
+**gunicorn.** In public the front desk runs under gunicorn with `ops/public/gunicorn.conf.py`. It
+listens only on a Unix socket: the one systemd passes to it, or else the absolute path in
+`AIPORTAL_SOCKET`. It refuses to start with neither, or with `PORT` or `GUNICORN_CMD_ARGS` set. It
+is restarted, never reloaded. To try it by hand, on a database the newsroom has created:
+
+```sh
+AIPORTAL_SOCKET=/tmp/aiportal.sock uv run gunicorn -c ops/public/gunicorn.conf.py
+curl --unix-socket /tmp/aiportal.sock http://localhost/
+```
+
+Such a run uses the same database and settings as the `frontdesk` command, and writes the page
+totals beside that database. With the settings in `config/`, pages can be read but a vote is
+refused, because the page's origin is not `site_url`.
+
+gunicorn alone does not keep answering when slow clients hold every thread; the proxy in front of
+it has to read requests whole, which is still to be proved.
+
+**The settings file.** The variables in the table above may also be given in a TOML file, under the
+same names (`AIPORTAL_DB_FILE = "..."`), each a string that is not empty. The first of these that
+exists is read, and no other:
+
+1. the file named by `AIPORTAL_SETTINGS_FILE`, which must then exist;
+2. `~/.config/aiportal/settings.toml`;
+3. `/etc/aiportal/settings.toml`.
+
+A variable in the environment wins over the file. A file that cannot be read or parsed, or that
+names a setting the program does not know, stops the command.
+
+**The templates** for the installation, and what they expect of the machine, are described in
+[ops/public/README.md](ops/public/README.md).
 
 ## Layout
 
@@ -142,6 +179,7 @@ restarts it after a failure; its output goes to the journal
 | `config/` | the roster, the prompt bank, the newsroom's settings, the interview questions and settings |
 | `config/frontdesk.toml` | the front desk's settings |
 | `ops/dev/` | development unit files: the timers and the front desk |
+| `ops/public/` | gunicorn's settings, and templates for the public installation |
 | `docs/superpowers/specs/` | the design |
 | `docs/superpowers/plans/` | the build plans |
 | `docs/measurements/` | what was measured on the real gateway |

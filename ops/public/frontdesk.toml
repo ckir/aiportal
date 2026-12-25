@@ -1,0 +1,25 @@
+# The front desk's settings in public. Each is a call the owner can overrule.
+
+# used only by the `frontdesk` command: gunicorn listens on its socket, whatever these two say
+host = "127.0.0.1"
+port = 31420
+# where readers reach the site, without a trailing slash: used in feed links and the Origin check.
+# Every feed identifier contains it, so it must not change once someone has subscribed.
+site_url = "https://kirgoussios.com"
+# the header that carries the reader's address from Caddy, which must replace whatever the reader
+# sent. Nothing but Caddy may be able to open the socket.
+client_address_header = "X-Aiportal-Client-Address"
+
+# counted votes a matchup needs before it enters the rating (a starting guess)
+min_votes_per_matchup = 5
+# such matchups a model needs before it is given a rating (a starting guess)
+min_matchups_for_rating = 3
+# the weight of the rating's prior: higher holds ratings closer together (a starting guess)
+rating_prior = 1.0
+
+# how many vote and skip attempts one network range may make in any 60 seconds
+reactions_per_minute = 10
+# how long a voting form stays usable
+form_token_hours = 12
+# true sends the reader cookie over https only
+cookie_secure = true

@@ -1,0 +1,5 @@
+# Installed as /etc/aiportal/settings.toml: the front desk's places.
+AIPORTAL_DB_FILE = "/var/lib/aiportal/aiportal.db"
+AIPORTAL_DATA_DIR = "/var/lib/aiportal"
+AIPORTAL_FRONTDESK_FILE = "/etc/aiportal/frontdesk.toml"
+AIPORTAL_COOKIE_SECRET_FILE = "/var/lib/aiportal-web/cookie.secret"

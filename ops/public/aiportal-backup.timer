@@ -1,0 +1,11 @@
+# A user unit of the owner: one backup a day, made up at the next start if the machine was off.
+[Unit]
+Description=aiportal database backup, daily
+
+[Timer]
+OnCalendar=*-*-* 03:20:00
+Persistent=true
+Unit=aiportal-backup.service
+
+[Install]
+WantedBy=timers.target

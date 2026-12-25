@@ -1,0 +1,3 @@
+# Installed as the owner's ~/.config/aiportal/settings.toml, so that the newsroom, the backup and
+# every command typed in a shell use the database the front desk serves.
+AIPORTAL_DB_FILE = "/var/lib/aiportal/aiportal.db"

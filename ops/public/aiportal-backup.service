@@ -1,0 +1,9 @@
+# A user unit of the owner, like the newsroom's: the backups stay out of reach of the public account.
+# It finds the database through the owner's settings file.
+[Unit]
+Description=aiportal database backup
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal db-backup
