@@ -86,16 +86,27 @@ def test_list_interviews_newest_first(db):
 def test_show_interview(db):
     add_interview(db, 1, state="open")
     add_answer(db, 1, 2, "Second?")
-    add_answer(db, 1, 1, "First?", "One line.\n\nAnother.")
+    add_answer(db, 1, 1, "First?", "One line.\n\n2. Not a question.")
 
     assert show_interview(db, 1) == [
         "Interview 1: Model One (Maker), WORK, week 2027-01-01, open",
         "",
         "1. First?",
-        "One line.\n\nAnother.",
+        "   One line.",
+        "   ",
+        "   2. Not a question.",
         "",
         "2. Second?",
-        "(no answer yet)",
+        "   (no answer yet)",
+        "",
+    ]
+
+
+def test_show_a_withdrawn_interview(db):
+    add_interview(db, 1, withdrawn_at=AT)
+
+    assert show_interview(db, 1) == [
+        "Interview 1: Model One (Maker), WORK, week 2027-01-01, published, withdrawn",
         "",
     ]
 
@@ -204,7 +215,7 @@ def test_mark_suggestion_done_refusals(db, suggestion_id, message):
 
 
 def test_model_text_cannot_move_the_cursor(db):
-    hostile = "a\x1b[2Jb\rc\u2028d\ne"
+    hostile = "a\x1b[2Jb\rc\u2028d\ne\tf\u00a0g\u200dh"
     add_interview(db, 1)
     add_answer(db, 1, 1, "Q?", hostile)
     add_suggestion(db, 1, 1, hostile)
@@ -212,8 +223,20 @@ def test_model_text_cannot_move_the_cursor(db):
     shown = show_interview(db, 1)
     suggested = list_suggestions(db)
 
-    assert shown[3] == "a[2Jbcd\ne"
-    assert suggested[1:] == ["  a[2Jbcd", "  e"]
+    assert shown[3:5] == ["   a[2Jb c d", "   e f gh"]
+    assert suggested[1:] == ["  a[2Jb c d", "  e f gh"]
     for output in ("\n".join(shown), "\n".join(suggested)):
         assert "\x1b" not in output
         assert "\r" not in output
+
+
+@pytest.mark.parametrize("number", [2**63, -(2**63) - 1])
+def test_an_id_the_database_cannot_hold_is_unknown(db, number):
+    for refused, message in [
+        (lambda: show_interview(db, number), f"no interview {number}"),
+        (lambda: withdraw(db, number, NOW), f"no interview {number}"),
+        (lambda: restore(db, number), f"no interview {number}"),
+        (lambda: mark_suggestion_done(db, number, NOW), f"no suggestion {number}"),
+    ]:
+        with pytest.raises(ValueError, match=f"^{message}$"):
+            refused()

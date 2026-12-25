@@ -739,6 +739,8 @@ def test_interview_command_refusals_go_to_standard_error(monkeypatch, tmp_path, 
         (["interview-withdraw", "9"], "no interview 9\n"),
         (["interview-restore", "1"], "interview 1 is not withdrawn\n"),
         (["suggestions", "--done", "0"], "no suggestion 0\n"),
+        (["interview-show", "99999999999999999999"], "no interview 99999999999999999999\n"),
+        (["suggestions", "--done", "99999999999999999999"], "no suggestion 99999999999999999999\n"),
     ]:
         assert cli.main(argv) == 1, argv
         captured = capsys.readouterr()

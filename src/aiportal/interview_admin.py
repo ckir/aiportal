@@ -12,8 +12,25 @@ from aiportal.db import to_db
 
 
 def printable(text: str) -> str:
-    """Without the characters that could move the cursor; the newline stays."""
-    return "".join(character for character in text if character.isprintable() or character == "\n")
+    """Without the characters that could move the cursor; the newline stays.
+
+    A tab or another unprintable space becomes one space, so that it still separates its words.
+    """
+    return "".join(
+        character if character.isprintable() or character == "\n" else " " if character.isspace() else ""
+        for character in text
+    )
+
+
+def _indented(text: str, indent: str) -> list[str]:
+    """Model text behind a margin: none of its lines can pass for a line of the listing itself."""
+    return [indent + line for line in printable(text).split("\n")]
+
+
+def _check_id(kind: str, number: int) -> None:
+    """An id the database cannot hold names nothing; sqlite would raise `OverflowError` for it."""
+    if not -(2**63) <= number < 2**63:
+        raise ValueError(f"no {kind} {number}")
 
 
 def list_interviews(db: sqlite3.Connection) -> list[str]:
@@ -29,13 +46,15 @@ def list_interviews(db: sqlite3.Connection) -> list[str]:
 
 
 def show_interview(db: sqlite3.Connection, interview_id: int) -> list[str]:
+    _check_id("interview", interview_id)
     interview = db.execute("SELECT * FROM interview WHERE id = ?", (interview_id,)).fetchone()
     if interview is None:
         raise ValueError(f"no interview {interview_id}")
+    withdrawn = "" if interview["withdrawn_at"] is None else ", withdrawn"
     lines = [
         (
             f"Interview {interview_id}: {printable(interview['display_name'])} ({printable(interview['maker'])}),"
-            f" {printable(interview['group_title'])}, week {interview['week']}, {interview['state']}"
+            f" {printable(interview['group_title'])}, week {interview['week']}, {interview['state']}{withdrawn}"
         ),
         "",
     ]
@@ -43,15 +62,13 @@ def show_interview(db: sqlite3.Connection, interview_id: int) -> list[str]:
         "SELECT position, question, text FROM interview_answer WHERE interview_id = ? ORDER BY position",
         (interview_id,),
     ):
-        lines += [
-            f"{answer['position']}. {printable(answer['question'])}",
-            "(no answer yet)" if answer["text"] is None else printable(answer["text"]),
-            "",
-        ]
+        text = "(no answer yet)" if answer["text"] is None else answer["text"]
+        lines += [f"{answer['position']}. {printable(answer['question'])}", *_indented(text, "   "), ""]
     return lines
 
 
 def withdraw(db: sqlite3.Connection, interview_id: int, now: datetime) -> str:
+    _check_id("interview", interview_id)
     changed = db.execute(
         "UPDATE interview SET withdrawn_at = ? WHERE id = ? AND state = 'published' AND withdrawn_at IS NULL",
         (to_db(now), interview_id),
@@ -67,6 +84,7 @@ def withdraw(db: sqlite3.Connection, interview_id: int, now: datetime) -> str:
 
 
 def restore(db: sqlite3.Connection, interview_id: int) -> str:
+    _check_id("interview", interview_id)
     changed = db.execute(
         "UPDATE interview SET withdrawn_at = NULL WHERE id = ? AND withdrawn_at IS NOT NULL", (interview_id,)
     ).rowcount
@@ -89,12 +107,12 @@ def list_suggestions(db: sqlite3.Connection) -> list[str]:
         if row["withdrawn_at"] is not None:
             line += "  (interview withdrawn)"
         lines.append(line)
-        # Every line of the text is indented: none of them can pass for a suggestion's first line.
-        lines += [f"  {part}" for part in printable(row["text"]).split("\n")]
+        lines += _indented(row["text"], "  ")
     return lines or ["no suggestions yet"]
 
 
 def mark_suggestion_done(db: sqlite3.Connection, suggestion_id: int, now: datetime) -> str:
+    _check_id("suggestion", suggestion_id)
     changed = db.execute(
         "UPDATE question_suggestion SET handled_at = ? WHERE id = ? AND handled_at IS NULL",
         (to_db(now), suggestion_id),
