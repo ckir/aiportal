@@ -1,12 +1,16 @@
 """The newsroom database: its schema, its time format and its transactions."""
 
 import sqlite3
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+_LOCK_WAIT_S = 5.0
+_LOCK_PAUSE_S = 0.05
 
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
@@ -33,7 +37,9 @@ CREATE TABLE IF NOT EXISTS matchup (
     instructions TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('open', 'published', 'returned')),
     published_at TEXT,
-    voting_closes_at TEXT
+    voting_closes_at TEXT,
+    range_salt TEXT,
+    range_v4_bits INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS matchup_edition_kind ON matchup (edition_id, kind);
 
@@ -98,39 +104,118 @@ CREATE TABLE IF NOT EXISTS note (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS note_day_kind ON note (day, kind);
 
+CREATE UNIQUE INDEX IF NOT EXISTS entry_matchup_family ON entry (matchup_id, family);
+CREATE UNIQUE INDEX IF NOT EXISTS entry_matchup_id ON entry (matchup_id, id);
+
+CREATE TABLE IF NOT EXISTS reaction (
+    id INTEGER PRIMARY KEY,
+    matchup_id INTEGER NOT NULL REFERENCES matchup,
+    reader_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('vote', 'skip')),
+    entry_id INTEGER,
+    range_digest TEXT NOT NULL,
+    counted INTEGER NOT NULL CHECK (counted IN (0, 1)),
+    entry_order TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK ((kind = 'vote') = (entry_id IS NOT NULL)),
+    FOREIGN KEY (matchup_id, entry_id) REFERENCES entry (matchup_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reaction_matchup_reader ON reaction (matchup_id, reader_id);
+CREATE UNIQUE INDEX IF NOT EXISTS reaction_counted_range ON reaction (matchup_id, range_digest) WHERE counted = 1;
+
 PRAGMA user_version = {SCHEMA_VERSION};
 COMMIT;
 """
+
+# The same additions for a version 1 file. One statement each: the version is read between BEGIN and them.
+_UPGRADE_FROM_1 = (
+    "CREATE UNIQUE INDEX entry_matchup_family ON entry (matchup_id, family)",
+    "CREATE UNIQUE INDEX entry_matchup_id ON entry (matchup_id, id)",
+    "ALTER TABLE matchup ADD COLUMN range_salt TEXT",
+    "ALTER TABLE matchup ADD COLUMN range_v4_bits INTEGER",
+    "UPDATE matchup SET range_salt = lower(hex(randomblob(16))), range_v4_bits = 24 WHERE state = 'published'",
+    """CREATE TABLE reaction (
+    id INTEGER PRIMARY KEY,
+    matchup_id INTEGER NOT NULL REFERENCES matchup,
+    reader_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('vote', 'skip')),
+    entry_id INTEGER,
+    range_digest TEXT NOT NULL,
+    counted INTEGER NOT NULL CHECK (counted IN (0, 1)),
+    entry_order TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK ((kind = 'vote') = (entry_id IS NOT NULL)),
+    FOREIGN KEY (matchup_id, entry_id) REFERENCES entry (matchup_id, id)
+)""",
+    "CREATE UNIQUE INDEX reaction_matchup_reader ON reaction (matchup_id, reader_id)",
+    "CREATE UNIQUE INDEX reaction_counted_range ON reaction (matchup_id, range_digest) WHERE counted = 1",
+)
 
 
 class DatabaseError(Exception):
     """The database file cannot be used by this program."""
 
 
-def _is_new(connection: sqlite3.Connection, path: Path) -> bool:
-    """True when the file holds nothing yet; refuses one of another version."""
+def _version_of(connection: sqlite3.Connection, path: Path, *known: int) -> int:
+    """The file's schema version, 0 when it holds nothing yet; refuses any version not in `known`."""
     # One statement, so that another process creating the schema cannot come between the two reads.
     version, objects = connection.execute(
         "SELECT user_version, (SELECT count(*) FROM sqlite_master) FROM pragma_user_version"
     ).fetchone()
-    new = version == 0 and objects == 0
-    if not new and version != SCHEMA_VERSION:
+    if not (version == 0 and objects == 0) and version not in known:
         raise DatabaseError(f"database {path} has schema version {version}; this program knows {SCHEMA_VERSION}")
-    return new
+    return version
+
+
+def _retry_while_locked(step: Callable[[], None]) -> None:
+    # The busy timeout does not cover every lock: a change of journal mode fails at once.
+    give_up = time.monotonic() + _LOCK_WAIT_S
+    while True:
+        try:
+            return step()
+        except sqlite3.OperationalError as error:
+            if "database is locked" not in str(error) or time.monotonic() >= give_up:
+                raise
+        time.sleep(_LOCK_PAUSE_S)
+
+
+def _upgrade_from_1(connection: sqlite3.Connection, path: Path) -> None:
+    try:
+        with transaction(connection):
+            # Another program may have done it while this one waited for the write lock.
+            if connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION:
+                return
+            for statement in _UPGRADE_FROM_1:
+                connection.execute(statement)
+            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    except sqlite3.Error as error:
+        if "database is locked" in str(error):
+            raise  # for the caller to try again
+        raise DatabaseError(f"database {path} cannot be moved to schema version {SCHEMA_VERSION}: {error}") from error
+
+
+def _prepare(connection: sqlite3.Connection, path: Path) -> None:
+    """Creates or upgrades the schema. Safe to run again after a lock stopped it."""
+    if connection.in_transaction:  # a schema script stopped halfway
+        connection.execute("ROLLBACK")
+    # Look before changing anything: a refused file must stay as it was.
+    version = _version_of(connection, path, 1, SCHEMA_VERSION)
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute("PRAGMA foreign_keys = ON")
+    if version == 0:
+        connection.executescript(_SCHEMA)
+    elif version == 1:
+        _upgrade_from_1(connection, path)
 
 
 def open_db(path: Path) -> sqlite3.Connection:
+    """For the newsroom, the only program that creates or upgrades the database."""
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, isolation_level=None)
     try:
-        # Look before changing anything: a refused file must stay as it was.
-        new = _is_new(connection, path)
         connection.execute("PRAGMA busy_timeout = 5000")
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute("PRAGMA foreign_keys = ON")
+        _retry_while_locked(lambda: _prepare(connection, path))
         connection.row_factory = sqlite3.Row
-        if new:
-            connection.executescript(_SCHEMA)
     except BaseException:
         connection.close()  # closing rolls back a half-run schema script
         raise
@@ -141,7 +226,30 @@ def open_db_readonly(path: Path) -> sqlite3.Connection:
     """For reading only: nothing is created or written. An empty file is let through."""
     connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)
     try:
-        _is_new(connection, path)
+        _version_of(connection, path, SCHEMA_VERSION)
+        connection.row_factory = sqlite3.Row
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+def open_db_frontdesk(path: Path) -> sqlite3.Connection:
+    """For reading and writing an existing database of this version; never creates or changes its schema."""
+    try:
+        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True, isolation_level=None)
+    except sqlite3.OperationalError:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        try:
+            path.stat()
+        except FileNotFoundError:
+            raise DatabaseError(f"database {path} does not exist; the newsroom creates it") from None
+        raise
+    try:
+        connection.execute("PRAGMA busy_timeout = 5000")
+        if _version_of(connection, path, SCHEMA_VERSION) == 0:
+            raise DatabaseError(f"database {path} has schema version 0; this program knows {SCHEMA_VERSION}")
+        connection.execute("PRAGMA foreign_keys = ON")
         connection.row_factory = sqlite3.Row
     except BaseException:
         connection.close()

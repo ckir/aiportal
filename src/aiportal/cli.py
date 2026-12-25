@@ -13,7 +13,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from aiportal.db import DatabaseError, open_db, open_db_readonly, to_db
+from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_readonly, to_db
 from aiportal.gateway import GatewayClient, GatewayUnreachable
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
@@ -170,6 +170,16 @@ def _newsroom_run() -> int:
     return 0
 
 
+def _db_upgrade() -> int:
+    settings = load_settings()
+    try:
+        open_db(settings.db_file).close()  # the upgrade is one transaction: no lock file is needed
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    print(f"database {settings.db_file} is at schema version {SCHEMA_VERSION}")
+    return 0
+
+
 def _counts(values: list[str]) -> str:
     return ", ".join(f"{value}={number}" for value, number in sorted(Counter(values).items())) or "none"
 
@@ -300,6 +310,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("poll-report", help="summarise what the availability poll has recorded")
     commands.add_parser("newsroom-run", help="run one firing of the newsroom")
     commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
+    commands.add_parser("db-upgrade", help="move the database to this program's schema version")
     args = parser.parse_args(argv)
     try:
         if args.command == "poll-once":
@@ -310,6 +321,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _newsroom_run()
         if args.command == "newsroom-status":
             return _newsroom_status()
+        if args.command == "db-upgrade":
+            return _db_upgrade()
         settings = load_settings()
         roster = load_roster(settings.roster_file)
         if args.command == "models":

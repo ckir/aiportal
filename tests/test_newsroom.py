@@ -848,25 +848,6 @@ def test_two_entries_of_different_families_publish(newsroom, g):
     assert settle(newsroom, result["edition"]) == "published"
 
 
-def test_two_entries_of_one_family_are_not_published(newsroom, g):
-    first, second = started(newsroom, g)
-    edition_id = one(newsroom, "SELECT id FROM edition")["id"]
-    # Made by hand: a standby is never of a live family, so `commission` cannot reach this.
-    newsroom.db.execute("UPDATE assignment SET family = 'GLM', state = 'delivered'")
-    for assignment_id, editor_id in zip((first, second), WRITERS):
-        newsroom.db.execute(
-            "INSERT INTO entry (matchup_id, assignment_id, editor_id, family, text, routed_via, created_at)"
-            " VALUES (?, ?, ?, 'GLM', 'text', 'host/up', ?)",
-            (matchup(newsroom)["id"], assignment_id, editor_id, to_db(START)),
-        )
-    assert settle(newsroom, edition_id) == "open"
-    assert (matchup(newsroom)["state"], matchup(newsroom)["published_at"]) == ("open", None)
-    past_deadline(newsroom)
-    assert settle(newsroom, edition_id) == "returned"
-    assert (matchup(newsroom)["state"], matchup(newsroom)["published_at"]) == ("returned", None)
-    assert len(rows(newsroom, "SELECT * FROM entry")) == 2
-
-
 def test_a_pending_slot_keeps_a_matchup_with_two_entries_open(newsroom, g):
     first, second, third = started(newsroom, g, *WRITERS[:3])
     all_answer(g, *WRITERS[:2])
@@ -1179,21 +1160,16 @@ def test_fixture_invariants_catch_a_bad_database(newsroom):
     matchup_id = add_matchup(newsroom, newsroom.prompts[0].id, "returned")
     newsroom.db.execute("UPDATE matchup SET state = 'published', published_at = ?", (to_db(START),))
     newsroom.db.execute("UPDATE edition SET closed_at = ?", (to_db(START),))
-    for slot, editor_id in enumerate(WRITERS[:2], 1):
-        assignment_id = newsroom.db.execute(
-            "INSERT INTO assignment (matchup_id, slot, editor_id, family, state)"
-            " VALUES (?, ?, ?, 'GLM', 'delivered')",
-            (matchup_id, slot, editor_id),
-        ).lastrowid
-        newsroom.db.execute(
-            "INSERT INTO entry (matchup_id, assignment_id, editor_id, family, text, routed_via, created_at)"
-            " VALUES (?, ?, ?, 'GLM', 'text', 'host/up', ?)",
-            (matchup_id, assignment_id, editor_id, to_db(START)),
-        )
-    with pytest.raises(AssertionError, match="two of one family"):
+    assignment_id = add_assignment(newsroom, matchup_id, 1, WRITERS[0], "delivered")
+    newsroom.db.execute(
+        "INSERT INTO entry (matchup_id, assignment_id, editor_id, family, text, routed_via, created_at)"
+        " VALUES (?, ?, ?, 'GLM', 'text', 'host/up', ?)",
+        (matchup_id, assignment_id, WRITERS[0], to_db(START)),
+    )
+    with pytest.raises(AssertionError, match="fewer than two entries"):
         check_invariants(newsroom.db)
     # Mended, so that the fixture's own check passes.
-    newsroom.db.execute("UPDATE entry SET family = editor_id")
+    newsroom.db.execute("UPDATE matchup SET state = 'returned'")
 
 
 def test_closed_gateway_stops_the_loop_without_spending_the_cap(newsroom, g):

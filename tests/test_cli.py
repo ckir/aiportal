@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import FROZEN_ENV, KEY
+from test_db import version_1_file
 
 from aiportal import cli
 from aiportal.db import open_db, to_db
@@ -476,11 +477,25 @@ def test_newsroom_run_refuses_a_database_of_another_version(newsroom_cli, tmp_pa
     path = tmp_path / "data" / "aiportal.db"
     path.parent.mkdir()
     with closing(sqlite3.connect(path)) as db:
-        db.execute("PRAGMA user_version = 2")
+        db.execute("PRAGMA user_version = 3")
 
     assert cli.main(["newsroom-run"]) == 1
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"database {path} has schema version 2; this program knows 1\n"
+    assert captured.err == f"database {path} has schema version 3; this program knows 2\n"
     assert newsroom_cli.requests == []
+
+
+def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "old.db"
+    version_1_file(path)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    assert cli.main(["db-upgrade"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == f"database {path} is at schema version 2\n"
+    assert captured.err == ""
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2

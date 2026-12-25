@@ -69,9 +69,6 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   as a call that reached it.
 - [ ] `load_roster` accepts a whitespace-only `id` or `upstream_ids` entry (`_is_text` in
   `src/aiportal/roster.py` rejects only the empty string).
-- [ ] First open of a brand-new database file can fail at once with "database is locked" when
-  another connection is creating it (`open_db`, the `journal_mode = WAL` pragma is not retried).
-  The run lock makes the newsroom the only writer today; settle it in plan F, which adds a second.
 - [ ] An editor-in-chief call that crosses local midnight dates the edition the next day
   (`start_edition` reads the day after the call; `run_once` checks it before).
 - [ ] `complete()` failing to open its call log after the attempt row is committed leaves one
@@ -85,8 +82,6 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   programming error (an integrity or SQL error) shows no traceback.
 - [ ] Without a usable key, `newsroom-status` leaves out its two gateway lines rather than
   printing "not asked".
-- [ ] `entry` has no database-level unique `(matchup_id, family)`; the rule is kept by `settle`'s
-  count and by standby exclusion. Decide in plan F whether the schema should say it too.
 - [ ] `_firing_notes` in `src/aiportal/newsroom.py` is a module-level list used to report a
   firing's last note; correct under the run lock, awkward.
 - [ ] The fixture's consistency checks in `tests/test_newsroom.py` are themselves tested for one
