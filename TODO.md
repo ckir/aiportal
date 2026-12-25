@@ -73,17 +73,12 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   (`start_edition` reads the day after the call; `run_once` checks it before).
 - [ ] `complete()` failing to open its call log after the attempt row is committed leaves one
   counted call and an attempt the next firing closes as interrupted.
-- [ ] `tests/test_newsroom.py` and `tests/test_cli.py` load the shipped `config/newsroom.toml` and
-  `config/prompts.toml`, and some tests assert shipped values (three-hour deadline, 24-hour vote,
-  six prompts, `calls=5/16`). An owner's edit to a shipped value can turn the suite red.
 - [ ] `tests/test_db.py::test_second_note_of_a_kind_on_a_day_updates_the_first` runs its own copy
   of an older upsert; the real writer is tested in `tests/test_newsroom.py`.
 - [ ] `main` turns every `sqlite3.DatabaseError` from the newsroom commands into one line, so a
   programming error (an integrity or SQL error) shows no traceback.
 - [ ] Without a usable key, `newsroom-status` leaves out its two gateway lines rather than
   printing "not asked".
-- [ ] `_firing_notes` in `src/aiportal/newsroom.py` is a module-level list used to report a
-  firing's last note; correct under the run lock, awkward.
 - [ ] The fixture's consistency checks in `tests/test_newsroom.py` are themselves tested for one
   of six checks.
 - [ ] The naming check: all-capitals `GEMMA` and `MISTRAL` are not matched (they are ordinary
@@ -144,3 +139,14 @@ Tools:
 
 - [ ] The `rtk` output filter prints `Pytest: No tests collected` for
   `uv run pytest -q --collect-only`; `rtk bypass` of the same command lists the tests.
+
+Stale statements found while preparing plan N2:
+
+- [ ] The design (`docs/superpowers/specs/2026-12-22-aiportal-design.md`, sections 6.6 and 9)
+  still speaks of nine roster models and says the roster is not yet changed; it was re-picked on
+  2026-12-25 and has seven.
+- [ ] The header of `config/roster.toml` says each model comes through a different provider;
+  three of the seven are served only by OVH through one key, as the file says further down.
+- [ ] `config/trial_sources.toml` calls the planted "212 members of the research staff" false by
+  omission; the saved source says 94 researchers answered, so that plant is contradicted, not
+  omitted. S0's result for that source measures a contradicted figure.
