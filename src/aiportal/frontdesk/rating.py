@@ -24,10 +24,9 @@ def fit(wins: Mapping[tuple[str, str], int], prior: float) -> dict[str, float]:
     theta = dict.fromkeys(ids, 0.0)
     for _ in range(100):
         gradient, matrix = _derivatives(ids, wins, prior, theta)
-        steepest = max(map(abs, gradient), default=0.0)
-        if steepest < 1e-9:
+        if all(abs(slope) < 1e-9 for slope in gradient):
             break
-        theta = _line_search(ids, wins, prior, theta, _solve(matrix, gradient), steepest)
+        theta = _line_search(ids, wins, prior, theta, _solve(matrix, gradient))
     return theta
 
 
@@ -35,7 +34,6 @@ def _derivatives(
     ids: Sequence[str], wins: Mapping[tuple[str, str], int], prior: float, theta: Mapping[str, float]
 ) -> tuple[list[float], list[list[float]]]:
     """The objective's gradient and the negative of its matrix of second derivatives, in `ids` order."""
-    gradient = [-prior * theta[a] for a in ids]
     matrix = [[0.0] * len(ids) for _ in ids]
     for i, a in enumerate(ids):
         matrix[i][i] = prior
@@ -43,12 +41,34 @@ def _derivatives(
             games = wins.get((a, b), 0) + wins.get((b, a), 0)
             if a == b or games == 0:
                 continue
-            expected = 1 / (1 + math.exp(theta[b] - theta[a]))
-            gradient[i] += wins.get((a, b), 0) - games * expected
+            expected = _sigmoid(theta[a] - theta[b])
             curvature = games * expected * (1 - expected)
             matrix[i][i] += curvature
             matrix[i][j] = -curvature
-    return gradient, matrix
+    return _gradient(ids, wins, prior, theta), matrix
+
+
+def _gradient(
+    ids: Sequence[str], wins: Mapping[tuple[str, str], int], prior: float, theta: Mapping[str, float]
+) -> list[float]:
+    gradient = [-prior * theta[a] for a in ids]
+    for i, a in enumerate(ids):
+        for b in ids:
+            won, lost = wins.get((a, b), 0), wins.get((b, a), 0)
+            if a == b or won + lost == 0:
+                continue
+            expected = _sigmoid(theta[a] - theta[b])
+            # Not `won - (won + lost) * expected`: that subtracts two large, nearly equal numbers.
+            gradient[i] += won * (1 - expected) - lost * expected
+    return gradient
+
+
+def _sigmoid(difference: float) -> float:
+    # Each branch keeps the argument of `exp` at or below zero, so it cannot overflow.
+    if difference >= 0:
+        return 1 / (1 + math.exp(-difference))
+    odds = math.exp(difference)
+    return odds / (1 + odds)
 
 
 def _solve(matrix: Sequence[Sequence[float]], vector: Sequence[float]) -> list[float]:
@@ -73,18 +93,18 @@ def _line_search(
     prior: float,
     theta: Mapping[str, float],
     direction: Sequence[float],
-    steepest: float,
 ) -> dict[str, float]:
-    """`theta` moved along `direction`, the step halved until the objective is not lower or the
-    largest slope is below `steepest`, the one at `theta`."""
+    """`theta` moved along `direction`, the step halved until the objective is not lower or still
+    rises along `direction` at the new point."""
     before = _objective(wins, prior, theta)
     scale = 1.0
     while True:
         trial = {editor: theta[editor] + scale * step for editor, step in zip(ids, direction)}
         if scale < 1e-12 or _objective(wins, prior, trial) >= before:
             return trial
-        # Near the maximum a good step gains less than the objective's rounding error.
-        if max(map(abs, _derivatives(ids, wins, prior, trial)[0])) < steepest:
+        # Near the maximum a good step gains less than the objective's rounding error. The
+        # objective is concave, so a slope still upward here means the step did not lower it.
+        if sum(slope * step for slope, step in zip(_gradient(ids, wins, prior, trial), direction)) >= 0:
             return trial
         scale /= 2
 

@@ -87,13 +87,13 @@ def simulated_wins(ids, *, seed, matchups):
     return wins
 
 
-def assert_at_optimum(wins, theta):
+def assert_at_optimum(wins, theta, *, prior=1.0, limit=1e-8):
     for a in theta:
-        gradient = -1.0 * theta[a]
+        gradient = -prior * theta[a]
         for b in theta:
             games = wins.get((a, b), 0) + wins.get((b, a), 0)
             gradient += wins.get((a, b), 0) - games / (1 + math.exp(theta[b] - theta[a]))
-        assert abs(gradient) < 1e-8, (a, gradient)
+        assert abs(gradient) < limit, (a, gradient)
 
 
 def test_the_fit_reaches_the_optimum_with_many_votes():
@@ -146,3 +146,33 @@ def test_the_fit_stops_well_before_its_round_limit(monkeypatch):
     monkeypatch.setattr(rating, "_derivatives", counted)
     fit(wins, 1.0)
     assert len(calls) < 40
+
+
+def chain(models, big, z_wins, z_losses):
+    """Each model beat the next `big` times; "z" beat the first and lost to the last."""
+    ids = [f"m{i:02d}" for i in range(models)]
+    wins = {(ids[i], ids[i + 1]): big for i in range(models - 1)}
+    wins["z", ids[0]] = z_wins
+    wins[ids[-1], "z"] = z_losses
+    return wins
+
+
+def test_a_long_chain_reaches_the_optimum():
+    wins = chain(40, 1000, 50, 5)
+    assert_at_optimum(wins, fit(wins, 1.0))
+    wins = chain(30, 30, 3, 1)
+    assert_at_optimum(wins, fit(wins, 0.1), prior=0.1)
+
+
+def test_the_fit_never_raises_on_a_small_prior():
+    wins = chain(20, 10**4, 20, 2)
+    theta = fit(wins, 0.01)
+    assert all(map(math.isfinite, theta.values()))
+    assert_at_optimum(wins, theta, prior=0.01)
+
+
+def test_a_million_votes_stay_finite():
+    wins = {("a", f"s{i:02d}"): 10**6 for i in range(59)}
+    theta = fit(wins, 1.0)
+    assert all(map(math.isfinite, theta.values()))
+    assert_at_optimum(wins, theta, limit=1e-6)
