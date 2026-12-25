@@ -48,6 +48,7 @@ def environment(folder: Path, socket_path: Path, frontdesk: str | None = None) -
         "HOME": str(folder / "home"),
         "XDG_RUNTIME_DIR": str(folder / "run"),
         "PYTHONPATH": str(folder),
+        "PYTHONDONTWRITEBYTECODE": "1",  # no `__pycache__` beside gunicorn's settings in the repository
         **FROZEN_ENV,
         "AIPORTAL_SETTINGS_FILE": str(folder / "settings.toml"),
         "AIPORTAL_DB_FILE": str(folder / "a.db"),

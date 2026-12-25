@@ -159,7 +159,8 @@ def test_the_folder_holds_the_ten_files_and_nothing_else():
 def test_each_template_holds_only_plain_bytes(name):
     # A backslash joins lines, in Caddy even from inside a comment, and a byte that ends a line for
     # Python but not for the program reading the file would hide what follows from the tests below.
-    allowed = {ord("\t"), ord("\n"), *range(0x20, 0x7F)} - {ord("\\")}
+    # Caddy puts a variable's value in place of `{$NAME}` before it removes comments, across lines.
+    allowed = {ord("\t"), ord("\n"), *range(0x20, 0x7F)} - {ord("\\"), ord("$")}
     content = (_PUBLIC / name).read_bytes()  # as text, a carriage return would read as a line feed
     assert [(at, bytes([byte])) for at, byte in enumerate(content) if byte not in allowed] == []
 
