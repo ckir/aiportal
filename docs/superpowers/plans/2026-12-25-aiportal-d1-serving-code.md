@@ -1017,7 +1017,10 @@ What each file fixes (design 5.8, 6.1, 6.2, 6.4). Paths: `/opt/aiportal` (checko
   `AIPORTAL_FRONTDESK_FILE`, `AIPORTAL_COOKIE_SECRET_FILE`. `settings-owner.toml`:
   `AIPORTAL_DB_FILE` only.
 - `Caddyfile.site`: the three site blocks of design 6.4 as a proposal D2 measures and may
-  change, each line that is unmeasured carrying a `# to measure in D2` comment: the https block
+  change; the head of the file says that nothing in it is measured yet, and no line repeats it: the https block
+  with `request_header -Incremental` (with `request_buffers` set, Caddy v2.11.9 refuses a request that has a body
+  and `Incremental: ?1` with 501, `modules/caddyhttp/reverseproxy/reverseproxy.go:828` and `:1937`, and logs it
+  with the reader's address, `modules/caddyhttp/server.go:780`: any reader could cause that),
   with `reverse_proxy unix//run/aiportal/frontdesk.sock`, `request_buffers 32k`, `header_up
   X-Aiportal-Client-Address {remote_host}`, a keep-alive to the socket shorter than gunicorn's 5
   seconds (so that Caddy does not reuse a connection gunicorn is closing), the `Strict-Transport-Security` header
@@ -1032,10 +1035,11 @@ What each file fixes (design 5.8, 6.1, 6.2, 6.4). Paths: `/opt/aiportal` (checko
   differs from `config/frontdesk.toml` in exactly the three keys above; both settings files load
   through `load_settings({"AIPORTAL_SETTINGS_FILE": ...})`; `gunicorn.conf.py` compiles and,
   executed with `LISTEN_FDS=1` and `LISTEN_PID` set to the test's own process id, defines no
-  `bind` and the values of decision 4; the unit files, read as text, contain each directive listed above exactly once and
-  the fixed paths; no file under `ops/public/` contains `@` followed by capitals and `@` other
+  `bind` and the values of decision 4; the unit files, read as text, hold in each section exactly the expected
+  directives, in order, and nothing else, and no line ends in a backslash; no file under `ops/public/` contains `@` followed by capitals and `@` other
   than `@OWNER@`; no unit has a line starting `ExecReload` or `Environment`; in `Caddyfile.site`, comments
-  removed, no line's first word is `log` and `trusted_proxies` does not occur. And in
+  removed, the lines equal the expected ones; its socket is the socket unit's, and its header the one
+  `frontdesk.toml` names. And in
   `tests/test_db.py`: `test_companion_files_take_the_database_files_mode`: under `os.umask(0o077)`
   (restored in a `finally`), a database made by `open_db`, chmod 660, companions removed, opened
   again and written: the `-wal` and `-shm` files are mode 660.
