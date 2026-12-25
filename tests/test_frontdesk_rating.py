@@ -56,3 +56,15 @@ def test_a_model_only_in_unqualified_matchups_is_listed_last_with_zeros():
     last = table[-1]
     assert [s.editor_id for s in table] == ["a", "b", "c"]
     assert (last.rating, last.matchups, last.won, last.pair_wins, last.pair_losses) == (None, 0, 0, 0, 0)
+
+
+def test_a_result_with_one_entry_counts_for_nothing():
+    table = standings([{"a": 9}], min_votes=1, min_matchups=1, prior=1.0)
+    assert [(s.editor_id, s.rating, s.matchups, s.won, s.pair_wins, s.pair_losses) for s in table] == [
+        ("a", None, 0, 0, 0, 0)]
+    table = standings([{"a": 5, "b": 0}, {"a": 9}], min_votes=1, min_matchups=1, prior=1.0)
+    assert [(s.editor_id, s.rating, s.matchups) for s in table] == [("a", 1642, 1), ("b", 1358, 1)]
+
+
+def test_an_empty_result_is_ignored():
+    assert standings([{}], min_votes=1, min_matchups=1, prior=1.0) == []

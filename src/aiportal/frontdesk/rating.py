@@ -40,7 +40,8 @@ def fit(wins: Mapping[tuple[str, str], int], prior: float) -> dict[str, float]:
 
 
 def standings(results: Sequence[Result], *, min_votes: int, min_matchups: int, prior: float) -> list[Standing]:
-    qualifying = [result for result in results if sum(result.values()) >= min_votes]
+    # One entry alone makes no pair, so the fit would have no figure for its model.
+    qualifying = [result for result in results if len(result) >= 2 and sum(result.values()) >= min_votes]
     wins = _pairwise_wins(qualifying)
     theta = fit(wins, prior)
     editors = {editor for result in results for editor in result}
