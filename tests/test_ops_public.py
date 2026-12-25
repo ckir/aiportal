@@ -144,6 +144,26 @@ _UNITS = {
 }
 
 
+# What is installed and read by another program; gunicorn's settings are Python, the README is for people.
+_TEMPLATES = [*_UNITS, "frontdesk.toml", "settings-web.toml", "settings-owner.toml", "Caddyfile.site"]
+
+
+def test_the_folder_holds_the_ten_files_and_nothing_else():
+    # A unit or a drop-in folder added here would be installed with the rest, and no other test reads it.
+    found = {path.relative_to(_PUBLIC).as_posix() for path in _PUBLIC.rglob("*")
+             if "__pycache__" not in path.parts}
+    assert found == {*_TEMPLATES, "gunicorn.conf.py", "README.md"}
+
+
+@pytest.mark.parametrize("name", _TEMPLATES)
+def test_each_template_holds_only_plain_bytes(name):
+    # A backslash joins lines, in Caddy even from inside a comment, and a byte that ends a line for
+    # Python but not for the program reading the file would hide what follows from the tests below.
+    allowed = {ord("\t"), ord("\n"), *range(0x20, 0x7F)} - {ord("\\")}
+    content = (_PUBLIC / name).read_bytes()  # as text, a carriage return would read as a line feed
+    assert [(at, bytes([byte])) for at, byte in enumerate(content) if byte not in allowed] == []
+
+
 def _lines(name: str) -> list[str]:
     return (_PUBLIC / name).read_text(encoding="utf-8").splitlines()
 
@@ -156,8 +176,6 @@ def _unit_lines(name: str) -> list[str]:
 @pytest.mark.parametrize("name", _UNITS)
 def test_each_unit_holds_exactly_the_expected_lines(name):
     assert _unit_lines(name) == _UNITS[name]
-    # A backslash joins the next line to this one, whatever that line looks like on its own.
-    assert [line for line in _lines(name) if line.rstrip().endswith("\\")] == []
 
 
 @pytest.mark.parametrize("name", _UNITS)
