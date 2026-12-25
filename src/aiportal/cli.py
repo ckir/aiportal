@@ -3,6 +3,7 @@
 import argparse
 import fcntl
 import json
+import logging
 import os
 import sqlite3
 import subprocess
@@ -197,8 +198,13 @@ class SilentRequestHandler(WSGIRequestHandler):
     def handle(self) -> None:
         try:
             super().handle()
-        except Exception:
-            pass  # one let through is printed by the server, under the reader's address
+        except Exception as error:
+            # Not let through: the server would print it under the reader's address. No traceback, and
+            # nothing that could break the line, for the text may quote what the reader sent.
+            text = "".join(filter(str.isprintable, str(error)))
+            logging.getLogger("aiportal.frontdesk").error(
+                "request failed outside the application: %s: %s", type(error).__name__, text
+            )
 
 
 def _frontdesk() -> int:

@@ -624,3 +624,5 @@ def test_the_server_logs_no_address(frontdesk_files, roster, tmp_path, capsys, c
     assert b" 200 OK" in ordinary and b" 200 OK" in after
     logged = capsys.readouterr().err + caplog.text
     assert "127.0.0.1" not in logged and "code 505" not in logged
+    failures = [(r.levelname, r.getMessage(), r.exc_info) for r in caplog.records if r.name == "aiportal.frontdesk"]
+    assert failures == [("ERROR", "request failed outside the application: ValueError: Invalid IPv6 URL", None)]
