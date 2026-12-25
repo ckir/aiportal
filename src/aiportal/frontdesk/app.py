@@ -40,6 +40,7 @@ _WENT_WRONG = "Something went wrong on our side. Please try again later."
 _HTTP_MESSAGES = {
     404: _NOT_FOUND,
     405: "This address does not take that kind of request.",
+    411: "This request did not say how long it is.",
     413: "That request was too large.",
     500: _WENT_WRONG,
 }
@@ -174,6 +175,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if "db" in g:
             g.pop("db").close()
 
+    @app.before_request
+    def require_length() -> None:
+        # A body of unstated length is cut at MAX_CONTENT_LENGTH, not refused, and what is left
+        # of it can still be a whole vote.
+        if request.method == "POST" and request.content_length is None:
+            abort(411)
+
     @app.after_request
     def add_headers(response):
         response.headers.update(_HEADERS)
@@ -181,7 +189,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
 
     def log_failure(error: Exception) -> None:
         # Never the address or the cookie.
-        app.logger.error("%s %s: %s", request.method, request.path, error)
+        app.logger.error("%s %s: %s: %s", request.method, request.path, type(error).__name__, error)
 
     def posted_matchup() -> int | None:
         """The matchup a refused vote links back to."""

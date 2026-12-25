@@ -1,4 +1,5 @@
 import base64
+import io
 import json
 import logging
 import re
@@ -429,7 +430,7 @@ def test_a_vote_when_the_database_is_gone_tells_the_reader(app, db, caplog):
     assert_refused(react(reader, m, token, "1"), 503, NOT_SAVED, m)
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
-    assert "POST /matchup/1/react" in message and "does not exist" in message
+    assert "POST /matchup/1/react: DatabaseError: " in message and "does not exist" in message
     assert ADDRESS not in message
 
 
@@ -545,7 +546,7 @@ def test_a_page_that_cannot_be_read_is_logged_without_the_address(app, db, caplo
     remove_database(db)
     assert browser().get(f"/matchup/{m}").status_code == 503
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
-    assert f"GET /matchup/{m}" in record.getMessage() and ADDRESS not in record.getMessage()
+    assert f"GET /matchup/{m}: DatabaseError: " in record.getMessage() and ADDRESS not in record.getMessage()
 
 
 def assert_error_page(response, status, message):
@@ -571,6 +572,25 @@ def test_a_request_that_is_too_large_is_refused_and_writes_nothing(app, db):
     assert reactions(db) == []
 
 
+@pytest.mark.parametrize("headers", [{}, {"Transfer-Encoding": "chunked"}], ids=["unstated", "chunked"])
+@pytest.mark.parametrize("padding", [0, 200_000])
+def test_a_vote_that_does_not_state_its_length_is_refused(app, db, headers, padding):
+    m = add_matchup(db)
+    token, _ = form(browser().get(f"/matchup/{m}"))
+    body = f"token={token}&choice=1&padding={'x' * padding}".encode()
+    # As a real server hands over a chunked body: the stream ends by itself.
+    response = browser().post(
+        f"/matchup/{m}/react",
+        input_stream=io.BytesIO(body),
+        content_type="application/x-www-form-urlencoded",
+        headers=headers,
+        environ_overrides={"wsgi.input_terminated": True, "CONTENT_LENGTH": None},  # else the client states one
+    )
+    assert_error_page(response, 411, "This request did not say how long it is.")
+    assert f'href="/matchup/{m}"' in text_of(response)
+    assert reactions(db) == []
+
+
 def test_another_http_error_is_named_on_the_site_s_own_page(app, db):
     response = browser().get("/static/site.css", headers={"Range": "bytes=999999-"})
     assert_error_page(response, 416, "Requested Range Not Satisfiable")
@@ -588,7 +608,7 @@ def test_an_unexpected_error_is_a_plain_page_and_is_logged(app, db, monkeypatch,
     assert "something odd" not in text_of(response)
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
-    assert f"GET /matchup/{m}" in message and "something odd" in message and ADDRESS not in message
+    assert f"GET /matchup/{m}: RuntimeError: something odd" in message and ADDRESS not in message
 
 
 @pytest.mark.parametrize("name", ["open_db_frontdesk", "load_matchup"])
@@ -605,7 +625,8 @@ def test_a_file_system_error_at_the_database_is_a_503(app, db, monkeypatch, capl
                       "The site cannot read its records right now. Please try again later.")
     assert_refused(react(reader, m, token, "1"), 503, NOT_SAVED, m)
     errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
-    assert len(errors) == 2 and all("Permission denied" in line and ADDRESS not in line for line in errors)
+    assert len(errors) == 2
+    assert all("PermissionError: [Errno 13] Permission denied" in line and ADDRESS not in line for line in errors)
     assert reactions(db) == []
 
 
