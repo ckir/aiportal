@@ -221,3 +221,23 @@ def test_a_secret_file_that_cannot_be_read_is_not_replaced(tmp_path):
     path.chmod(0o600)
     assert path.read_bytes() == b"s" * 64
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(("before", "naming"), [(None, "link"), ("", "replace")])
+def test_a_new_secret_is_on_disk_before_it_has_its_name(tmp_path, monkeypatch, before, naming):
+    path = tmp_path / "cookie.secret"
+    if before is not None:
+        path.write_text(before)
+        path.chmod(0o600)
+    done = []
+
+    def recorded(name, real):
+        def call(*args, **kwargs):
+            done.append((name, os.fstat(args[0]).st_size > 0 if name == "fsync" else None))
+            return real(*args, **kwargs)
+        return call
+
+    for name in ("fsync", "link", "replace"):
+        monkeypatch.setattr(os, name, recorded(name, getattr(os, name)))
+    load_or_create_secret(path)
+    assert done == [("fsync", True), (naming, None)]

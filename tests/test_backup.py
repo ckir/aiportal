@@ -291,7 +291,8 @@ def test_refusals(source, folder, tmp_path):
 def test_what_a_killed_run_left_is_removed(source, folder):
     folder.mkdir()
     folder.chmod(0o700)
-    (folder / (name_at(NOW - timedelta(days=1)) + ".partial")).write_text("half a copy")
+    for companion in ("", "-journal", "-wal", "-shm"):
+        (folder / (name_at(NOW - timedelta(days=1)) + ".partial" + companion)).write_text("half a copy")
 
     path = backup.run(source, folder, NOW)
 

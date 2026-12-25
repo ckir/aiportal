@@ -64,3 +64,14 @@ def test_the_command_writes_nothing(folder, capsys):
     before = names()
     assert cli.main(["readers"]) == 0
     assert names() == before
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_no_database_yet(tmp_path, monkeypatch, capsys, empty):
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "a.db"))
+    monkeypatch.setenv("AIPORTAL_DATA_DIR", str(tmp_path / "data"))
+    if empty:
+        (tmp_path / "a.db").touch()
+    assert cli.main(["readers"]) == 0
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("no newsroom data yet\n", "")

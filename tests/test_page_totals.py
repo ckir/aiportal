@@ -94,9 +94,10 @@ def test_flush_writes_only_what_is_new(path):
     '{"2026-12-25": {"home": true}}',
     '{"2026-12-25": {"home": 1.5}}',
 ])
-def test_a_file_of_the_wrong_shape_is_moved_aside(path, text):
+def test_a_file_of_the_wrong_shape_is_moved_aside(path, text, caplog):
     path.write_text(text, encoding="utf-8")
     totals = PageTotals(path, Clock())
+    assert [record.getMessage() for record in caplog.records] == [f"{path}: TotalsError"]
     assert names(path) == [ASIDE] and path.with_name(ASIDE).read_bytes() == text.encode()
     assert totals.snapshot() == {}
     totals.count("home")
@@ -209,8 +210,9 @@ def test_a_reader_never_sees_half_a_file(path):
     assert read_totals(path) == {DAY: {"home": 2000}}
 
 
-def test_the_file_is_mode_640(path):
-    old = os.umask(0o007)
+@pytest.mark.parametrize("umask", [0o007, 0o077])
+def test_the_file_is_mode_640(path, umask):
+    old = os.umask(umask)
     try:
         totals = PageTotals(path, Clock())
         totals.count("home")
