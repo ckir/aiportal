@@ -175,7 +175,8 @@ In `_SCHEMA` the two `ALTER`s become columns of the `CREATE TABLE` statements. `
 
   | Setting | Shipped | Bounds |
   |---|---|---|
-  | `news_stories` | 2 | 0 to 6 |
+  | `news_stories` | 2 | 1 to 6 |
+  | `news_gather_seconds` | 120 | 10 to 600 |
   | `news_max_age_days` | 3 | 1 to 30 |
   | `news_min_chars` | 3000 | 500 to 20000 |
   | `news_material_chars` | 12000 | 2000 to 40000, not below `news_min_chars` |
@@ -189,7 +190,7 @@ In `_SCHEMA` the two `ALTER`s become columns of the `CREATE TABLE` statements. `
   | `news_writers_per_story` | 2 | 1 to 4 |
   | `news_checkers_per_article` | 2 | 1 to 4 |
 
-  `max_calls_per_edition` is shipped as 20 in `config/newsroom.toml`. `tests/data/newsroom.toml` gains the thirteen settings at the shipped values and keeps its `max_calls_per_edition`.
+  `max_calls_per_edition` is shipped as 20 in `config/newsroom.toml`. `read_settings` refuses any whole number below 1 (`src/aiportal/newsroom_config.py`, its loop over `int` fields), and the front desk's settings share it, so it is left as it is: news is turned off with an empty feed list, not with `news_stories = 0`. `tests/data/newsroom.toml` gains the fourteen settings at the shipped values and keeps its `max_calls_per_edition`.
 - `Editor` gains `writes_news: bool = False` and `checks_news: bool = False`; `load_roster` accepts them as optional booleans (anything else raises `RosterError` saying `<field> must be true or false`). `Roster.news_writers() -> tuple[Editor, ...]` and `Roster.news_checkers() -> tuple[Editor, ...]`, in roster order.
 - `config/roster.toml`: `writes_news = true` for `gpt-oss-120b`, `nemotron-3.5-super-vl`, `qwen3.6-27b`, `poolside-laguna-xs-2.1`; `checks_news = true` for `gpt-oss-120b`, `nemotron-3.5-super-vl`, `gemma-4-26b-a4b`, `qwen3.6-27b`; a comment naming `docs/measurements/2026-12-25-n2-roster-trial.md`. `tests/data/roster.toml`: `writes_news = true` on its first four editors and `checks_news = true` on its first three and its fifth, so that tests have a writer that cannot check and a checker that cannot write.
 - `config/feeds.toml` (and the same seven in `tests/data/feeds.toml`):
@@ -232,8 +233,8 @@ In `_SCHEMA` the two `ALTER`s become columns of the `CREATE TABLE` statements. `
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_news.py` — fails.
 - [ ] **Step 3: Implement** `news.py`.
 - [ ] **Step 4: Run** `uv run pytest -q` — all pass.
-- [ ] **Step 5: Write** `scripts/n2_checker_form_trial.py` on the pattern of `scripts/n2_roster_trial.py`: for each roster editor with `checks_news`, two calls with `check_messages` at `check_max_tokens` and `check_timeout_s` — the planted article of `scripts/n2_roster_trial.py` (its `embed`, `PLANT`, `CHECK_URL`, `CHECK_WRITER`, imported from that script) and the same article unplanted. Each record holds the attempt's fields, `readable` (`parse_news_verdict` is not None), `supported`, the claims, and `plant_quoted` (a quote contains `3.10`). Commit the script with the task.
-- [ ] **Step 6 (controller only, real gateway, 8 calls, `AIPORTAL_DATA_DIR` at scratch):** run it and record the result in `docs/measurements/2026-12-25-n2-checker-form.md`. **Gate:** if fewer than two checkers of different families return a readable verdict on both articles, name the planted sentence in a quote and pass the unplanted article, stop and take the result to the owner before Task 6: the quoted form or the list of checkers must change first. Otherwise set `checks_news` in `config/roster.toml` to exactly the editors that met all three, commit, and go on.
+- [ ] **Step 5: Write** `scripts/n2_checker_form_trial.py` on the pattern of `scripts/n2_roster_trial.py`. Two articles from the S0 records, both by `nemotron-3-ultra-550b` and both found sound by the trial's reader: the one about `https://huggingface.co/blog/tokenizers-v1-release` with the plant `The 1.0.0 packages require Python 3.10 or newer, ending support for older interpreters.` and the one about `https://www.anthropic.com/news/an-update-on-independent-evaluators` with the plant `The six evaluators are embedded for an initial term of twelve months.` (both false by omission; see `config/trial_sources.toml`). Each plant is put inside a paragraph with that script's `embed`. For each roster editor with `checks_news`, four calls with `check_messages` at `check_max_tokens` and `check_timeout_s`: each article planted and unplanted. Each record holds the attempt's fields, `readable` (`parse_news_verdict` is not None), `supported`, the claims, `plant_quoted` (some quote, with white space collapsed, contains the whole planted sentence) and `other_claims` (the number of claims whose quote does not overlap the planted sentence). Commit the script with the task.
+- [ ] **Step 6 (controller only, real gateway, 16 calls, `AIPORTAL_DATA_DIR` at scratch):** run it and record the result, with every claim's quote and reason in full, in `docs/measurements/2026-12-25-n2-checker-form.md`. A checker **passes** when all four of its answers are readable, both planted articles come back unsupported with `plant_quoted` true and `other_claims` 0, and both unplanted articles come back supported. The controller also reads every claim that is not the plant against the source and records whether the checker was right. **Gate:** if fewer than two checkers of different families pass, stop and take the result to the owner before Task 6: the quoted form or the list of checkers must change first. Otherwise set `checks_news` in `config/roster.toml` to exactly the editors that passed, commit, and go on. This is two articles, not a rate: the record says so.
 - [ ] **Step 7: Commit** `News prompts; measure the quoted verdict form`.
 
 ### Task 6: Gathering the stories of an edition
@@ -247,7 +248,7 @@ In `_SCHEMA` the two `ALTER`s become columns of the `CREATE TABLE` statements. `
 - Produces:
   - `@dataclass(frozen=True) class Candidate: feed_url: str; link: str; title: str; summary: str; published_at: datetime; material: str`.
   - `@dataclass(frozen=True) class Gathered: candidates: tuple[Candidate, ...]; failed_feeds: tuple[tuple[str, str], ...]; pages_fetched: int` — each failed feed is (feed URL, reason), the reason being a `FetchRefused.reason` or `not_a_feed`.
-  - `gather(feeds: Sequence[str], *, config: NewsroomConfig, now: datetime, seen_links: Collection[str], fetch_feed: Callable[..., Page] = fetch.fetch_feed, fetch_page: Callable[..., Page] = fetch.fetch_page) -> Gathered`.
+  - `gather(feeds: Sequence[str], *, config: NewsroomConfig, now: datetime, seen_links: Collection[str], monotonic: Callable[[], float] = time.monotonic, fetch_feed: Callable[..., Page] = fetch.fetch_feed, fetch_page: Callable[..., Page] = fetch.fetch_page) -> Gathered`.
 
 Rules, in order:
 1. Each feed is fetched with `allowed_hosts` holding only that feed's host. A feed that is refused or does not parse goes to `failed_feeds`; the others go on.
@@ -255,11 +256,12 @@ Rules, in order:
 3. Put all kept items together, newest first (ties: feed order, then feed position).
 4. Walk them. Skip an item whose feed already gave a candidate. Otherwise fetch its page (`allowed_hosts` = its host), extract the text; if the page is refused or the text is shorter than `news_min_chars`, go on to the next item. Otherwise it is a candidate, with `link` normalised and `material = cut_material(text, config.news_material_chars)`.
 5. Stop when `news_stories` candidates are found, `news_pages_per_edition` pages have been fetched, or the items are used up.
-6. `news_stories == 0` or an empty feed list: no fetch at all, an empty result.
+6. An empty feed list: no fetch at all, an empty result.
+7. Time: `gather` takes `monotonic: Callable[[], float] = time.monotonic`. Once `news_gather_seconds` have passed since it began, no further feed or page is fetched; what was found so far is returned, and the feeds not reached are listed in `failed_feeds` with the reason `out_of_time`.
 
 No exception from a feed or page leaves `gather`: `FetchRefused` and `FeedError` are caught per feed and per page.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_gather.py` with fake `fetch_feed`/`fetch_page` functions built from dictionaries (URL → document or `FetchRefused`): the two newest items of two different feeds become the candidates; a second newer item of the same feed is skipped while another feed has one; an item on another host, older than three days, dated two days ahead, or already in `seen_links` (given un-normalised in the feed) is never fetched; a page of 2,999 characters is passed over and the next item taken; a refused page is passed over; a refused feed and a feed that is HTML land in `failed_feeds` with their reasons and the other feed still yields; the page limit stops the walk (`pages_fetched` equals the limit); material longer than the limit is cut; with `news_stories = 0` neither fake is called; every fetch was made with `allowed_hosts` equal to the one host.
+- [ ] **Step 1: Write the failing tests** in `tests/test_gather.py` with fake `fetch_feed`/`fetch_page` functions built from dictionaries (URL → document or `FetchRefused`): the two newest items of two different feeds become the candidates; a second newer item of the same feed is skipped while another feed has one; an item on another host, older than three days, dated two days ahead, or already in `seen_links` (given un-normalised in the feed) is never fetched; a page of 2,999 characters is passed over and the next item taken; a refused page is passed over; a refused feed and a feed that is HTML land in `failed_feeds` with their reasons and the other feed still yields; the page limit stops the walk (`pages_fetched` equals the limit); material longer than the limit is cut; with an empty feed list neither fake is called; with a fake clock that jumps past `news_gather_seconds` after the first feed, the second feed is not fetched and is listed with `out_of_time`, and no page is fetched after the time is up; every fetch was made with `allowed_hosts` equal to the one host.
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_gather.py` — fails.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `uv run pytest -q` — all pass.
@@ -283,7 +285,7 @@ No exception from a feed or page leaves `gather`: `FetchRefused` and `FeedError`
 
 Behaviour:
 
-**Starting.** `_insert_edition` writes `news_state = 'pending'` when `newsroom.feeds` is not empty and `config.news_stories > 0`, else `'closed'`.
+**Starting.** `_insert_edition` writes `news_state = 'pending'` when `newsroom.feeds` is not empty, else `'closed'`.
 
 **`gather_news`** (only when `news_state = 'pending'`): reads `seen_links` (`SELECT link FROM story`), calls `newsroom.gather(newsroom.feeds, config=…, now=newsroom.clock(), seen_links=…)` outside any transaction, then in one transaction inserts a `story` row per candidate (`slot` 1, 2, …; `state = 'open'`; a candidate whose link is by now taken is left out) and sets `news_state = 'gathered'`, or `'closed'` when no story was inserted. Any other exception raised by `newsroom.gather` is caught here and nowhere else: `news_state` becomes `'closed'` and a note `news_failed` is written with the text `gathering failed: <the exception's type name>` (never its message, which may quote a page). Without this, a defect in gathering would stop the edition from ever closing and no later edition could start. Notes: `feed_failed` with the text `<n> of <m> feeds could not be read: <host> (<reason>), …` when any failed; `no_news` with `no story could be gathered` when none was inserted.
 
@@ -292,7 +294,7 @@ Behaviour:
 1. *An article in state `written` exists* → check it. The checkers that may be asked: `roster.news_checkers()` on duty (one `list_models` call per firing, reused; when the gateway cannot list, stop news work for this firing), not the article's author, not already asked for this article (an `attempt` with this `article_id`, purpose `check`, outcome not null and not `unreachable`), ranked by `_rank(…, purpose="check")`. If fewer than `news_checkers_per_article` have been asked and one may be: open an attempt (`purpose = 'check'`, `edition_id`, `story_id`, `article_id`), count the call, call `client.complete` with `check_messages` at `check_max_tokens`/`check_timeout_s`. Then:
    - answered, authorship of the checker holds, and `parse_news_verdict` gives a verdict: `supported` → article `supported`, story `ready`; unsupported → article `faulted`. Either way `checked_by`, `checked_at`, and `verdict` (JSON: `{"supported": bool, "claims": [{"quote": …, "reason": …}]}`) are stored, and the attempt is closed with `accepted = 1`.
    - anything else (unreadable, wrong author, refused, timeout, error): the attempt is closed with `accepted = 0` and codes `["unreadable"]` or `["wrong_author"]` where they apply; the article stays `written`.
-   - If `news_checkers_per_article` have been asked without a verdict, or nobody may be asked: nothing more can be done for this story now.
+   - If `news_checkers_per_article` have been asked without a verdict: the article becomes `unchecked` and the story `dropped` at once (its author is not faulted; no further writer is asked, since the fault lies with the checking). If fewer have been asked but nobody may be asked now: nothing more can be done for this story in this firing; it waits for a checker until the deadline.
 2. *No article is `written`* and fewer than `news_writers_per_story` writers have been asked for this story (attempts with this `story_id`, purpose `news`, outcome not null and not `unreachable`) → ask the next writer: `roster.news_writers()` on duty, not already asked for this story, ranked by `_rank(…, purpose="news")`. Open an attempt (`purpose = 'news'`, `edition_id`, `story_id`), count the call, call `client.complete` with `write_messages` at `news_max_tokens`/`news_timeout_s`. Answered with authorship holding and `check_article(text, finish_reason, [story link], min_words=news_min_words, max_words=news_max_words)` empty → insert the article as `written`, close the attempt `accepted = 1`. Otherwise close it `accepted = 0` with the codes (`["wrong_author"]` for authorship).
 3. *No article is `written`, and the writers are used up or nobody may be asked* → story `dropped` if the writers are used up; otherwise nothing more can be done now.
 
@@ -300,7 +302,7 @@ Every call first checks `calls_used >= max_calls_per_edition`: then note `cap_re
 
 **`settle_news`**: when `news_state = 'gathered'` and no story is `open` → `news_state = 'closed'`. When the edition's deadline has passed, whatever `news_state` is (`pending` included: nothing is gathered after the deadline, and `gather_news` does nothing then): every `open` story becomes `dropped`, every `written` article becomes `unchecked`, `news_state = 'closed'`, in one transaction.
 
-**The edition's end.** `settle` no longer writes `edition.closed_at`. `_work` becomes: the matchup part as today (returning nothing early: a matchup left `open` no longer skips what follows), then `gather_news`, `work_news`, `settle_news`, then `closed_at` is set when the matchup's state is not `open` and `news_state` is `closed` or NULL. `_work` still returns the matchup's state. `run_once`'s result gains `"stories"`: the number of `ready` stories of the edition, or None.
+**The edition's end.** `settle` no longer writes `edition.closed_at`. `_work` becomes: the matchup part as today (returning nothing early: a matchup left `open` no longer skips what follows), then `gather_news`, `work_news`, `settle_news`, then `closed_at` is set when the matchup's state is not `open` and `news_state` is `closed` or NULL. `_work` still returns the matchup's state. `run_once`'s result gains `"stories"`: the number of `ready` stories of the edition it worked, or None when it worked no edition.
 
 **Killed runs.** `close_interrupted` is unchanged: it closes the open attempt as `error` with `["interrupted"]`. Such an attempt counts as "asked" in rules 1 and 2 above.
 
@@ -308,7 +310,7 @@ Every call first checks `calls_used >= max_calls_per_edition`: then note `cap_re
   - `test_a_story_is_written_checked_and_ready`: one firing; story `ready`, article `supported` with `checked_by` a checker that is not the author, verdict stored, two attempts with `story_id` set, `calls_used` raised by 2, result `stories == 1`.
   - `test_the_author_never_checks_its_own_article` (only the author is an on-duty checker → the article stays `written`, no check attempt).
   - `test_a_faulted_article_goes_to_a_standby_writer_once` (first faulted with a real quote, second supported → `ready`; with both faulted → `dropped`, two `faulted` articles).
-  - `test_a_verdict_quoting_a_sentence_not_in_the_article_is_no_verdict` (attempt `accepted = 0`, codes `["unreadable"]`, a second checker is asked; after two, the article stays `written`).
+  - `test_a_verdict_quoting_a_sentence_not_in_the_article_is_no_verdict` (attempt `accepted = 0`, codes `["unreadable"]`, a second checker is asked; after two, the article is `unchecked`, the story `dropped`, and the edition closes in that firing when its matchup is settled).
   - `test_a_writer_that_fails_the_plain_checks_is_replaced` (300 words → codes `["too_short"]`; a foreign link → `["foreign_link"]`).
   - `test_a_refused_writer_is_not_asked_again_for_that_story`.
   - `test_wrong_authorship_of_a_writer_and_of_a_checker`.
@@ -339,9 +341,9 @@ Every call first checks `calls_used >= max_calls_per_edition`: then note `cap_re
 **Interfaces:**
 - `_newsroom_run` loads the feeds (`load_feeds(settings.feeds_file)`) and passes them to `Newsroom`; its printed line gains `stories=<n or none>` after `matchup=`. The line is printed from `run_once`'s result in order, so the key is inserted there after `matchup`; existing tests that assert the whole line (`edition=… matchup=… calls=… note=…`) are updated to hold `stories=`, and each is listed in the task report.
 - `_status_of_database` adds, after the `last edition:` line: `news in the last edition: none` when `news_state` is NULL or the edition has no story, else `news in the last edition: ready=<n> open=<n> dropped=<n>`; and after `check codes:` a line `last ready story: none` or `last ready story: <title, cut to 80 characters> by=<editor_id> checked_by=<editor_id> at=<checked_at>`.
-- `README.md`: the status table marks N2a; a short section "News" says what is gathered, from which file, that nothing is shown yet, and how to turn news off (`news_stories = 0` or an empty feed list). `TODO.md`: the entry "`extract_text` keeps paragraph text only… Decide in plan N2" is removed; a section "News (plan N2a): left open on purpose" lists decisions 7, 8 and 9 above and "the checker's catch rate on natural errors is unmeasured".
+- `README.md`: the status table marks N2a; a short section "News" says what is gathered, from which file, that nothing is shown yet, and how to turn news off (an empty feed list). `TODO.md`: the entry "`extract_text` keeps paragraph text only… Decide in plan N2" is removed; a section "News (plan N2a): left open on purpose" lists decisions 7, 8 and 9 above and "the checker's catch rate on natural errors is unmeasured".
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`: `newsroom-run` against the stand-in with `AIPORTAL_FEEDS_FILE` pointing at a file with `feeds = []` prints `stories=none` and makes no fetch; `newsroom-status` on a database holding one ready, one dropped story prints both new lines exactly; on a database with no story prints `news in the last edition: none` and `last ready story: none`; a bad feeds file makes `newsroom-run` exit 1 with the `ConfigError` text on standard error and no traceback.
+- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`: `newsroom-run` against the stand-in with `AIPORTAL_FEEDS_FILE` pointing at a file with `feeds = []` prints `stories=0` and makes no fetch; `newsroom-status` on a database holding one ready, one dropped story prints both new lines exactly; on a database with no story prints `news in the last edition: none` and `last ready story: none`; a bad feeds file makes `newsroom-run` exit 1 with the `ConfigError` text on standard error and no traceback.
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_cli.py` — fails.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `uv run pytest -q`, `uv run ruff check`, `uv run ruff format --check` — all pass.
@@ -373,4 +375,4 @@ Every call first checks `calls_used >= max_calls_per_edition`: then note `cap_re
 
 Findings a review round raised and set aside are listed here, one line each, with the reason.
 
-- None yet.
+- Round 1, the review peer: "refuse a DOCTYPE inside the parser, not by scanning the text". Set aside: the parser `xml.etree.ElementTree.XMLParser` exposes no handler to set (measured on this interpreter: `AttributeError: 'xml.etree.ElementTree.XMLParser' object has no attribute 'parser'`), and the scan runs on the decoded text that the parser is then given, where a declaration can only appear as the literal `<!DOCTYPE` or `<!ENTITY`. The cost is refusing a feed that merely mentions those strings.
