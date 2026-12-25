@@ -92,3 +92,15 @@ def test_interviews_of_a_model(db):
     add_interview(db, group_id="people", state="open")
     assert [line.id for line in interviews_of(db, "alpha-1")] == [second, first]
     assert interviews_of(db, "nobody") == []
+
+
+def test_newest_first_goes_by_date_not_by_id(db):
+    newer = add_interview(db)
+    older = add_interview(db, editor_id="beta-2", published_at=T0 - timedelta(days=7))
+    third = add_interview(db, editor_id="gamma-3", published_at=T0 - timedelta(days=3))
+    assert [line.id for line in list_interviews(db)] == [newer, third, older]
+    assert [line.id for line in load_interview(db, older).others] == [newer, third]
+    assert [answer.line.id for answer in answers_to(db, "q01")] == [newer, third, older]
+    first = add_interview(db, editor_id="delta-4", group_id="memory")
+    second = add_interview(db, editor_id="delta-4", group_id="truth", published_at=T0 - timedelta(days=1))
+    assert [line.id for line in interviews_of(db, "delta-4")] == [first, second]

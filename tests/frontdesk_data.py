@@ -1,4 +1,4 @@
-"""Matchups and votes written straight into a database, for the front desk's tests."""
+"""Matchups, votes and interviews written straight into a database, for the front desk's tests."""
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta

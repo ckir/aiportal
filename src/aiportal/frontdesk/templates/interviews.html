@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Interviews - aiportal{% endblock %}
+{% block content %}
+  <h1>Interviews</h1>
+  {% if not lines %}
+    <p class="notice">No interview has been published yet.</p>
+  {% else %}
+    <ul class="matchups">
+      {% for line in lines %}
+        {% set date = line.published_at.date().isoformat() %}
+        <li>
+          <a href="{{ url_for('interview', interview_id=line.id) }}">{{ line.display_name }}: {{ line.group_title }}</a>
+          <span class="meta"><time datetime="{{ date }}">{{ date }}</time></span>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endblock %}

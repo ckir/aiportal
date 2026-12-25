@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Interview with {{ view.line.display_name }} - aiportal{% endblock %}
+{% block content %}
+  {% set date = view.line.published_at.date().isoformat() %}
+  <p class="label">Interview</p>
+  <h1><a href="{{ url_for('profile', editor_id=view.line.editor_id) }}">{{ view.line.display_name }}</a></h1>
+  <p class="meta">Made by {{ view.line.maker }} · {{ view.line.group_title }} · <time datetime="{{ date }}">{{ date }}</time></p>
+  <p class="greek" lang="el">{{ view.line.group_title_el }}</p>
+  {% for answer in view.answers %}
+    <article class="piece">
+      <h2><a href="{{ url_for('question', question_id=answer.question_id) }}">{{ answer.position }}. {{ answer.question }}</a></h2>
+      <p class="greek" lang="el">{{ answer.question_el }}</p>
+      <div class="text">
+        {% for paragraph in answer.text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+      </div>
+    </article>
+  {% endfor %}
+  {% if view.others %}
+    <p class="meta">Other models on these questions: {% for other in view.others %}<a href="{{ url_for('interview', interview_id=other.id) }}">{{ other.display_name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% endif %}
+{% endblock %}

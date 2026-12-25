@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ newest.question }} - aiportal{% endblock %}
+{% block content %}
+  <p class="label">Question</p>
+  <h1>{{ newest.question }}</h1>
+  <p class="greek" lang="el">{{ newest.question_el }}</p>
+  {% for answer, reworded in answers %}
+    {% set date = answer.line.published_at.date().isoformat() %}
+    <article class="piece">
+      <h2><a href="{{ url_for('interview', interview_id=answer.line.id) }}">{{ answer.line.display_name }}</a></h2>
+      <p class="meta">{{ answer.line.group_title }} · <time datetime="{{ date }}">{{ date }}</time></p>
+      {% if reworded %}
+        <p class="meta">Asked as: {{ answer.question }}</p>
+        <p class="greek" lang="el">{{ answer.question_el }}</p>
+      {% endif %}
+      <div class="text">
+        {% for paragraph in answer.text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+      </div>
+    </article>
+  {% endfor %}
+{% endblock %}

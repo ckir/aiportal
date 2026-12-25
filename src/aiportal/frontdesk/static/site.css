@@ -119,3 +119,5 @@ dt { color: var(--muted); }
 dd { margin: 0; }
 
 .piece { margin: 1rem 0; }
+
+.greek { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.85rem; }

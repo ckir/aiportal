@@ -20,6 +20,11 @@ from aiportal.frontdesk import feed
 from aiportal.frontdesk.config import FrontDeskConfig
 from aiportal.frontdesk.feed import display_name
 from aiportal.frontdesk.identity import FormToken, Signer, new_reader_id, range_digest
+from aiportal.frontdesk.interview_store import (
+    answers_to,
+    list_interviews,
+    load_interview,
+)
 from aiportal.frontdesk.rating import Standing, standings
 from aiportal.frontdesk.server import printable
 from aiportal.frontdesk.store import (
@@ -301,6 +306,32 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @app.get("/about")
     def about():
         return _page("about.html", config=config)
+
+    @app.get("/interviews")
+    def interviews():
+        return _page("interviews.html", lines=list_interviews(database()))
+
+    @app.get("/interviews/<int:interview_id>")
+    def interview(interview_id: int):
+        if interview_id > _LARGEST_ID:
+            abort(404)
+        view = load_interview(database(), interview_id)
+        if view is None:
+            abort(404)
+        return _page("interview.html", view=view)
+
+    @app.get("/questions/<question_id>")
+    def question(question_id: str):
+        answers = answers_to(database(), question_id)
+        if not answers:
+            abort(404)
+        newest = answers[0]
+        wording = (newest.question, newest.question_el)
+        return _page(
+            "question.html",
+            newest=newest,
+            answers=[(answer, (answer.question, answer.question_el) != wording) for answer in answers],
+        )
 
     @app.get("/feed.xml")
     def rss():
