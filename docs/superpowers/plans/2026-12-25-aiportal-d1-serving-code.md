@@ -1078,10 +1078,13 @@ runtime checkout moves to the new commit with `uv sync` (which now installs guni
 timer is stopped and waited for first, the old front desk unit is restarted (it still runs
 `aiportal frontdesk`, the development server, until D2), and `/`, `/about` and a matchup page
 are fetched. `config/frontdesk.toml` gains one key with a default that changes nothing. No
-database change, no backup needed. Four things change on the live machine at once: every command looks
+database change, no backup needed. These things change on the live machine at once: every command looks
 for a settings file (there is none in either place, checked 2026-12-25); the front desk refuses a
 `host` other than this machine (the shipped value is allowed); its log names the error's type and place
-where it used to carry the error's text; `db-upgrade` no longer creates a database. The backup timer and everything under `ops/public/` wait for
+where it used to carry the error's text; `db-upgrade` no longer creates a database; the About page has its new
+sentences on privacy; an address with digits of another script, or of a departed model whose only entry is in an open
+matchup, answers 404; departed models appear under their stored names, and control characters are left out of
+pages; a blank cookie secret is replaced, where the start used to be refused. The backup timer and everything under `ops/public/` wait for
 D2. Each step needs the owner's yes.
 
 ## Self-review notes
