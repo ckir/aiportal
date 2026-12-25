@@ -187,7 +187,8 @@ the templates of Task 9.
 
 Rules (design 5.7). The file looked for: the one named by `AIPORTAL_SETTINGS_FILE` in `env`,
 else `USER_SETTINGS_FILE`, else `SYSTEM_SETTINGS_FILE`; the first that exists is read and no
-other. Only `FileNotFoundError` and `NotADirectoryError` mean "no such file": a file that may be there
+other. An empty or blank `AIPORTAL_SETTINGS_FILE` is unset, like every other variable. Only
+`FileNotFoundError` and `NotADirectoryError` mean "no such file": a file that may be there
 but cannot be looked at stops the command. Its keys are names from `SETTING_NAMES`; each value is a non-empty string. A value from
 `env` wins over the file's. Each of these raises `SettingsError` naming the file and the reason,
 never the file's contents: `AIPORTAL_SETTINGS_FILE` names a file that does not exist; a file that
@@ -429,7 +430,8 @@ def test_with_no_header_named_the_connection_is_the_address(app, db):
   - `tests/served.py`: `Served` with `.client` (`httpx.Client(transport=httpx.HTTPTransport(uds=...),
     base_url="http://frontdesk")`), `.raw(data: bytes, *, close: bool = False) -> bytes` (send, then
     with `close` shut down the writing side, read to the end or 5 s), `.output() -> str` (all the
-    process has written to stdout and stderr), `.stop() -> int` (SIGTERM, exit code); and
+    process has written to stdout and stderr), `.stop() -> int` (SIGTERM, then SIGKILL after 40 s;
+    exit code; a second call returns the same); and
     `serve(folder: Path, *, frontdesk: str | None = None, app: str | None = None,
     env: Mapping[str, str] = {}) -> ContextManager[Served]`.
 - `_frontdesk` keeps its messages and behaviour, `except OSError: return _cannot_use(error,
@@ -511,7 +513,9 @@ WARNING up, to `info` at INFO, and nowhere below. In `__init__`, after the paren
   is read; `AIPORTAL_DB_FILE=<folder>/a.db`; `AIPORTAL_DATA_DIR`; `AIPORTAL_COOKIE_SECRET_FILE`;
   `AIPORTAL_FRONTDESK_FILE` (written from `frontdesk`, default the text below); `AIPORTAL_SOCKET`; then
   `env`. The socket is in a folder made by `tempfile.mkdtemp(prefix="fd-")` and removed afterwards: a
-  Unix socket's path may hold about 107 characters, and pytest's folders can be longer. It waits up to 15 seconds for the socket to accept.
+  Unix socket's path may hold about 107 characters, and pytest's folders can be longer. It waits up to
+  15 seconds for the socket to accept. Whatever the test raises, `serve` ends by stopping the process,
+  closing the client and the output files and removing the socket's folder.
   The default front desk text is `GOOD` of `tests/test_frontdesk_config.py` with `site_url =
   "https://kirgoussios.com"`, `cookie_secure = true`, `client_address_header =
   "X-Aiportal-Client-Address"`.
@@ -754,7 +758,8 @@ Rules (design 5.4, decision 10).
 - `load_or_create_secret`: a missing file is written under a temporary name in the same folder,
   created with mode 600, and given its name by `os.link`, which fails when another process was first
   (that one's secret is then read). So a crash can no longer leave an empty file. A file that is
-  empty or blank is replaced the same way with `os.replace`. The temporary name is removed in every
+  empty or blank holds nothing to protect, so it is replaced whatever its mode, with `os.replace`
+  from the same kind of temporary file. The temporary name is removed in every
   case. Either creation logs, at warning level on the logger `aiportal.frontdesk`, `created a new
   cookie secret at <path>`; readers' cookies from an older secret stop being recognised. The mode
   and character rules of `read_gateway_key` still apply, and every message says `cookie secret file`
@@ -775,7 +780,7 @@ Rules (design 5.4, decision 10).
     `dict` subclass holding the same items whose `items`, `values`, `keys` and `copy` raise and whose
     iterator counts what it gives: one `allow("new")` takes at most 2.
   - `test_a_refused_call_does_not_keep_a_key_alive`: a key refused at 59 s is dropped at 61 s.
-  - `test_an_empty_secret_file_is_replaced` (`""` and `" \n"`; mode 600 before): a secret of 64
+  - `test_an_empty_secret_file_is_replaced` (`""` and `" \n"`; modes 600 and 640 before): a secret of 64
     characters comes back, the file holds it, its mode is 600, the folder holds nothing else, one
     warning names the path, and the secret is in no record.
   - `test_two_processes_creating_a_secret_agree`: `os.link` monkeypatched to first write another
@@ -811,6 +816,7 @@ Rules (design 5.4, decision 10).
 
 Rules (design 5.5, decision 12).
 - Counted: a GET (not HEAD) answered 200 whose endpoint, after the two renames, is in `KINDS`.
+- Every warning here goes to the logger `aiportal.frontdesk` and names the file and the error type.
 - `PageTotals` has one lock, held through a write as well: two writers would share the temporary
   name, and the file is a few kilobytes written once a minute. On construction: a good file is the starting state; no
   file, empty; `TotalsError`, the file is renamed to `page-totals.json.unreadable-<20261225T183000Z>`
@@ -832,7 +838,8 @@ Rules (design 5.5, decision 12).
 1 reader acted on more than one day
 ```
 
-  The words are singular for exactly 1 (`1 page`). With no totals file the first line is `no page
+  Kinds are in the order of `KINDS`, only those above zero. The words are singular for exactly 1
+  (`1 page`). With no totals file the first line is `no page
   totals yet: <path>`. With `TotalsError` or `OSError`, `cannot read page totals: <text>` goes to stderr,
   the readers' figures are still printed, and the command returns 1. A missing database ends it as in
   `newsroom-status`.
@@ -883,9 +890,12 @@ Rules (design 5.5, decision 12).
   both are functions of their own so that a test can replace them.
 
 Rules (design 5.6, decision 13), in this order:
+0. `now` is an aware time, written in UTC (`to_db` refuses a naive one the same way).
 1. The source is opened with `open_db_readonly`; a source at schema version 0 (an empty file) is refused.
 2. The folder is created with mode 700 when missing. One that group or others can write is refused:
-   `backup folder <path> can be written by group or others; run chmod go-w`.
+   `backup folder <path> can be written by group or others; run chmod go-w`. The folder itself is then locked
+   (`fcntl.flock` on its descriptor, without waiting) until the run ends; a second run is refused:
+   `a backup is in progress`. Only then is a `.partial` left by a killed run removed.
 3. The final name is `aiportal-<20261225T183000Z>.db`; if it exists, refused, nothing changed.
 4. The copy is made by `source.backup(copy, pages=16, progress=_copied)` into the final name plus `.partial`, created with mode
    600, and set to `PRAGMA journal_mode = DELETE`, so that it is one file.
@@ -894,7 +904,7 @@ Rules (design 5.6, decision 13), in this order:
    `aiportal-????????T??????Z.db` are deleted, by name. No other file is touched.
 
 A failure at 4 or 5 removes the `.partial` file and its companions, deletes nothing else and raises
-`BackupError`. A `.partial` left by a killed run is removed at the start of the next. `aiportal
+`BackupError`. Both connections are closed before a rename or a removal. `aiportal
 db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr and returns 1.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_backup.py`:
@@ -912,6 +922,8 @@ db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr a
   - `test_refusals`, each leaving no new file: a folder of mode 770 and one of 707; a missing
     database; an empty database file; the same second twice.
   - `test_what_a_killed_run_left_is_removed`: an old `.partial` is gone after a good run.
+  - `test_two_runs_at_once`: with the folder locked by the test and a `.partial` in it, `BackupError`,
+    and the `.partial` is still there.
 
   In `tests/test_cli.py`: `test_db_backup_prints_where` and `test_db_backup_reports_a_missing_database`
   (the message on stderr, 1, no database created).
@@ -958,7 +970,9 @@ What each file fixes (design 5.8, 6.1, 6.2, 6.4). Paths: `/opt/aiportal` (checko
   X-Aiportal-Client-Address {remote_host}`, a keep-alive to the socket shorter than gunicorn's 5
   seconds (so that Caddy does not reuse a connection gunicorn is closing), the `Strict-Transport-Security` header
   (`max-age=31536000`), no `log`; the `www` redirect; the two port-80 blocks.
-- `ops/public/README.md`: what each file is, that nothing here is installed by D1, and that D2
+- `ops/public/README.md`: what each file is, that the home of the account `aiportal-web` must be
+  `/var/lib/aiportal-web` (under `/home` the service's `ProtectHome` would hide it, and a settings
+  file that cannot be looked at stops the program), that nothing here is installed by D1, and that D2
   is the plan that installs them.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_ops_public.py`: each `.toml` parses;
@@ -968,7 +982,8 @@ What each file fixes (design 5.8, 6.1, 6.2, 6.4). Paths: `/opt/aiportal` (checko
   executed with `LISTEN_FDS=1` and `LISTEN_PID` set to the test's own process id, defines no
   `bind` and the values of decision 4; the unit files, read as text, contain each directive listed above exactly once and
   the fixed paths; no file under `ops/public/` contains `@` followed by capitals and `@` other
-  than `@OWNER@`; `Caddyfile.site` contains no `log` directive and no `trusted_proxies`. And in
+  than `@OWNER@`; no unit has a line starting `ExecReload` or `Environment`; in `Caddyfile.site`, comments
+  removed, no line's first word is `log` and `trusted_proxies` does not occur. And in
   `tests/test_db.py`: `test_companion_files_take_the_database_files_mode`: under `os.umask(0o077)`
   (restored in a `finally`), a database made by `open_db`, chmod 660, companions removed, opened
   again and written: the `-wal` and `-shm` files are mode 660.
@@ -1005,7 +1020,10 @@ runtime checkout moves to the new commit with `uv sync` (which now installs guni
 timer is stopped and waited for first, the old front desk unit is restarted (it still runs
 `aiportal frontdesk`, the development server, until D2), and `/`, `/about` and a matchup page
 are fetched. `config/frontdesk.toml` gains one key with a default that changes nothing. No
-database change, no backup needed. The backup timer and everything under `ops/public/` wait for
+database change, no backup needed. Four things change on the live machine at once: every command looks
+for a settings file (there is none in either place, checked 2026-12-25); the front desk refuses a
+`host` other than this machine (the shipped value is allowed); its log names the error's type and place
+where it used to carry the error's text; `db-upgrade` no longer creates a database. The backup timer and everything under `ops/public/` wait for
 D2. Each step needs the owner's yes.
 
 ## Self-review notes
@@ -1026,3 +1044,10 @@ D2. Each step needs the owner's yes.
   release and undo scripts.
 - The design's "no command creates a database where none exists except the newsroom's first
   run": Task 1 (`db-upgrade`). `db-backup` and `readers` open read-only and cannot create one.
+
+## Stand-downs
+
+- Two server processes replacing the same empty cookie secret at the same moment, each keeping its own
+  (panel round 2): unreachable in use, because the service has one worker (`workers = 1` in the
+  configuration of Task 3) and Task 6 no longer leaves an empty file after a crash; the cost would be
+  cookies unrecognised after the next start.
