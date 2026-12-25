@@ -79,7 +79,7 @@ Out, with the plan that owns it:
 ### Task 1: Schema version 2 and the openers
 
 **Files:**
-- Modify: `src/aiportal/db.py`, `src/aiportal/cli.py`, `tests/test_db.py`, `tests/test_cli.py`, `TODO.md`
+- Modify: `src/aiportal/db.py`, `src/aiportal/cli.py`, `tests/test_db.py`, `tests/test_cli.py`, `tests/test_newsroom.py`, `TODO.md`
 
 **Interfaces:**
 - Produces: `SCHEMA_VERSION == 2`; `open_db(path: Path) -> sqlite3.Connection` (creates version 2, upgrades version 1); `open_db_frontdesk(path: Path) -> sqlite3.Connection`; `open_db_readonly` unchanged in behaviour; command `aiportal db-upgrade`.
@@ -114,7 +114,7 @@ In `_SCHEMA` the two `matchup` columns are written inside `CREATE TABLE matchup`
 **Opener rules.**
 
 - `open_db`: `PRAGMA busy_timeout = 5000` is the first statement, before anything is read. Everything up to and including the schema or upgrade script is retried while SQLite answers `database is locked`, for at most 5 seconds, sleeping 0.05 seconds between tries; any other error, or the same one after 5 seconds, is raised. Measured on this machine: eight simultaneous first opens fail 3 times in 60 rounds today and 0 in 60 with this rule.
-- `open_db` on a version 1 file runs the upgrade. If it fails (two entries of one family in a matchup, for example) the file stays at version 1 and `DatabaseError(f"database {path} cannot be moved to schema version 2: {error}")` is raised.
+- `open_db` on a version 1 file runs the upgrade. Two programs may both see version 1 and both start it, so the upgrade reads `PRAGMA user_version` again as its first step inside its `BEGIN IMMEDIATE` transaction and does nothing when it is already 2 (run the statements one by one inside `transaction()`; a script cannot branch). If it fails (two entries of one family in a matchup, for example) the file stays at version 1 and `DatabaseError(f"database {path} cannot be moved to schema version 2: {error}")` is raised.
 - Any version other than 0-and-empty, 1 or 2 is refused with the existing message, which now ends `this program knows 2`.
 - `open_db_readonly` refuses version 1 with that same message. It never upgrades.
 - `open_db_frontdesk(path)`: opens for reading and writing without creating (`mode=rw` URI). Sets `busy_timeout = 5000`, `foreign_keys = ON`, `row_factory = sqlite3.Row`. Raises `DatabaseError(f"database {path} does not exist; the newsroom creates it")` for a missing file, and the existing version message for an empty file or any version but 2. It never creates, upgrades or changes the journal mode.
@@ -156,6 +156,7 @@ def test_eight_first_opens_at_once_all_succeed(tmp_path):
         for thread in threads: thread.join()
         assert errors == []
 
+def test_eight_upgrades_at_once_all_succeed(tmp_path): ...               # as above on a version 1 file, 20 rounds: no error, version 2
 def test_two_entries_of_one_family_in_a_matchup_are_refused(c): ...      # sqlite3.IntegrityError
 def test_a_vote_must_name_an_entry_of_its_own_matchup(c): ...           # IntegrityError: FOREIGN KEY
 def test_a_vote_needs_an_entry_and_a_skip_must_have_none(c): ...        # IntegrityError: CHECK, both ways
@@ -166,6 +167,8 @@ def test_frontdesk_open_refuses_version_1_and_an_empty_file(tmp_path): ...
 def test_frontdesk_open_can_write_and_enforces_foreign_keys(tmp_path): ...
 def test_readonly_open_refuses_version_1(tmp_path): ...
 ```
+
+Two existing tests in `tests/test_newsroom.py` put two entries of one family into a matchup by hand, which the new index refuses. Delete `test_two_entries_of_one_family_are_not_published`: the database now keeps that rule, `test_two_entries_of_one_family_in_a_matchup_are_refused` pins it, and `settle` keeps its `count(DISTINCT family)` unchanged. Change `test_fixture_invariants_catch_a_bad_database` to insert one entry instead of two, expect `match="fewer than two entries"`, and mend the fixture afterwards by setting the matchup back to `returned` in place of the `UPDATE entry SET family` line.
 
 In `tests/test_cli.py` add `test_db_upgrade_moves_a_version_1_file` (exit 0, the printed line, version 2 afterwards) using `AIPORTAL_DB_FILE` as the neighbouring tests do.
 
@@ -183,7 +186,7 @@ In `tests/test_cli.py` add `test_db_upgrade_moves_a_version_1_file` (exit 0, the
 - Consumes: the `range_salt` and `range_v4_bits` columns of Task 1.
 - Produces: `NewsroomConfig.vote_range_v4_bits: int` (declared after `voting_hours`); every matchup in state `published` has a 32-character lowercase hex `range_salt` and its `range_v4_bits`.
 
-- [ ] **Step 1: Write the failing tests.** In `tests/test_newsroom_config.py`: the shipped and frozen files load with `vote_range_v4_bits == 24`; values `7` and `33` are refused with `vote_range_v4_bits must be between 8 and 32`. In `tests/test_newsroom.py`, add to `check_invariants` the problem `"a published matchup has no salt"` (`SELECT id FROM matchup WHERE state = 'published' AND (range_salt IS NULL OR range_v4_bits IS NULL)`), and add:
+- [ ] **Step 1: Write the failing tests.** In `tests/test_newsroom_config.py`: the shipped and frozen files load with `vote_range_v4_bits == 24`; values `7` and `33` are refused with `vote_range_v4_bits must be between 8 and 32`. In `tests/test_newsroom.py`, make the existing helper `add_matchup` write `range_salt = 's' * 32` and `range_v4_bits = 24` when `state == "published"` (it inserts published matchups by hand, and the fixture checks the invariants after every test), and add to `check_invariants` the problem `"a published matchup has no salt"` (`SELECT id FROM matchup WHERE state = 'published' AND (range_salt IS NULL OR range_v4_bits IS NULL)`), and add:
 
 ```python
 def test_a_published_matchup_gets_its_own_salt(newsroom, g):
@@ -238,6 +241,7 @@ class FormToken:
     matchup_id: int
     order: tuple[int, ...]
     digest: str
+    reader: str                # the reader id this form will use when the browser has no cookie yet
 class Signer:
     def __init__(self, secret: str) -> None
     def reader_cookie(self, reader_id: str) -> str
@@ -252,14 +256,21 @@ class Signer:
 - `load_frontdesk_config` refuses, with `ConfigError(f"{path}: {key} {problem}")`: a missing key (`is missing`), an unknown key (`is not a known key`), a whole-number setting that is not an `int` of 1 or more (`must be a whole number, 1 or more`; a `bool` is not an `int`), `port` 3000 or 3001 or outside 1024 to 65535 (`must be between 1024 and 65535, and not 3000 or 3001`), `rating_prior` not a number above 0 (`must be a number above 0`), `cookie_secure` not a `bool` (`must be true or false`), `site_url` not starting `http://` or `https://` or ending with `/` (`must start with http:// or https:// and have no trailing slash`), `host` not a non-empty string (`must be a string`).
 - `load_or_create_secret`: when the file is missing, create its directory and the file with mode `0o600` using `os.open(..., O_WRONLY | O_CREAT | O_EXCL, 0o600)` and write `secrets.token_urlsafe(48)`. Then read it with `settings.read_gateway_key(path)`, which already refuses a file readable by others, an empty file and odd characters; its `SettingsError` passes through unchanged.
 - `range_digest`: parse with `ipaddress.ip_address`. An IPv6 address that is IPv4-mapped (`::ffff:203.0.113.7`) is treated as that IPv4 address. Any other IPv6 address, and text that is not an address, returns `None`. Otherwise the result is `hashlib.sha256(f"{salt}:{network}".encode()).hexdigest()`, where `network` is the address with all but the first `v4_bits` bits cleared, as text (`203.0.113.0` for `203.0.113.7` at 24 bits).
-- `Signer` uses `itsdangerous.URLSafeSerializer(secret, salt="reader")` and `(secret, salt="form")`. The form payload is `{"m": matchup_id, "o": list(order), "d": digest, "t": to_db(now)}`. `read_form_token` returns `None` for missing text, a bad signature, a payload of another shape, a token issued in the future, or one older than `max_age`. `read_reader` returns `None` for a missing or bad cookie, or a payload that is not 32 lowercase hex characters.
+- `Signer` uses `itsdangerous.URLSafeSerializer(secret, salt="reader")` and `(secret, salt="form")`. The form payload is `{"m": matchup_id, "o": list(order), "d": digest, "r": reader, "t": to_db(now)}`. `read_form_token` returns `None` for missing text, a bad signature, a payload of another shape, a token issued in the future, or one older than `max_age`. `read_reader` returns `None` for a missing or bad cookie, or a payload that is not 32 lowercase hex characters.
 
 - [ ] **Step 1: Write the failing tests.**
 
 ```python
 # tests/test_frontdesk_identity.py
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
-TOKEN = FormToken(matchup_id=7, order=(12, 10, 11), digest="d" * 64)
+
+def flip(text):
+    """`text` with its middle character changed. Not the last two: base64 leaves spare bits there,
+    and about one such change in a thousand still verifies (measured)."""
+    middle = len(text) // 2
+    return text[:middle] + ("A" if text[middle] != "A" else "B") + text[middle + 1:]
+
+TOKEN = FormToken(matchup_id=7, order=(12, 10, 11), digest="d" * 64, reader="b" * 32)
 
 def test_one_range_gives_one_digest():
     assert range_digest("203.0.113.7", "salt", 24) == range_digest("203.0.113.250", "salt", 24)
@@ -282,7 +293,7 @@ def test_form_token_round_trip_and_its_refusals():
     assert signer.read_form_token(text, NOW + timedelta(hours=11, minutes=59), twelve) == TOKEN
     assert signer.read_form_token(text, NOW + timedelta(hours=12, seconds=1), twelve) is None
     assert signer.read_form_token(text, NOW - timedelta(seconds=1), twelve) is None
-    assert signer.read_form_token(text[:-2] + "xx", NOW, twelve) is None
+    assert signer.read_form_token(flip(text), NOW, twelve) is None
     assert signer.read_form_token(None, NOW, twelve) is None
     assert Signer("secret-two").read_form_token(text, NOW, twelve) is None
     assert signer.read_form_token(signer.reader_cookie("a" * 32), NOW, twelve) is None   # a cookie is not a token
@@ -292,7 +303,7 @@ def test_reader_cookie_round_trip_and_its_refusals():
     reader = new_reader_id()
     assert re.fullmatch(r"[0-9a-f]{32}", reader)
     assert signer.read_reader(signer.reader_cookie(reader)) == reader
-    for bad in (None, "", "garbage", signer.reader_cookie(reader)[:-2] + "xx", signer.form_token(TOKEN, NOW)):
+    for bad in (None, "", "garbage", flip(signer.reader_cookie(reader)), signer.form_token(TOKEN, NOW)):
         assert signer.read_reader(bad) is None
     assert Signer("secret-two").read_reader(signer.reader_cookie(reader)) is None
 
@@ -421,9 +432,10 @@ def test_one_reader_twice_at_once_gives_one_row(db, tmp_path):
     # 2 threads, one reader id, started together behind a threading.Barrier; outcomes sorted == ["already", "counted"]
 def test_list_matchups_is_newest_first_and_leaves_out_unpublished(db): ...
 def test_attempts_count_only_closed_matchups_and_reachable_calls(db):
-    # matchup A closed with alpha accepted, beta one refused attempt then accepted; matchup B still open;
-    # one 'unreachable' attempt and one attempt on a cancelled assignment for gamma in A
-    # at now = T0 + 25h: {"alpha-1": (1, 1), "beta-2": (1, 2), "gamma-3": (1, 1)}
+    # matchup A closed with alpha accepted, beta one refused attempt then accepted, gamma one 'unreachable'
+    # attempt then accepted; a fourth editor "delta-4" has a cancelled assignment in A (slot 4) with one
+    # refused attempt and no entry; matchup B still open with all three accepted
+    # at now = T0 + 25h: {"alpha-1": (1, 1), "beta-2": (1, 2), "gamma-3": (1, 1)}   (no key for delta-4)
 ```
 
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_frontdesk_store.py`. Expected: FAIL (module missing).
@@ -562,7 +574,8 @@ Routes: `GET /matchup/<int:matchup_id>` and `POST /matchup/<int:matchup_id>/reac
 - The reader's address is read in exactly one function, `_address() -> str`, which returns `request.remote_addr or ""`. Plan D replaces its body.
 - **The reveal rule (6.7), as one function** `_visible(view: MatchupView, now: datetime) -> tuple[bool, bool]` returning (authors shown, shares shown): authors when `now >= voting_closes_at` or the reader has a reaction; shares only when `now >= voting_closes_at`.
 - **Order of columns:** the reader's stored order when they have a reaction; otherwise, while open, the entry ids after `shuffle`; otherwise (closed) by entry id.
-- **The page while open and unreacted:** each column is headed `Editor 1`, `Editor 2`... by position, with a button `This one` (`name="choice" value="<position>"`), then one button `Skip and show me who wrote these` (`value="skip"`), and a line `Voting closes in 17h 12m` (hours and minutes to closing, `0h 0m` at least). The form carries the token for (matchup, order, this reader's range digest). A reader with no digest (IPv6) sees the entries and the line `Voting is unavailable on your connection.` and no form.
+- **Always:** the page is headed by the prompt (`PROMPT` then the prompt's text, as in the design's sketch) and its publication date (`2026-12-25`, UTC).
+- **The page while open and unreacted:** each column is headed `Editor 1`, `Editor 2`... by position, with a button `This one` (`name="choice" value="<position>"`), then one button `Skip and show me who wrote these` (`value="skip"`), and a line `Voting closes in 17h 12m` (hours and minutes to closing, `0h 0m` at least). The form carries the token for (matchup, order, this reader's range digest, a reader id): the cookie's reader id when there is a valid cookie, else a fresh `new_reader_id()` made for this page view. No cookie is set by the page. A reader with no digest (IPv6) sees the entries and the line `Voting is unavailable on your connection.` and no form.
 - **After a reaction:** headings are `display_name`, each linked to `/models/<editor_id>`; the reader's choice is marked `Your choice`; one line says `Your vote was counted.`, `You skipped this matchup.`, or - when `counted` is false - `A vote from your network was already recorded for this matchup, so yours was not counted.` Shares are not shown.
 - **After closing:** authors for everyone; each entry shows `N of T counted votes`; when T is below `min_votes_per_matchup` the page says `Not enough votes to count.`
 - **`POST .../react`, in this order.** Each refusal renders `message.html` with the status and text given, links back to the matchup, writes nothing and sets no cookie:
@@ -571,8 +584,9 @@ Routes: `GET /matchup/<int:matchup_id>` and `POST /matchup/<int:matchup_id>/reac
   3. The matchup is not published: 404.
   4. No range digest for the address: 403, `Voting is unavailable on your connection.`
   5. The token is unreadable, older than `form_token_hours`, for another matchup, carries another digest than this address's, or its order is not exactly this matchup's entry ids; or `choice` is neither `skip` nor a position in range: 400, `This page is out of date. Reload it and try again.`
-  6. `record_reaction` with the cookie's reader id, or `new_reader_id()` when there is no valid cookie. `closed`: 409, `Voting has closed.` `unknown`: 404. An `sqlite3.Error`: 503, `Your vote could not be saved. Please try again later.`
-  7. `counted`, `not_counted` or `already`: 303 to the matchup page. For the first two, set the cookie `aiportal_reader` to `Signer.reader_cookie(reader_id)` with `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=31536000` and `Secure` when `config.cookie_secure`.
+  6. `record_reaction` with the cookie's reader id, or the token's reader id when there is no valid cookie. (So a double click on a first vote is one reader reacting twice: the second is `already`, not a second reader of the same range.) `closed`: 409, `Voting has closed.` `unknown`: 404.
+  - A `DatabaseError` or `sqlite3.Error` raised anywhere in steps 3 to 6 (the file is missing, of another version, locked or unwritable): 503, `Your vote could not be saved. Please try again later.`
+  7. `counted`, `not_counted` or `already`: 303 to the matchup page. For all three, set the cookie `aiportal_reader` to `Signer.reader_cookie(reader_id)` with `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=31536000` and `Secure` when `config.cookie_secure`.
 - **Every response** carries `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Matchup pages and every refusal also carry `Cache-Control: no-store`.
 - `base.html` holds the banner `Everything on this site is written by AI models.`, the navigation (Home `/`, Arena `/arena`, Models `/models`, About `/about`, Feed `/feed.xml`) and one stylesheet link. Entry text is split into paragraphs on blank lines by a template filter that returns a list of strings; the template wraps each in `<p>`. The look is the implementer's, within "modern, readable, clearly AI-written" (design section 8): one CSS file, no images, no script, columns that stack on a narrow screen.
 - Unknown paths and unknown or unpublished matchups give 404 through `message.html` with `There is no such page.`
@@ -590,7 +604,7 @@ def test_an_open_matchup_hides_authors_and_shows_no_shares(app, db):
         assert hidden not in text
     assert text.index("third text") < text.index("second text") < text.index("first text")   # list.reverse
     assert "Editor 1" in text and "This one" in text and "Skip and show me who wrote these" in text
-    assert "Voting closes in 23h 0m" in text
+    assert "Voting closes in 23h 0m" in text and "What would you change?" in text and "2026-12-25" in text
     assert "Everything on this site is written by AI models." in text
 
 def test_a_vote_reveals_authors_to_that_reader_only(app, db):
@@ -606,11 +620,15 @@ def test_a_skip_reveals_authors_and_uses_the_range(app, db):
     # C from 198.51.100.9 votes: "Your vote was counted."
 
 def test_a_second_reaction_by_one_reader_changes_nothing(app, db): ...      # 303, still one row, first choice kept
+def test_a_double_click_without_a_cookie_is_one_reader(app, db):
+    # the same form posted twice by a browser that drops the first response's cookie: one row, counted 1;
+    # both responses are 303 and set the same reader cookie; the page says "Your vote was counted."
 def test_after_closing_everyone_sees_authors_and_shares(app, db, clock):
     # add_votes alpha 4, beta 2, gamma 1; clock = T0 + 24h: "4 of 7 counted votes", names shown, no form,
     # entries in entry id order for a reader without a reaction
 def test_too_few_votes_is_said_plainly(app, db, clock): ...                 # 2 votes: "Not enough votes to count."
-def test_a_vote_after_closing_is_refused(app, db, clock):                   # page fetched open, posted closed: 409, "Voting has closed.", no row, no cookie
+def test_a_vote_after_closing_is_refused(app, db, clock):                   # page fetched at T0 + 23h (the token is still fresh), posted at T0 + 24h: 409, "Voting has closed.", no row, no cookie
+# "tampered" changes a middle character of the token, as `flip` does in tests/test_frontdesk_identity.py
 @pytest.mark.parametrize("damage", ["tampered", "expired", "other_matchup", "other_range", "missing", "choice_9", "choice_word"])
 def test_a_bad_form_is_refused(app, db, clock, damage): ...                 # 400, "This page is out of date", no row, no cookie
 def test_a_tampered_cookie_is_treated_as_no_cookie(app, db): ...            # vote succeeds as a new reader, a new cookie is set
@@ -622,6 +640,7 @@ def test_the_eleventh_reaction_in_a_minute_is_refused(app, db, clock): ...  # 42
 def test_a_vote_that_cannot_be_saved_tells_the_reader(app, db, monkeypatch):
     # monkeypatch aiportal.frontdesk.app.record_reaction to raise sqlite3.OperationalError("disk I/O error"):
     # 503, "Your vote could not be saved. Please try again later.", no cookie; GET of the matchup is still 200
+def test_a_vote_when_the_database_is_gone_tells_the_reader(app, db): ...    # form fetched, file removed, POST -> 503 with that text
 def test_model_text_is_escaped(app, db):
     # texts=['<script>alert(1)</script> & "quoted"', ...]: the raw tag is absent, "&lt;script&gt;" is present
 def test_paragraphs_follow_blank_lines(app, db): ...                        # "one\n\ntwo" -> two <p> elements
@@ -650,7 +669,7 @@ def test_a_page_says_so_when_the_database_cannot_be_read(app, db): ...      # da
 **Rules.**
 
 - A matchup is **open** while `now < voting_closes_at` and **closed** after. Nothing below shows an author, a share or an entry's text for an open matchup, whatever this reader has done; only the matchup page applies the per-reader reveal.
-- **Home `/`:** heading `Open for voting` with every open matchup (prompt, link, `Voting closes in ...`), newest first; then `Recent results` with the ten most recently closed (prompt, link, the authors' display names). With no published matchup at all: `Nothing has been published yet.` With none open: `No matchup is open for voting right now.` above the recent results. It never errors because production stopped (6.10).
+- **Home `/`:** heading `Open for voting` with every open matchup (prompt, link, publication date, `Voting closes in ...`), newest first; then `Recent results` with the ten most recently closed (prompt, link, publication date, the authors' display names). Dates are `2026-12-25`, UTC (6.10: the most recent content is shown with its dates). With no published matchup at all: `Nothing has been published yet.` With none open: `No matchup is open for voting right now.` above the recent results. It never errors because production stopped (6.10).
 - **Arena `/arena`:** every published matchup, newest first, each marked `open` or `closed`, with its publication date (`2026-12-25`, UTC).
 - **Results passed to `standings`:** one `Result` per closed matchup (`editor_id -> votes`), with the three settings from `config`.
 - **Models `/models`:** the standings in order. Columns: position (rated models only), display name linked to the profile, rating or `Not enough votes yet`, qualifying matchups, won, pair record as `W-L`. With no closed matchup: `No matchup has closed yet.`
@@ -669,7 +688,8 @@ def test_a_page_says_so_when_the_database_cannot_be_read(app, db): ...      # da
 def test_home_with_nothing_published(app): ...                 # 200, "Nothing has been published yet."
 def test_home_lists_open_matchups_then_recent_results(app, db, clock):
     # one matchup closed (published T0 - 2 days), one open: the open prompt is under "Open for voting",
-    # the closed one under "Recent results" with its three display names; the open one shows no name
+    # the closed one under "Recent results" with its three display names; the open one shows no name;
+    # each row shows its publication date
 def test_home_when_nothing_is_open(app, db, clock): ...        # "No matchup is open for voting right now."
 def test_arena_lists_every_published_matchup_newest_first(app, db, clock): ...   # "open"/"closed", dates, no returned matchup
 def test_models_before_any_matchup_closes(app, db): ...        # "No matchup has closed yet."
