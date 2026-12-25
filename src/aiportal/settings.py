@@ -113,23 +113,24 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     )
 
 
-def read_gateway_key(path: Path) -> str:
+def read_gateway_key(path: Path, *, kind: str = "key file") -> str:
+    """The secret text in a private file; `kind` is what the messages call that file."""
     # Raised after the `try`: inside `except` the new error would keep the old one as its
     # context, and a decoding error holds the file's bytes.
     failure = None
     try:
         if path.stat().st_mode & 0o077:
-            raise SettingsError(f"key file {path} is readable or writable by group or others; run chmod 600")
+            raise SettingsError(f"{kind} {path} is readable or writable by group or others; run chmod 600")
         key = path.read_text(encoding="utf-8").strip()
     except OSError as error:
-        failure = f"cannot read key file {path}: {error.strerror}"
+        failure = f"cannot read {kind} {path}: {error.strerror}"
     except UnicodeDecodeError:
-        failure = f"key file {path} is not UTF-8 text"
+        failure = f"{kind} {path} is not UTF-8 text"
     if failure is not None:
         raise SettingsError(failure)
     if not key:
-        raise SettingsError(f"key file {path} is empty")
+        raise SettingsError(f"{kind} {path} is empty")
     # Printable ASCII without space: anything else cannot go into a header.
     if not all("!" <= character <= "~" for character in key):
-        raise SettingsError(f"key file {path} holds whitespace, a control character or a non-ASCII character")
+        raise SettingsError(f"{kind} {path} holds whitespace, a control character or a non-ASCII character")
     return key

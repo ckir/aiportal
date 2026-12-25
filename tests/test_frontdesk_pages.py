@@ -213,6 +213,21 @@ def test_about_states_the_rules(app):
         assert expected in text
 
 
+def test_about_says_what_is_kept_about_a_voter(app):
+    text = page("/about")
+    assert (
+        "<p>When you vote, the site does not store your address. It stores a scrambled fingerprint of the network"
+        " range your address belongs to, so that one range gets one counted vote per matchup. Someone holding the"
+        " site&#39;s database could work out which range a fingerprint stands for; they could not see your exact"
+        " address.</p>"
+    ) in text
+    assert (
+        "<p>The site counts how many pages it serves each day. The count includes visits by robots and says"
+        " nothing about who visited.</p>"
+    ) in text
+    assert "salted digest" not in text
+
+
 def test_feed_items_for_open_and_closed_matchups(app, db, clock):
     # parsed with xml.etree: open matchup -> one item, guid ".../matchup/2#open", no entry text, no display name;
     # closed -> two items, results description "Written by Alpha One, Beta Two and Gamma Three. Alpha One's

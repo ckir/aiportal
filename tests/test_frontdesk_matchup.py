@@ -236,6 +236,11 @@ def test_a_second_reaction_by_one_reader_changes_nothing(app, db):
     assert [dict(row) for row in reactions(db)] == first and len(first) == 1
 
 
+def cookie_of(response):
+    """The cookie's name and value: `Expires` is in seconds, so whole headers differ across a second."""
+    return response.headers["Set-Cookie"].split(";")[0]
+
+
 def test_a_double_click_without_a_cookie_is_one_reader(app, db):
     m = add_matchup(db)
     reader = browser()
@@ -245,7 +250,7 @@ def test_a_double_click_without_a_cookie_is_one_reader(app, db):
     assert reader.get_cookie(COOKIE) is None
     second = react(reader, m, token, "1")
     assert first.status_code == second.status_code == 303
-    assert first.headers["Set-Cookie"] == second.headers["Set-Cookie"]
+    assert cookie_of(first) == cookie_of(second)
     [row] = reactions(db)
     assert row["counted"] == 1
     assert "Your vote was counted." in text_of(reader.get(f"/matchup/{m}"))
@@ -279,7 +284,7 @@ def test_votes_arriving_together_through_the_route_give_one_counted_vote(app, db
     assert not any(thread.is_alive() for thread in threads) and raised == []
     assert [response.status_code for response in responses] == [303] * len(forms)
     assert all(COOKIE in response.headers["Set-Cookie"] for response in responses)
-    assert responses[-1].headers["Set-Cookie"] == responses[-2].headers["Set-Cookie"]
+    assert cookie_of(responses[-1]) == cookie_of(responses[-2])
     rows = reactions(db)
     assert len(rows) == 7 and len({row["reader_id"] for row in rows}) == 7
     assert [row["counted"] for row in rows].count(1) == 1
@@ -574,6 +579,52 @@ def test_rate_limiter_forgets_idle_keys():
     clock.advance(seconds=61)
     limiter.allow("new")
     assert list(limiter._calls) == ["new"]
+
+
+def test_rate_limiter_keeps_no_more_keys_than_its_ceiling():
+    limiter = RateLimiter(1, Clock(), max_keys=100)
+    for number in range(1000):
+        limiter.allow(str(number))
+    assert list(limiter._calls) == [str(number) for number in range(900, 1000)]
+    assert not limiter.allow("999")
+    assert limiter.allow("0")
+
+
+def test_rate_limiter_does_not_look_at_every_key():
+    limiter = RateLimiter(10, Clock())
+    for number in range(1000):
+        limiter.allow(str(number))
+    given = []
+
+    class Watched(dict):
+        def __iter__(self):
+            for key in super().__iter__():
+                given.append(key)
+                yield key
+
+        def items(self):
+            raise AssertionError("every key was asked for")
+
+        values = keys = copy = items
+
+    # `dict.items` of the parent: copying through `__iter__` would count here.
+    limiter._calls = Watched(dict.items(limiter._calls))
+    given.clear()
+    assert limiter.allow("new")
+    assert len(given) <= 2
+
+
+def test_a_refused_call_does_not_keep_a_key_alive():
+    clock = Clock()
+    limiter = RateLimiter(1, clock)
+    assert limiter.allow("a")
+    clock.advance(seconds=30)
+    assert limiter.allow("b")
+    clock.advance(seconds=29)
+    assert not limiter.allow("a")
+    clock.advance(seconds=2)
+    assert limiter.allow("c")
+    assert list(limiter._calls) == ["b", "c"]
 
 
 def test_the_limit_is_shared_by_a_range(app, db, clock):

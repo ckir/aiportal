@@ -83,26 +83,38 @@ _CONTROLS = dict.fromkeys((*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(
 
 
 class RateLimiter:
-    """At most `per_minute` allowed calls for a key in any 60 seconds; kept in memory."""
+    """At most `per_minute` allowed calls for a key in any 60 seconds; kept in memory.
 
-    def __init__(self, per_minute: int, clock: Callable[[], datetime]) -> None:
+    No more than `max_keys` keys are remembered: a forgotten one starts afresh."""
+
+    def __init__(self, per_minute: int, clock: Callable[[], datetime], max_keys: int = 10_000) -> None:
         self._per_minute = per_minute
         self._clock = clock
-        self._calls: dict[str, deque[datetime]] = {}  # allowed calls only, oldest first
+        self._max_keys = max_keys
+        # Allowed calls only, oldest first. The keys are in the order of their newest one, so the
+        # idle and the surplus are all at the front and no call has to look at every key.
+        self._calls: dict[str, deque[datetime]] = {}
         self._lock = threading.Lock()
 
     def allow(self, key: str) -> bool:
         with self._lock:
             now = self._clock()
             horizon = now - _WINDOW
-            for idle in [name for name, calls in self._calls.items() if calls[-1] < horizon]:
-                del self._calls[idle]
-            calls = self._calls.setdefault(key, deque())
+            while self._calls:
+                oldest = next(iter(self._calls))
+                if self._calls[oldest][-1] >= horizon:
+                    break
+                del self._calls[oldest]
+            calls = self._calls.get(key, deque())
             while calls and calls[0] < horizon:
                 calls.popleft()
             if len(calls) >= self._per_minute:
                 return False
             calls.append(now)
+            self._calls.pop(key, None)  # put back at the end
+            self._calls[key] = calls
+            while len(self._calls) > self._max_keys:
+                del self._calls[next(iter(self._calls))]
             return True
 
 

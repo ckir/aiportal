@@ -4,9 +4,11 @@ digest, the reader cookie and the form token."""
 import hashlib
 import hmac
 import ipaddress
+import logging
 import os
 import re
 import secrets
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -18,6 +20,7 @@ from aiportal.db import from_db, to_db
 from aiportal.settings import SettingsError, read_gateway_key
 
 _READER_ID = re.compile(r"[0-9a-f]{32}")
+_LOG = logging.getLogger("aiportal.frontdesk")
 
 
 def load_or_create_secret(path: Path) -> str:
@@ -25,19 +28,45 @@ def load_or_create_secret(path: Path) -> str:
     failure = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            # The mode is given at creation, so the file is never readable by others, even briefly.
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-                file.write(secrets.token_urlsafe(48))
+        _create_secret_if_none(path)
     except OSError as error:
         failure = f"cannot create cookie secret file {path}: {error.strerror}"
     if failure is not None:
         raise SettingsError(failure)
-    return read_gateway_key(path)
+    return read_gateway_key(path, kind="cookie secret file")
+
+
+def _create_secret_if_none(path: Path) -> None:
+    """Writes a new secret where the file is missing, empty or blank.
+
+    The secret is written whole under another name and only then given its own, so that a crash
+    cannot leave part of a file there."""
+    try:
+        blank = not path.read_bytes().decode("utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        missing = True
+    except OSError:
+        return  # the reading that follows says what is wrong
+    else:
+        if not blank:
+            return
+        missing = False
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")  # mode 600
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(secrets.token_urlsafe(48))
+            file.flush()
+            os.fsync(file.fileno())  # on disk before it has the name, should the power fail
+        if missing:
+            try:
+                os.link(temporary, path)  # unlike a rename, fails when another process was first
+            except FileExistsError:
+                return
+        else:
+            os.replace(temporary, path)  # a blank file holds nothing to protect
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    _LOG.warning("created a new cookie secret at %s", path)
 
 
 def new_reader_id() -> str:
