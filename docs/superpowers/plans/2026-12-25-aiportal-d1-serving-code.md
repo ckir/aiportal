@@ -935,13 +935,14 @@ Rules (design 5.6, decision 13), in this order:
    the source starts the copy again, so under steady votes a copy in steps never ends. In WAL mode the one step
    holds up no writer. The connection that wrote the copy is then closed.
 5. The check, on a new connection to the `.partial` opened with `mode=ro` (the one that wrote it answers from its
-   memory, and passes a file whose first page is damaged): `PRAGMA integrity_check` gives the one row `ok`, and `user_version` is the source's.
+   memory, and passes a file whose first page is damaged): `PRAGMA integrity_check` gives the one row `ok`, `user_version` is the source's, and the
+   file is `page_count` times `page_size` bytes long (`integrity_check` can pass a file cut short in its last page).
 6. `os.rename` to the final name and `os.fsync` of the folder; then all but the newest `keep` files matching
    `aiportal-????????T??????Z.db` are deleted, by name, but never the copy just made (after a clock set back its
    name can be the oldest, and fifteen stay). No other file is touched.
 
 A failure at 4 or 5 removes the `.partial` file and its companions, deletes nothing else and raises
-`BackupError`. Both connections are closed before a rename or a removal. `aiportal
+`BackupError`, in one line; damage found by the check is said of the copy, not of the database. Both connections are closed before a rename or a removal. `aiportal
 db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr and returns 1. A missing database's
 message names its path: the command runs from a timer, where a wrong path must be seen.
 
@@ -955,6 +956,9 @@ message names its path: the command runs from a timer, where a wrong path must b
   - `test_a_damaged_copy_is_refused`: with fourteen copies present, `_problem` replaced by one that first writes
     zeros over bytes 100 to 3999 of the `.partial` and then calls the real one: `BackupError`, the same fourteen
     names. It must fail when the check uses the connection that wrote the copy, and when `integrity_check` is skipped.
+  - `test_what_the_check_reports_is_believed`: damage for which `integrity_check` returns rows and does not raise
+    (the test asserts that it does so): refused, in one line. It must fail when the rows are ignored.
+  - `test_a_copy_cut_short_is_refused`: 100 bytes cut off the end before the check: `BackupError`.
   - `test_a_copy_of_another_version_is_refused`: the real `_problem` on a good copy gives `None` for its version and
     a text naming both versions for another.
   - `test_the_copy_has_no_final_name_until_it_is_checked`: seen from a `_problem` that calls the real one, the
