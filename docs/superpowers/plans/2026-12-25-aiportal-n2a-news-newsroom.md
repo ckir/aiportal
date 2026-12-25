@@ -1,5 +1,9 @@
 # aiportal N2a: the newsroom writes and checks news (nothing shown yet) Implementation Plan
 
+> **PARKED 2026-12-25.** The owner put interviews before news. This plan is not approved and its
+> schema numbers are stale: interviews take schema version 3, so this becomes version 4 and its
+> schema task, upgrade chain and front desk refusal test must be rewritten against that code.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Each edition, beside its prompt matchup, fetches the approved feeds, picks up to two stories, has one roster model write each from the fetched page and another check it, and stores the result. No page shows any of it.

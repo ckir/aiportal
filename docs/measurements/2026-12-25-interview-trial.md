@@ -44,7 +44,8 @@ apart.
 - The largest prompt was about 2,000 tokens at the sixth question; the history is no burden.
 - Within one editor's interview, no two answers share more than 3 percent of their four-word
   runs (Mistral's two answers: 11 percent, both opening "As a large language model").
-- Five of seven referred back to an earlier answer at least once.
+- Six of seven used a word that refers back ("earlier", "before", "previously") at least once;
+  `poolside-laguna-xs-2.1` did not. A word count, not a reading.
 - `lfm3-1.7b` named itself in three answers and `gemma-4-26b-a4b` its maker in one; the others
   did not name themselves.
 - No answer used markdown; answers had one to five paragraphs.

@@ -99,30 +99,34 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
 
 ### 6.2 Who is interviewed, and when
 
-- One interview per calendar week (Monday to Sunday in the newsroom's time zone). It starts at
-  the first firing at or after `interview_weekday` (shipped: Sunday) and the newsroom's
-  `not_before` hour, if none was started that week. A week the machine missed is skipped, not
-  made up. **[call]**
+- One interview per interview week: the seven days that begin on `interview_weekday` (shipped:
+  Sunday) in the newsroom's time zone. It starts at the first firing of that week that is past
+  the newsroom's `not_before` hour on its day and finds a model to interview, if none was
+  started that week. A week the machine missed is skipped, not made up. **[call]**
 - The current group is the first group, in file order, that some roster model still owes. Only
   models on the roster with `interviews` not set to false can owe anything. A model owes a
   group when it
   has no published interview for that group (a withdrawn one counts as published) and has
-  failed it fewer than `interview_tries`
-  times (shipped: 2). When no model owes any group, no interview starts and a note says the
+  fewer than `interview_tries` (shipped: 2) failed tries at it from earlier weeks. A failed
+  try is a failed interview, or a week in which it was not ready (below); each is a stored
+  row (6.7). When no model owes any group, no interview starts and a note says the
   questions are used up. New questions are added as a new group at the end of the file; adding
   a question to a group that models have already answered does not reopen it. **[call]**
 - The subject is, among the models that owe the current group and that the gateway lists as
   ready, the one interviewed longest ago (never interviewed first, then roster order). **[call]**
 - **Groups move forward only.** Once the newsroom has moved past a group it is not reopened: a
   model added to the roster later owes the current group and those after it, not the earlier
-  ones. Without this, re-picking the roster would keep pulling the site back to the first
+  ones. A group is passed, and recorded as passed, at the first firing that could start an
+  interview and finds that no roster model owes it. Without this, re-picking the roster would keep pulling the site back to the first
   group. **[call; the owner's to overrule, see section 10]**
-- An interview may start at any firing from `interview_weekday` to the end of that week, so a
-  gateway that is closed on Sunday morning costs nothing. **A week that ends with no interview
-  started, because no model that owes the current group was ready at any firing,** writes a
-  note and counts as one failed try for each of them; this is settled at the first firing of
-  the following week. So a model that is never reachable
-  stops holding the group after `interview_tries` such weeks. **[call]**
+- An interview may start at any firing of its week, so a gateway that is closed on Sunday
+  morning costs nothing. **A week that ends with no interview started, although the gateway
+  answered and listed no model that owes the current group,** counts as one failed try for
+  each of those models. It is recorded like this: such a firing writes a note and one
+  not-ready row per owing model for that week (once per week); when an interview does start
+  later that week, the week's not-ready rows are deleted. A firing that cannot reach the
+  gateway records nothing. Rows of the current week do not count yet. So a model that is never
+  reachable stops holding the group after `interview_tries` such weeks. **[call]**
 - A model added to the roster owes the current group from then on. A model that
   leaves the roster keeps its published interviews; one that leaves while its interview is open
   has that interview failed at the next firing. A roster entry may carry `interviews = false`
@@ -236,14 +240,21 @@ Other models on these questions: GPT-OSS 120B · Nemotron 3.5 Super VL
 Schema version 3. **[call]**
 
 - `interview`: id, group id, group titles as asked, editor id, display name, maker, family, the week it belongs to
-  (unique; the ISO week of its start in the newsroom's time zone, written like `2027-W01`), state (`open`, `published`, `failed`), started, deadline, published, withdrawn
+  (unique; the date of the first day of its interview week in the newsroom's time zone, written like `2027-01-03`), state (`open`, `published`, `failed`), started, deadline, published, withdrawn
   (a time or empty), calls used.
 - `interview_answer`: interview, position, question id, the English and Greek wording as asked,
   whether it asks for questions, the accepted text (empty until accepted), the routed-via
   value, the time accepted, and how many times it was asked again after a failed check. One
   row per interview and position, all written when the interview starts.
 - `question_suggestion`: id, interview, the text, created, handled (a time or empty).
+- `interview_try`: editor id, group id, week, reason (`failed` or `not_ready`), created; one
+  row per editor, group and week. This is where "failed tries" are counted.
+- `interview_group`: group id, the time it was passed. A group with a row is never reopened;
+  the current group is the first in file order without one.
 - `attempt` gains an interview reference and a position, so every call is on record as today.
+  Interview calls have the purpose `interview`, so they change neither the order in which
+  editors are picked for matchups nor the reliability figures on the profile pages, and they
+  are not counted against an edition's call limit.
 - The parked news plan becomes version 4. Its schema task, its upgrade chain and its front
   desk refusal test must be rewritten against the code this work lands; the plan says so
   before it is executed.
@@ -354,3 +365,7 @@ Nothing new: Python, SQLite, Flask, the existing gateway client and stand-in gat
 Findings a review round raised and set aside are listed here, one line each, with the reason.
 
 - None. (Round 2's seven findings and round 1's five were all folded.)
+
+Changed after approval, before the plan (2026-12-25), each marked above: the interview week
+runs from `interview_weekday`, not Monday; failed tries and passed groups have their own
+tables. The owner is told of both when the plan is handed over.
