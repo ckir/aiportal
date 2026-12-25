@@ -117,7 +117,8 @@ down must exist before it is shown (ruled for news on 2026-12-25, applied here).
 - **Groups move forward only.** Once the newsroom has moved past a group it is not reopened: a
   model added to the roster later owes the current group and those after it, not the earlier
   ones. A group is passed, and recorded as passed, at the first firing that could start an
-  interview and finds that no roster model owes it. Without this, re-picking the roster would keep pulling the site back to the first
+  interview and finds that no roster model owes it, provided at least one roster model may be
+  interviewed at all: while none may (every one switched off), nothing is passed. Without this, re-picking the roster would keep pulling the site back to the first
   group. **[call; the owner's to overrule, see section 10]**
 - An interview may start at any firing of its week, so a gateway that is closed on Sunday
   morning costs nothing. **A week that ends with no interview started, although the gateway

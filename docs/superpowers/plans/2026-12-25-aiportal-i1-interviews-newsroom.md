@@ -150,7 +150,7 @@ In `_SCHEMA` the tables are written with `IF NOT EXISTS` like their neighbours a
   - `test_a_version_1_file_goes_through_2_to_3`: the version 1 fixture opens at 3.
   - extend `test_an_upgraded_file_and_a_new_file_have_the_same_schema` (line 486) to compare a file upgraded from 1, one upgraded from 2 and a new one.
   - `test_only_one_interview_may_be_open`, `test_a_model_has_one_published_interview_per_group`, `test_only_a_published_interview_can_be_withdrawn`, `test_a_failed_interview_needs_a_reason`, `test_one_try_per_editor_group_and_week`: each inserts the offending row and expects `sqlite3.IntegrityError`.
-  - Change the pinned numbers: `tests/test_db.py:197` (`== SCHEMA_VERSION == 3`), `:212` and `:311` (unknown version becomes 4) with their messages at `:216` and `:314` (`"has schema version 4; this program knows 3"`), `:348`, `:377`, `:531` (end at 3), `:460` (`"has schema version 1; this program knows 3"`); `tests/test_cli.py:503` (unknown becomes 4) with its message at `:509`, `:521` and `:524` (version 3). Lines 359-362 and `tests/test_cli.py:541` keep their numbers: a failed first step still leaves version 1 and still says "schema version 2".
+  - Change the pinned numbers: `tests/test_db.py:197` (`== SCHEMA_VERSION == 3`), `:212` and `:311` (unknown version becomes 4) with their messages at `:216` and `:314` (`"has schema version 4; this program knows 3"`), `:348`, `:377`, `:531` (end at 3), `:439` (`knows 3`), `:460` (`"has schema version 1; this program knows 3"`); `tests/test_cli.py:503` (unknown becomes 4) with its message at `:509`, `:521` and `:524` (version 3). Lines 359-362 and `tests/test_cli.py:541` keep their numbers: a failed first step still leaves version 1 and still says "schema version 2".
   - `test_frontdesk_open_refuses_version_2`: a version 2 file is refused by `open_db_frontdesk` with `"has schema version 2; this program knows 3"`.
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_db.py tests/test_cli.py -q`. Expected: the new and changed tests fail.
@@ -369,7 +369,7 @@ Rules (spec 6.2), in the order `start_interview` applies them:
 1. When `interviews_enabled` is false, return None. `local = clock().astimezone(config.timezone)`; when `local.time() < newsroom.config.not_before`, return None.
 2. `week = week_of(...)`: `local.date() - timedelta(days=(local.weekday() - interview_weekday) % 7)`.
 3. When an `interview` row has that week, or any interview is open, return None.
-4. Walk the groups in file order, skipping those with an `interview_group` row. For each: when `owing(...)` is empty, insert its `interview_group` row (`passed_at` now) and go on; otherwise it is the current group. When no group is left, write the note kind `interview_questions_used_up` (text `"every model has answered every group"`) and return None.
+4. The eligible editors are those on the roster with `interviews` true and non-empty `upstream_ids`. When there is none, write the note kind `interview_nobody_eligible` (text `"no roster model may be interviewed"`) and return None: **no group is ever passed while nobody is eligible**, or switching every model off and on again would use up all the questions. Otherwise walk the groups in file order, skipping those with an `interview_group` row. For each: when `owing(...)` is empty, insert its `interview_group` row (`passed_at` now) and go on; otherwise it is the current group. When no group is left, write the note kind `interview_questions_used_up` (text `"every model has answered every group"`) and return None.
 5. `owing`: editors with `interviews` true and non-empty `upstream_ids`, that have no interview with `state = 'published'` for that group, and fewer than `interview_tries` rows in `interview_try` for that editor and group with `week < ?` (the current week).
 6. Ask the gateway who is ready (`_on_duty`). On `GatewayUnreachable`: return None and write nothing.
 7. When no owing editor is ready: write the note kind `interview_no_model_ready` (text `"no model that owes the group <group id> is ready"`), and `INSERT OR IGNORE` one `interview_try` row with reason `not_ready` for each owing editor and this week. Return None.
@@ -390,6 +390,7 @@ Rules (spec 6.2), in the order `start_interview` applies them:
   - `test_a_group_nobody_owes_is_passed_and_the_next_begins`: every editor has a published interview for `existence`; the start makes an `interview_group` row and an interview for `future`.
   - `test_a_passed_group_is_not_reopened_for_a_newcomer`: with `existence` passed, a roster with one more editor starts `future`.
   - `test_when_nobody_owes_anything_a_note_says_so`.
+  - `test_no_group_is_passed_while_no_model_is_eligible`: a roster whose editors all have `interviews` false → note `interview_nobody_eligible`, `interview_group` empty, no request to the gateway; with the flags back on, the next firing starts `existence`. `current_group` on the all-off roster returns None and writes nothing.
   - `test_a_withdrawn_interview_still_counts_as_done`.
   - `test_a_missed_week_records_nothing` (Review Focus 5): an interview in week 1; the clock jumps to week 3; one interview starts for week 3, none for week 2, and `interview_try` is empty.
   - `test_current_group_reads_only`: on a database where the first group is owed by nobody, `current_group` returns the second and `interview_group` stays empty.
@@ -407,7 +408,7 @@ Rules (spec 6.2), in the order `start_interview` applies them:
 **Files:**
 - Modify: `src/aiportal/interview.py`, `tests/test_interview.py`
 - Modify: `src/aiportal/newsroom.py` (`_open_attempt` at 136-143, `run_once` at 518-544)
-- Modify: `tests/newsroom_data.py` (`check_invariants`), `tests/test_cli.py:195`
+- Modify: `tests/newsroom_data.py` (`check_invariants`), `tests/test_cli.py:195`, `tests/test_newsroom.py` (lines 803, 946, 1007 and 1014 compare the whole result of `run_once`: each gains `"interview": None`)
 
 **Interfaces:**
 - Consumes: Task 5; `check_answer`, `links_in` (`src/aiportal/checks.py:58`, `:30`); `authorship_ok` (`src/aiportal/roster.py:114`); `_close_attempt`, `_clean`.
@@ -462,7 +463,7 @@ Add to `check_invariants`: a published interview has an answer without text; an 
   - `test_two_firings_make_a_two_question_interview`: firing 1 starts and asks q01, firing 2 asks q02 and publishes; the result's `interview` is `"open"` then `"published"`; `published_at` set; both texts stored.
   - `test_each_call_carries_the_conversation_so_far`: capture requests with `g.on_request`; the second call's messages are exactly `[system INTERVIEW_INSTRUCTIONS, user "First question?", assistant <answer 1>, user "Second question?"]`, and no message holds a Greek letter.
   - `test_one_interview_call_per_firing`.
-  - `test_a_failed_check_is_asked_again_once`: 20 words then a good answer → accepted, `reasks == 1`, three attempts.
+  - `test_a_failed_check_is_asked_again_once`: q01 gets 20 words, then a good answer, then q02 a good answer, over three firings → published, q01's `reasks == 1`, three interview attempts in all, the first with codes `["too_short"]`.
   - `test_a_second_failed_check_on_one_question_fails_the_interview` (Review Focus 3): `finish_reason="length"` twice → `failed`, reason `checks`, one `interview_try` row `failed`, note `interview_failed`, no suggestion.
   - `test_an_answer_with_a_link_or_from_another_model_fails_the_check`: parametrised; codes `["has_link"]`, `["wrong_author"]`.
   - `test_an_answer_may_name_its_model`: an answer holding the editor's display name is accepted.
@@ -550,7 +551,7 @@ Output, exactly:
   - `new suggestions: <count of unhandled>`.
   The three interview note kinds appear through the existing notes loop (`src/aiportal/cli.py:236-242`) with no change.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`. First the environment: add `tests/data/interview-off.toml`, the frozen file with `interviews_enabled = false`, and point the command tests' environment at it (in the autouse fixture at `tests/test_cli.py:41`, after its loop over `FROZEN_ENV`), so that every existing `newsroom-run` test keeps its calls and its output but for the added ` interview=none`; the new tests below set `AIPORTAL_INTERVIEW_FILE` to `tests/data/interview.toml` themselves. Then, in the manner of the status test at line 244: the three lines on a database with no interview; with an open one (`answers=1/2 calls=1/5`); with a failed one (`reason=checks`); with a published, withdrawn one and one unhandled suggestion; with the switched-off file (`next interview: none (interviews are switched off)`); `test_a_bad_interview_file_does_not_stop_the_matchup` (a full edition is published, exit 0, the error on standard error, the line ends ` interview=none`, no interview row); `test_status_names_a_bad_interview_file`; `test_newsroom_run_prints_the_interview_state`.
+- [ ] **Step 1: Write the failing tests** in `tests/test_cli.py`. First the environment: add `tests/data/interview-off.toml`, the frozen file with `interviews_enabled = false`, and point the command tests' environment at it (in the autouse fixture at `tests/test_cli.py:41`, after its loop over `FROZEN_ENV`), so that every existing `newsroom-run` test keeps its calls and its output but for the added ` interview=none`; the new tests below set `AIPORTAL_INTERVIEW_FILE` to `tests/data/interview.toml` themselves. Every existing status test that compares the whole output (`test_newsroom_status_after_an_edition` at line 232 and the others between lines 227 and 489 that list all lines) gains, after its `check codes:` line, `last interview: none`, `next interview: none (interviews are switched off)` and `new suggestions: 0`. Then the new tests, in the manner of the one at line 232: the three lines on a database with no interview; with an open one (`answers=1/2 calls=1/5`); with a failed one (`reason=checks`); with a published, withdrawn one and one unhandled suggestion; with the switched-off file (`next interview: none (interviews are switched off)`); `test_a_bad_interview_file_does_not_stop_the_matchup` (a full edition is published, exit 0, the error on standard error, the line ends ` interview=none`, no interview row); `test_status_names_a_bad_interview_file`; `test_newsroom_run_prints_the_interview_state`.
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_cli.py -q`. Expected: the new tests fail.
 
@@ -580,7 +581,7 @@ After the capstone review, the test audit and the owner's merge: (1) stop `aipor
 
 - None yet.
 
-Round 1, folded: a bad interview file no longer stops the firing; Task 5's file list names the moved test helpers (solo); twelve line citations corrected, three message lines added to Task 1, the English check compares whole lines (agy, each measured). Round 2, folded: status says when interviews are switched off; the rollout upgrades the database before the front desk starts (agy, both measured).
+Round 1, folded: a bad interview file no longer stops the firing; Task 5's file list names the moved test helpers (solo); twelve line citations corrected, three message lines added to Task 1, the English check compares whole lines (agy, each measured). Round 2, folded: status says when interviews are switched off; the rollout upgrades the database before the front desk starts (agy, both measured). Before round 3, folded: no group is passed while no model is eligible; the existing tests each task changes are named.
 
 ## Self-audit (2026-12-25)
 
