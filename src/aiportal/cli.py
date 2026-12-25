@@ -27,7 +27,9 @@ from aiportal.interview_admin import (
 from aiportal.interview_config import InterviewConfig, load_interview_config
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
+from aiportal.page_totals import KINDS, Totals, TotalsError, read_totals, totals_file
 from aiportal.poll import authorship_or_none, poll_once, poll_report
+from aiportal.readers import by_day, returning
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
 
@@ -423,6 +425,49 @@ def _newsroom_status() -> int:
     return 0
 
 
+def _number_of(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def _readers() -> int:
+    settings = load_settings()
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet")
+        return 0
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    with closing(open_db_readonly(settings.db_file)) as db:
+        db.execute("BEGIN")  # one snapshot: the days and the count belong together
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            print("no newsroom data yet")
+            return 0
+        acted, again = by_day(db), returning(db)
+
+    path = totals_file(settings.db_file)
+    totals: Totals = {}
+    code = 0
+    try:
+        path.stat()  # `read_totals` gives nothing both for no file and for an empty object
+        totals = read_totals(path)
+    except FileNotFoundError:
+        print(f"no page totals yet: {path}")
+    except (TotalsError, OSError) as error:
+        print(f"cannot read page totals: {error}", file=sys.stderr)
+        code = 1
+    for day in sorted(totals.keys() | acted.keys(), reverse=True):
+        counts = totals.get(day, {})
+        line = f"{day}  {_number_of(sum(counts.values()), 'page')}"
+        kinds = ", ".join(f"{kind} {counts[kind]}" for kind in KINDS if counts.get(kind))
+        if kinds:
+            line += f" ({kinds})"
+        print(f"{line}  {_number_of(acted.get(day, 0), 'reader')} acted")
+    print(f"{_number_of(again, 'reader')} acted on more than one day")
+    return code
+
+
 def _interview_command(args: argparse.Namespace) -> int:
     """The six commands about interviews and suggested questions. None takes the newsroom lock."""
     settings = load_settings()
@@ -480,6 +525,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
     commands.add_parser("db-upgrade", help="move the database to this program's schema version")
     commands.add_parser("frontdesk", help="serve the site on this machine")
+    commands.add_parser("readers", help="say how many pages were served each day and how many readers acted")
     commands.add_parser("interviews", help="list the interviews, newest first")
     for name, text in (
         ("interview-show", "print one interview"),
@@ -503,6 +549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _db_upgrade()
         if args.command == "frontdesk":
             return _frontdesk()
+        if args.command == "readers":
+            return _readers()
         if args.command == "suggestions" or args.command.startswith("interview"):
             return _interview_command(args)
         settings = load_settings()

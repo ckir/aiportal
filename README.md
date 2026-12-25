@@ -84,6 +84,7 @@ file only and is never printed or logged.
 | `uv run aiportal newsroom-status` | says what the newsroom has done; calls no model |
 | `uv run aiportal db-upgrade` | moves the database to the schema version of this code; refuses while a newsroom run is in progress |
 | `uv run aiportal frontdesk` | serves the site on this machine |
+| `uv run aiportal readers` | prints each day's page totals and how many readers acted, and how many came back |
 | `uv run aiportal interviews` | lists the interviews, newest first |
 | `uv run aiportal interview-show <id>` | prints one interview |
 | `uv run aiportal interview-withdraw <id>` | takes a published interview down |

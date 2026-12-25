@@ -28,6 +28,7 @@ from served import (
 from aiportal.db import open_db, open_db_readonly
 from aiportal.frontdesk.identity import range_digest
 from aiportal.frontdesk.store import load_matchup
+from aiportal.page_totals import read_totals
 
 HEADER = "X-Aiportal-Client-Address"
 ORIGIN = "https://kirgoussios.com"
@@ -225,3 +226,11 @@ def test_every_name_in_the_configuration_is_gunicorn_s(monkeypatch):
     monkeypatch.delenv("GUNICORN_CMD_ARGS", raising=False)
     names = {name for name in runpy.run_path(str(CONFIGURATION)) if not name.startswith("_") and name != "os"}
     assert names - set(gunicorn.config.Config().settings) == set()
+
+
+def test_the_totals_are_written_when_the_server_stops(served, tmp_path):
+    for path in ("/", "/about", "/about"):
+        assert served.client.get(path).status_code == 200
+    served.stop()
+    days = read_totals(tmp_path / "page-totals.json")
+    assert sum(number for kinds in days.values() for number in kinds.values()) == 3

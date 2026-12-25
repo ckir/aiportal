@@ -49,6 +49,7 @@ from aiportal.frontdesk.store import (
     load_matchup,
     record_reaction,
 )
+from aiportal.page_totals import KINDS
 from aiportal.roster import Roster
 
 _COOKIE = "aiportal_reader"
@@ -56,6 +57,7 @@ _COOKIE_SECONDS = 365 * 24 * 60 * 60
 _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
 _WINDOW = timedelta(seconds=60)
 _RECENT_RESULTS = 10
+_KIND_OF = {"profile": "model", "rss": "feed"}  # where a page's kind is not its endpoint's name
 _LARGEST_REQUEST = 16 * 1024  # bytes; a vote's form is a few hundred
 _HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';"
@@ -263,7 +265,8 @@ _NO_TRACEBACK = _NoTraceback()
 
 def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
                clock: Callable[[], datetime],
-               shuffle: Callable[[list[int]], None] = random.shuffle) -> Flask:
+               shuffle: Callable[[list[int]], None] = random.shuffle,
+               count_page: Callable[[str], None] | None = None) -> Flask:
     app = Flask(__name__)
     app.url_map.converters["int"] = _AsciiInteger  # before the routes that use it
     app.jinja_env.finalize = _without_controls
@@ -309,6 +312,18 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @app.after_request
     def add_headers(response):
         response.headers.update(_HEADERS)
+        return response
+
+    @app.after_request
+    def count_answered_page(response):
+        # Not HEAD, which runs the same view and is answered 200 too.
+        if count_page is not None and request.method == "GET" and response.status_code == 200:
+            kind = _KIND_OF.get(request.endpoint, request.endpoint)
+            if kind in KINDS:
+                try:
+                    count_page(kind)
+                except Exception as error:  # noqa: BLE001 - the page is made: counting must not lose it
+                    logging.getLogger("aiportal.frontdesk").warning("could not count a page: %s", type(error).__name__)
         return response
 
     def posted_matchup() -> int | None:
