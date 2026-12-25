@@ -285,7 +285,7 @@ Behaviour:
 
 **Starting.** `_insert_edition` writes `news_state = 'pending'` when `newsroom.feeds` is not empty and `config.news_stories > 0`, else `'closed'`.
 
-**`gather_news`** (only when `news_state = 'pending'`): reads `seen_links` (`SELECT link FROM story`), calls `newsroom.gather(newsroom.feeds, config=…, now=newsroom.clock(), seen_links=…)` outside any transaction, then in one transaction inserts a `story` row per candidate (`slot` 1, 2, …; `state = 'open'`; a candidate whose link is by now taken is left out) and sets `news_state = 'gathered'`, or `'closed'` when no story was inserted. Notes: `feed_failed` with the text `<n> of <m> feeds could not be read: <host> (<reason>), …` when any failed; `no_news` with `no story could be gathered` when none was inserted.
+**`gather_news`** (only when `news_state = 'pending'`): reads `seen_links` (`SELECT link FROM story`), calls `newsroom.gather(newsroom.feeds, config=…, now=newsroom.clock(), seen_links=…)` outside any transaction, then in one transaction inserts a `story` row per candidate (`slot` 1, 2, …; `state = 'open'`; a candidate whose link is by now taken is left out) and sets `news_state = 'gathered'`, or `'closed'` when no story was inserted. Any other exception raised by `newsroom.gather` is caught here and nowhere else: `news_state` becomes `'closed'` and a note `news_failed` is written with the text `gathering failed: <the exception's type name>` (never its message, which may quote a page). Without this, a defect in gathering would stop the edition from ever closing and no later edition could start. Notes: `feed_failed` with the text `<n> of <m> feeds could not be read: <host> (<reason>), …` when any failed; `no_news` with `no story could be gathered` when none was inserted.
 
 **`work_news`** (only when `news_state = 'gathered'`): for each `open` story in slot order, repeat until the story is no longer open, nothing more can be done for it now, the deadline has passed or a call comes back `unreachable` (then stop all news work for this firing):
 
@@ -298,7 +298,7 @@ Behaviour:
 
 Every call first checks `calls_used >= max_calls_per_edition`: then note `cap_reached` (the existing text) and stop news work. An `unreachable` call gives its count back, as `_take_no_answer` does. An editor that has left the roster is never asked.
 
-**`settle_news`**: when `news_state = 'gathered'` and no story is `open` → `news_state = 'closed'`. When the edition's deadline has passed: every `open` story becomes `dropped`, every `written` article becomes `unchecked`, `news_state = 'closed'`, in one transaction.
+**`settle_news`**: when `news_state = 'gathered'` and no story is `open` → `news_state = 'closed'`. When the edition's deadline has passed, whatever `news_state` is (`pending` included: nothing is gathered after the deadline, and `gather_news` does nothing then): every `open` story becomes `dropped`, every `written` article becomes `unchecked`, `news_state = 'closed'`, in one transaction.
 
 **The edition's end.** `settle` no longer writes `edition.closed_at`. `_work` becomes: the matchup part as today (returning nothing early: a matchup left `open` no longer skips what follows), then `gather_news`, `work_news`, `settle_news`, then `closed_at` is set when the matchup's state is not `open` and `news_state` is `closed` or NULL. `_work` still returns the matchup's state. `run_once`'s result gains `"stories"`: the number of `ready` stories of the edition, or None.
 
@@ -322,6 +322,8 @@ Every call first checks `calls_used >= max_calls_per_edition`: then note `cap_re
   - `test_a_link_already_used_by_an_earlier_edition_is_not_stored_again`.
   - `test_an_edition_with_no_feeds_behaves_as_before` (`news_state = 'closed'`, the fake never called).
   - `test_an_edition_from_before_version_3_closes_as_before` (`news_state` NULL, matchup settles → `closed_at` set).
+  - `test_a_failure_inside_gathering_closes_news_with_a_note_and_the_edition_still_closes` (the fake raises `RuntimeError("secret page text")`; the note's text is `gathering failed: RuntimeError`; the matchup is published as usual).
+  - `test_news_never_gathered_before_the_deadline_is_closed_at_it` (`news_state` left `pending`, clock past the deadline: the fake is not called, `news_state = 'closed'`, `closed_at` set).
   - `test_two_stories_use_different_writers_when_two_are_free` is **not** required: say in a comment that a writer may write both stories.
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_newsroom_news.py` — fails.
 - [ ] **Step 3: Implement.** Existing tests in `tests/test_newsroom.py` that assert `closed_at` straight after `settle` are changed to assert it after `_work` or `run_once`; list each in the task report. No other existing test changes.
@@ -335,7 +337,7 @@ Every call first checks `calls_used >= max_calls_per_edition`: then note `cap_re
 - Test: `tests/test_cli.py`
 
 **Interfaces:**
-- `_newsroom_run` loads the feeds (`load_feeds(settings.feeds_file)`) and passes them to `Newsroom`; its printed line gains `stories=<n or none>` after `matchup=`.
+- `_newsroom_run` loads the feeds (`load_feeds(settings.feeds_file)`) and passes them to `Newsroom`; its printed line gains `stories=<n or none>` after `matchup=`. The line is printed from `run_once`'s result in order, so the key is inserted there after `matchup`; existing tests that assert the whole line (`edition=… matchup=… calls=… note=…`) are updated to hold `stories=`, and each is listed in the task report.
 - `_status_of_database` adds, after the `last edition:` line: `news in the last edition: none` when `news_state` is NULL or the edition has no story, else `news in the last edition: ready=<n> open=<n> dropped=<n>`; and after `check codes:` a line `last ready story: none` or `last ready story: <title, cut to 80 characters> by=<editor_id> checked_by=<editor_id> at=<checked_at>`.
 - `README.md`: the status table marks N2a; a short section "News" says what is gathered, from which file, that nothing is shown yet, and how to turn news off (`news_stories = 0` or an empty feed list). `TODO.md`: the entry "`extract_text` keeps paragraph text only… Decide in plan N2" is removed; a section "News (plan N2a): left open on purpose" lists decisions 7, 8 and 9 above and "the checker's catch rate on natural errors is unmeasured".
 
@@ -366,3 +368,9 @@ Every call first checks `calls_used >= max_calls_per_edition`: then note `cap_re
 - **Spec coverage.** 6.2 (edition contents, feeds fetched once at the start): Tasks 6 and 7, at the size the owner chose. 6.3 (resumable firings, no call in a transaction): Task 7. 6.4 (allowed hosts, limits, minimum length, ageing, a maximum list, quoted material): Tasks 2, 5, 6; "offered to the orchestrator" and merged stories are departures 7 and 9. 6.6 (authorship, completeness, sources, the second check, unreadable verdict is no verdict, never published unchecked, verdict stored): Tasks 3, 5, 7. 6.6 "the assignment goes to a standby": Task 7, one standby. Section 10 (the second check's quality, article writing within limits): Task 5 Step 6 and Task 9, partly; the rest is listed as unmeasured.
 - **Known gaps, stated.** The check that "every link points to a host on the allowed list" is met by construction: the only link an article may hold is its story's, which is on its feed's host. A checker's wrong fault costs a good article; nothing measures how often. A story dropped today is never retried, because its link stays in `story`.
 - **Types.** `Candidate`/`Gathered` (Task 6) are what `Newsroom.gather` returns (Task 7); `parse_news_verdict` (Task 3) is used by Task 5's script and Task 7; `Roster.news_writers`/`news_checkers` (Task 4) by Task 7; `Settings.feeds_file` (Task 4) by Task 8.
+
+## Stand-downs
+
+Findings a review round raised and set aside are listed here, one line each, with the reason.
+
+- None yet.
