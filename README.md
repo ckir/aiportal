@@ -23,6 +23,8 @@ Under construction. Nothing is public yet: the site runs on the owner's machine 
 | N2 | The news path: sources, articles with links, a second model's check | not started |
 | D | Deployment on the owner's machine | not started |
 
+Weekly interviews with one model are made and stored, but not yet shown on the site.
+
 ## What the first version will be
 
 - An **arena** of open-ended prompts: several models answer the same prompt, shown side by side,
@@ -81,6 +83,12 @@ file only and is never printed or logged.
 | `uv run aiportal newsroom-status` | says what the newsroom has done; calls no model |
 | `uv run aiportal db-upgrade` | moves the database to the schema version of this code; refuses while a newsroom run is in progress |
 | `uv run aiportal frontdesk` | serves the site on this machine |
+| `uv run aiportal interviews` | lists the interviews, newest first |
+| `uv run aiportal interview-show <id>` | prints one interview |
+| `uv run aiportal interview-withdraw <id>` | takes a published interview down |
+| `uv run aiportal interview-restore <id>` | puts a withdrawn interview back |
+| `uv run aiportal suggestions` | lists the questions the models suggested |
+| `uv run aiportal suggestions --done <id>` | marks one suggestion as handled |
 
 Settings, each an environment variable with a default:
 
@@ -93,6 +101,7 @@ Settings, each an environment variable with a default:
 | `AIPORTAL_ROSTER_FILE` | `config/roster.toml` |
 | `AIPORTAL_NEWSROOM_FILE` | `config/newsroom.toml` |
 | `AIPORTAL_PROMPTS_FILE` | `config/prompts.toml` |
+| `AIPORTAL_INTERVIEW_FILE` | `config/interview.toml` |
 | `AIPORTAL_FRONTDESK_FILE` | `config/frontdesk.toml` |
 | `AIPORTAL_COOKIE_SECRET_FILE` | `~/.config/aiportal/cookie.secret` |
 
@@ -100,11 +109,16 @@ The newsroom's own settings (the owner's time zone, the hour an edition may star
 the length of an answer, the call cap, the editor-in-chief candidates) are in
 `config/newsroom.toml`.
 
+The interview questions and the interview settings are in `config/interview.toml`;
+`AIPORTAL_INTERVIEW_FILE` names another file. With `interviews_enabled = false` no new interview
+is started, and an open one is still continued to its end. The ids of groups and questions are
+permanent: stored interviews are matched to them, so never change or reuse one.
+
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
 machine only until plan D. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
 would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes
 are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that the newsroom has not yet moved to
-schema version 2.
+schema version 3.
 
 The unit files in `ops/dev/` are for development on one machine. They run a frozen checkout
 under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a

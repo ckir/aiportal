@@ -15,6 +15,7 @@ from pathlib import Path
 
 from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_frontdesk, open_db_readonly, to_db
 from aiportal.gateway import GatewayClient, GatewayUnreachable
+from aiportal.interview import _eligible, _longest_ago, current_group, owing, week_of
 from aiportal.interview_admin import (
     list_interviews,
     list_suggestions,
@@ -23,6 +24,7 @@ from aiportal.interview_admin import (
     show_interview,
     withdraw,
 )
+from aiportal.interview_config import InterviewConfig, load_interview_config
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
 from aiportal.poll import authorship_or_none, poll_once, poll_report
@@ -170,18 +172,29 @@ def _newsroom_lock(data_dir: Path) -> Iterator[bool]:
         yield True
 
 
+def _load_interview(settings: Settings) -> tuple[InterviewConfig | None, ConfigError | None]:
+    """The interview settings, or why they cannot be used: that must not stop the daily matchup."""
+    try:
+        return load_interview_config(settings.interview_file), None
+    except ConfigError as error:
+        return None, error
+
+
 def _newsroom_run() -> int:
     settings = load_settings()
     roster = load_roster(settings.roster_file)
     config = load_newsroom_config(settings.newsroom_file, roster)
     prompts = load_prompts(settings.prompts_file)
+    interview, interview_error = _load_interview(settings)
+    if interview_error is not None:
+        print(interview_error, file=sys.stderr)
     try:
         with _newsroom_lock(settings.data_dir) as locked:
             if not locked:
                 print("another run holds the lock: nothing done")
                 return 0
             with closing(open_db(settings.db_file)) as db, make_client(settings) as client:
-                result = run_once(Newsroom(db, client, roster, prompts, config, clock=_now))
+                result = run_once(Newsroom(db, client, roster, prompts, config, clock=_now, interview=interview))
     except OSError as error:
         return _cannot_use(error, settings.data_dir)
     print(" ".join(f"{name}={'none' if value is None else value}" for name, value in result.items()))
@@ -235,7 +248,53 @@ def _counts(values: list[str]) -> str:
     return ", ".join(f"{value}={number}" for value, number in sorted(Counter(values).items())) or "none"
 
 
-def _status_of_database(db: sqlite3.Connection, config: NewsroomConfig, now: datetime) -> list[str]:
+def _last_interview_line(db: sqlite3.Connection, interview: InterviewConfig | None) -> str:
+    row = db.execute(
+        "SELECT *,"
+        " (SELECT count(text) FROM interview_answer WHERE interview_id = interview.id) AS accepted,"
+        " (SELECT count(*) FROM interview_answer WHERE interview_id = interview.id) AS questions"
+        " FROM interview ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return "last interview: none"
+    line = (
+        f"last interview: id={row['id']} week={row['week']} model={row['editor_id']} group={row['group_id']}"
+        f" state={row['state']} answers={row['accepted']}/{row['questions']}"
+        f" calls={row['calls_used']}/{'?' if interview is None else interview.interview_max_calls}"
+    )
+    if row["state"] == "failed":
+        line += f" reason={row['failed_reason']}"
+    if row["withdrawn_at"] is not None:
+        line += " withdrawn"
+    return line
+
+
+def _next_interview_line(
+    db: sqlite3.Connection, roster: Roster, interview: InterviewConfig, config: NewsroomConfig, now: datetime
+) -> str:
+    """What the start rule would choose, readiness not asked. Reads only."""
+    if not interview.interviews_enabled:
+        return "next interview: none (interviews are switched off)"
+    week = week_of(now, config.timezone, interview.interview_weekday)
+    if db.execute("SELECT 1 FROM interview WHERE week = ?", (week,)).fetchone() is not None:
+        return "next interview: this week's is made"
+    group = current_group(db, roster, interview, week)
+    if group is None:
+        why = "the questions are used up" if _eligible(roster) else "no roster model may be interviewed"
+        return f"next interview: none ({why})"
+    editor = _longest_ago(db, owing(db, roster, interview, group, week))
+    return f"next interview: model={editor.id} group={group.id}"
+
+
+def _status_of_database(
+    db: sqlite3.Connection,
+    config: NewsroomConfig,
+    now: datetime,
+    roster: Roster,
+    interview: InterviewConfig | None,
+    *,
+    interview_error: ConfigError | None = None,
+) -> list[str]:
     """The lines of `newsroom-status` that come before the count of roster members on duty."""
     last_run = db.execute("SELECT max(at) FROM note WHERE kind = 'last_run'").fetchone()[0]
     lines = [f"last run: {last_run or 'never'}"]
@@ -287,6 +346,15 @@ def _status_of_database(db: sqlite3.Connection, config: NewsroomConfig, now: dat
     lines.append(f"attempts in the last edition: {_counts([a['outcome'] or 'in progress' for a in attempts])}")
     codes = [code for a in attempts if a["check_codes"] is not None for code in json.loads(a["check_codes"])]
     lines.append(f"check codes: {_counts(codes)}")
+
+    lines.append(_last_interview_line(db, interview))
+    lines.append(
+        f"interview settings: {interview_error}"
+        if interview is None
+        else _next_interview_line(db, roster, interview, config, now)
+    )
+    unhandled = db.execute("SELECT count(*) FROM question_suggestion WHERE handled_at IS NULL").fetchone()[0]
+    lines.append(f"new suggestions: {unhandled}")
     return lines
 
 
@@ -294,6 +362,7 @@ def _newsroom_status() -> int:
     settings = load_settings()
     roster = load_roster(settings.roster_file)
     config = load_newsroom_config(settings.newsroom_file, roster)
+    interview, interview_error = _load_interview(settings)
     now = _now()
     try:
         # Not `Path.exists`: it calls a file that cannot be looked at absent.
@@ -310,7 +379,7 @@ def _newsroom_status() -> int:
         if db.execute("PRAGMA user_version").fetchone()[0] == 0:
             print("no newsroom data yet")
             return 0
-        lines = _status_of_database(db, config, now)
+        lines = _status_of_database(db, config, now, roster, interview, interview_error=interview_error)
         marks = ", ".join("?" * len(roster.editors))
         answering = db.execute(
             "SELECT count(DISTINCT editor_id) FROM attempt WHERE purpose = 'answer' AND accepted = 1"

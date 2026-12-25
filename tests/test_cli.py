@@ -9,6 +9,7 @@ import sys
 import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import flask
 import pytest
@@ -37,6 +38,10 @@ form_token_hours = 12
 cookie_secure = false
 """
 
+# The frozen interview settings, and the same file with interviews switched off.
+INTERVIEWS_ON = FROZEN_ENV["AIPORTAL_INTERVIEW_FILE"]
+INTERVIEWS_OFF = str(Path(__file__).parent / "data" / "interview-off.toml")
+
 
 @pytest.fixture(autouse=True)
 def isolated_settings(monkeypatch, tmp_path):
@@ -47,6 +52,8 @@ def isolated_settings(monkeypatch, tmp_path):
     monkeypatch.delenv("AIPORTAL_DB_FILE", raising=False)
     for name, value in FROZEN_ENV.items():
         monkeypatch.setenv(name, value)
+    # So that a `newsroom-run` makes the matchup's calls only, unless a test asks for interviews.
+    monkeypatch.setenv("AIPORTAL_INTERVIEW_FILE", INTERVIEWS_OFF)
 
 
 @pytest.fixture
@@ -246,6 +253,9 @@ def test_newsroom_status_after_an_edition(newsroom_cli, roster, capsys):
         f" published_at={at}",
         "attempts in the last edition: answered=5",
         "check codes: none",
+        "last interview: none",
+        "next interview: none (interviews are switched off)",
+        "new suggestions: 0",
         "roster on duty by the ready flag: 5",
         "roster answered in the last 24 hours: 4",
         "gateway: answered",
@@ -430,6 +440,9 @@ def test_newsroom_status_without_a_key_still_reports_the_database(monkeypatch, t
         "last published matchup: none",
         "attempts in the last edition: none",
         "check codes: none",
+        "last interview: none",
+        "next interview: none (interviews are switched off)",
+        "new suggestions: 0",
         "roster answered in the last 24 hours: 1",
         "gateway version: 9.9.9",
         "last routed via: host/model",
@@ -785,3 +798,203 @@ def test_interview_reading_commands_on_an_empty_database_file(monkeypatch, tmp_p
         assert cli.main(argv) == 0, argv
         assert capsys.readouterr().out == "no newsroom data yet\n", argv
     assert path.stat().st_size == 0
+
+
+@pytest.fixture
+def interviews_on(monkeypatch):
+    monkeypatch.setenv("AIPORTAL_INTERVIEW_FILE", INTERVIEWS_ON)
+
+
+def interview_lines(lines):
+    """The three lines about interviews, which follow `check codes:`."""
+    start = next(number for number, line in enumerate(lines) if line.startswith("check codes: ")) + 1
+    return lines[start : start + 3]
+
+
+def add_interview(db, editor_id, week, state, *, group="existence", answered=0, calls=0, reason=None, withdrawn=False):
+    """One interview of two questions, the first `answered` of them answered."""
+    at = f"{week}T09:00:00.000000Z"
+    interview_id = db.execute(
+        "INSERT INTO interview (week, group_id, group_title, group_title_el, editor_id, display_name, maker,"
+        " family, state, started_at, deadline_at, published_at, withdrawn_at, failed_reason, calls_used)"
+        " VALUES (?, ?, 'T', 'T-EL', ?, 'Name', 'Maker', 'family', ?, ?, ?, ?, ?, ?, ?)",
+        (week, group, editor_id, state, at, at, at if state == "published" else None,
+         at if withdrawn else None, reason, calls),
+    ).lastrowid
+    for position in (1, 2):
+        text = "An answer." if position <= answered else None
+        db.execute(
+            "INSERT INTO interview_answer (interview_id, position, question_id, question, question_el,"
+            " asks_for_questions, text, accepted_at) VALUES (?, ?, ?, 'Q?', 'Q-EL', 0, ?, ?)",
+            (interview_id, position, f"q0{position}", text, None if text is None else at),
+        )
+    return interview_id
+
+
+def add_suggestion(db, interview_id, question_id, *, handled=False):
+    at = "2026-12-21T09:00:00.000000Z"
+    db.execute(
+        "INSERT INTO question_suggestion (interview_id, question_id, text, created_at, handled_at)"
+        " VALUES (?, ?, 'Why?', ?, ?)",
+        (interview_id, question_id, at, at if handled else None),
+    )
+
+
+def test_newsroom_status_with_no_interview_names_the_next_one(newsroom_cli, interviews_on, tmp_path, capsys):
+    open_db(tmp_path / "data" / "aiportal.db").close()
+
+    assert interview_lines(status(capsys)) == [
+        "last interview: none",
+        "next interview: model=glm-5.3 group=existence",
+        "new suggestions: 0",
+    ]
+
+
+def test_newsroom_run_prints_the_interview_state(newsroom_cli, interviews_on, roster, capsys):
+    full_edition(newsroom_cli, roster)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == "edition=1 matchup=published calls=6 note=none interview=open\n"
+    assert captured.err == ""
+
+
+def test_newsroom_status_with_an_open_interview(newsroom_cli, interviews_on, roster, capsys):
+    full_edition(newsroom_cli, roster)
+    assert cli.main(["newsroom-run"]) == 0
+    capsys.readouterr()
+
+    at = "2026-12-25T08:00:00.000000Z"
+    edition_line = f"last edition: day=2026-12-25 state=closed matchup=published planned_by={CHIEF} calls=5/16"
+    published_line = (
+        "last published matchup: prompt=meet-a-person entries=4 voting_closes_at=2026-12-26T08:00:00.000000Z"
+        f" published_at={at}"
+    )
+    interview_line = (
+        "last interview: id=1 week=2026-12-20 model=glm-5.3 group=existence state=open answers=1/2 calls=1/5"
+    )
+    # The interview's call is the newest one, and is none of the edition's attempts.
+    routed_line = f"last routed via: host/{roster.get('glm-5.3').upstream_ids[0]}"
+    assert status(capsys) == [
+        f"last run: {at}",
+        edition_line,
+        published_line,
+        "attempts in the last edition: answered=5",
+        "check codes: none",
+        interview_line,
+        "next interview: this week's is made",
+        "new suggestions: 0",
+        "roster on duty by the ready flag: 5",
+        "roster answered in the last 24 hours: 4",
+        "gateway: answered",
+        "gateway version: 9.9.9",
+        routed_line,
+    ]
+
+
+def test_newsroom_status_with_a_failed_interview(newsroom_cli, interviews_on, tmp_path, capsys):
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_interview(db, "glm-5.3", "2026-12-13", "failed", answered=1, calls=3, reason="checks")
+
+    assert interview_lines(status(capsys))[0] == (
+        "last interview: id=1 week=2026-12-13 model=glm-5.3 group=existence state=failed answers=1/2 calls=3/5"
+        " reason=checks"
+    )
+
+
+def test_newsroom_status_with_a_withdrawn_interview_and_a_suggestion(newsroom_cli, interviews_on, tmp_path, capsys):
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_interview(db, "gemma-4-31b", "2026-12-06", "failed", reason="deadline")
+        interview_id = add_interview(
+            db, "glm-5.3", "2026-12-13", "published", answered=2, calls=2, withdrawn=True
+        )
+        add_suggestion(db, interview_id, "q01")
+        add_suggestion(db, interview_id, "q02", handled=True)
+
+    lines = interview_lines(status(capsys))
+
+    assert lines[0] == (
+        "last interview: id=2 week=2026-12-13 model=glm-5.3 group=existence state=published answers=2/2 calls=2/5"
+        " withdrawn"
+    )
+    assert lines[2] == "new suggestions: 1"
+
+
+def test_newsroom_status_with_interviews_switched_off(newsroom_cli, tmp_path, capsys):
+    # Checked first: this week has its interview, and the switch is still what the line says.
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_interview(db, "glm-5.3", "2026-12-20", "published", answered=2, calls=2)
+
+    assert interview_lines(status(capsys))[1] == "next interview: none (interviews are switched off)"
+
+
+def test_newsroom_status_next_interview_goes_to_the_model_interviewed_longest_ago(
+    newsroom_cli, interviews_on, tmp_path, capsys
+):
+    # The first three of the roster have been interviewed; the fourth has no upstream ids.
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        for editor_id, week in (("glm-5.3", "2026-12-13"), ("deepseek-v4.1-flash-1017", "2026-12-06"),
+                                (CHIEF, "2026-11-29")):
+            add_interview(db, editor_id, week, "failed", reason="checks")
+
+    assert interview_lines(status(capsys))[1] == "next interview: model=nemotron-3-ultra-550b group=existence"
+
+
+def test_newsroom_status_when_the_questions_are_used_up(newsroom_cli, interviews_on, tmp_path, capsys):
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        for group_id in ("existence", "future"):
+            db.execute("INSERT INTO interview_group (group_id, passed_at) VALUES (?, ?)", (group_id, to_db(NOW)))
+
+    assert interview_lines(status(capsys))[1] == "next interview: none (the questions are used up)"
+
+
+def test_newsroom_status_when_no_model_may_be_interviewed(
+    newsroom_cli, interviews_on, monkeypatch, tmp_path, capsys
+):
+    text = Path(FROZEN_ENV["AIPORTAL_ROSTER_FILE"]).read_text(encoding="utf-8")
+    roster_file = tmp_path / "roster.toml"
+    roster_file.write_text(text.replace("[[editor]]\n", "[[editor]]\ninterviews = false\n"), encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_ROSTER_FILE", str(roster_file))
+    open_db(tmp_path / "data" / "aiportal.db").close()
+
+    assert interview_lines(status(capsys))[1] == "next interview: none (no roster model may be interviewed)"
+
+
+@pytest.fixture(params=["bad", "missing"])
+def bad_interview_file(request, monkeypatch, tmp_path):
+    path = tmp_path / "bad-interview.toml"
+    if request.param == "bad":
+        path.write_text("interview_tries = ", encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_INTERVIEW_FILE", str(path))
+    return path
+
+
+def test_a_bad_interview_file_does_not_stop_the_matchup(newsroom_cli, bad_interview_file, roster, tmp_path, capsys):
+    full_edition(newsroom_cli, roster)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none\n"
+    assert str(bad_interview_file) in captured.err
+    assert len(captured.err.splitlines()) == 1
+    assert "Traceback" not in captured.err
+    with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+        assert db.execute("SELECT count(*) FROM interview").fetchone()[0] == 0
+
+
+def test_status_names_a_bad_interview_file(newsroom_cli, bad_interview_file, tmp_path, capsys):
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        interview_id = add_interview(db, "glm-5.3", "2026-12-13", "published", answered=2, calls=2)
+        add_suggestion(db, interview_id, "q01")
+
+    # `status` also asserts exit code 0 and nothing on standard error.
+    lines = interview_lines(status(capsys))
+
+    assert lines[0] == (
+        "last interview: id=1 week=2026-12-13 model=glm-5.3 group=existence state=published answers=2/2 calls=2/?"
+    )
+    assert lines[1].startswith("interview settings: ")
+    assert str(bad_interview_file) in lines[1]
+    assert lines[2] == "new suggestions: 1"

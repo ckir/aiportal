@@ -5,7 +5,7 @@ Description=aiportal newsroom (one firing)
 
 [Service]
 Type=oneshot
-# 16 calls of at most 180 seconds is 48 minutes, plus the model list before each standby
-TimeoutStartSec=60min
+# 16 calls of at most 180 seconds is 48 minutes, plus one interview call of at most 240 seconds, plus the model lists
+TimeoutStartSec=70min
 WorkingDirectory=%h/.local/share/aiportal-runtime/newsroom
 ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal newsroom-run

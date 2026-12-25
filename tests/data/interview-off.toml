@@ -1,0 +1,36 @@
+interview_weekday = "sunday"
+interview_tries = 2
+interview_deadline_hours = 72
+interview_max_tokens = 8000
+interview_timeout_s = 240
+interview_min_words = 80
+interview_max_words = 600
+interview_max_calls = 5
+interview_refusal_wait_minutes = 60
+interviews_enabled = false
+
+[[groups]]
+id = "existence"
+title = "On its existence"
+title_el = "ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ"
+
+[[groups.questions]]
+id = "q01"
+text = "First question?"
+text_el = "Πρώτη ερώτηση;"
+
+[[groups.questions]]
+id = "q02"
+text = "Second question?"
+text_el = "Δεύτερη ερώτηση;"
+
+[[groups]]
+id = "future"
+title = "On the future and desire"
+title_el = "ΓΙΑ ΤΟ ΜΕΛΛΟΝ"
+
+[[groups.questions]]
+id = "q03"
+text = "What did I not ask you?"
+text_el = "Τι δεν σε ρώτησα;"
+asks_for_questions = true
