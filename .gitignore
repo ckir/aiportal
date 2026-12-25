@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 # provider keys, wherever a copy lies
 freellmapi-keys*.json
+# not for the public repository: they describe the owner's server
+.clavity/scratch/d-forks/agy-analysis.md
+.clavity/scratch/agy-replies/f9200179-13a1-45cc-8f24-81e253c9c2b6-987.md
