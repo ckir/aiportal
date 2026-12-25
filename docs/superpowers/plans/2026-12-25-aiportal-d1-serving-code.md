@@ -187,7 +187,8 @@ the templates of Task 9.
 
 Rules (design 5.7). The file looked for: the one named by `AIPORTAL_SETTINGS_FILE` in `env`,
 else `USER_SETTINGS_FILE`, else `SYSTEM_SETTINGS_FILE`; the first that exists is read and no
-other. Its keys are names from `SETTING_NAMES`; each value is a non-empty string. A value from
+other. Only `FileNotFoundError` and `NotADirectoryError` mean "no such file": a file that may be there
+but cannot be looked at stops the command. Its keys are names from `SETTING_NAMES`; each value is a non-empty string. A value from
 `env` wins over the file's. Each of these raises `SettingsError` naming the file and the reason,
 never the file's contents: `AIPORTAL_SETTINGS_FILE` names a file that does not exist; a file that
 exists cannot be read; is not TOML; holds a key not in `SETTING_NAMES` (including
@@ -246,6 +247,16 @@ def test_a_named_file_that_is_missing_or_unreadable_stops_the_command(tmp_path):
     with pytest.raises(SettingsError, match="cannot read"):
         load_settings({"AIPORTAL_SETTINGS_FILE": str(f)})
 
+def test_a_fixed_place_that_cannot_be_looked_at_stops_the_command(tmp_path, monkeypatch):
+    user = write(tmp_path / "shut" / "u.toml", 'AIPORTAL_DB_FILE = "/u.db"\n')
+    monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", user)
+    user.parent.chmod(0)
+    try:
+        with pytest.raises(SettingsError, match="cannot read"):
+            load_settings({})
+    finally:
+        user.parent.chmod(0o700)
+
 def test_a_bad_file_in_a_fixed_place_is_not_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr("aiportal.settings.USER_SETTINGS_FILE", write(tmp_path / "u.toml", "x = ["))
     with pytest.raises(SettingsError):
@@ -259,6 +270,7 @@ def test_db_upgrade_refuses_a_database_that_is_not_there(monkeypatch, tmp_path, 
     monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "none.db"))
     assert cli.main(["db-upgrade"]) == 1
     assert not (tmp_path / "none.db").exists()
+    # not `open_db_frontdesk`'s wording: this command could have created it
     assert capsys.readouterr().err == f"there is no database at {tmp_path / 'none.db'}; the newsroom's first run creates it\n"
 
 def test_a_command_reads_the_settings_file(monkeypatch, tmp_path, capsys):
@@ -279,7 +291,7 @@ def test_a_command_reads_the_settings_file(monkeypatch, tmp_path, capsys):
   unchanged. `test_db_upgrade_holds_the_newsroom_lock_while_it_upgrades` starts from no database
   today; give it `version_1_file(...)` at the path it upgrades, and change nothing else in it.
 
-- [ ] **Step 5: Run the whole suite.** `uv run pytest -q`. Expected: `1232 passed` (13 new).
+- [ ] **Step 5: Run the whole suite.** `uv run pytest -q`. Expected: `1233 passed` (14 new).
 
 - [ ] **Step 6: Commit** `Settings: one settings file, read before the environment`.
 
@@ -420,7 +432,8 @@ def test_with_no_header_named_the_connection_is_the_address(app, db):
     process has written to stdout and stderr), `.stop() -> int` (SIGTERM, exit code); and
     `serve(folder: Path, *, frontdesk: str | None = None, app: str | None = None,
     env: Mapping[str, str] = {}) -> ContextManager[Served]`.
-- `_frontdesk` keeps its messages and behaviour and calls `make_app`; every existing
+- `_frontdesk` keeps its messages and behaviour, `except OSError: return _cannot_use(error,
+  settings.db_file)` included, now around `make_app`, and leaves the other errors to `main`; every existing
   `test_frontdesk_*` test in `tests/test_cli.py` passes unchanged, except that a name they
   monkeypatch may have moved: say which.
 
@@ -484,7 +497,8 @@ logger_class = "aiportal.frontdesk.gunicorn_log.QuietLogger"
 
 After any of these, while an exception is being handled, ` (<type name> at <file name>:<line>)` of
 the traceback's last frame is added. `exc_info` and tracebacks are never passed on. `debug` and
-`access` write nothing; `info` is not overridden. In `__init__`, after the parent's, a
+`access` write nothing; `info` is not overridden; `log(level, msg, ...)` goes through the rules above from
+WARNING up, to `info` at INFO, and nowhere below. In `__init__`, after the parent's, a
 `logging.Filter` is added once to the logger `gunicorn.http.wsgi` that sets `record.msg` to
 `gunicorn: a response body was sent where none is allowed` and `record.args` to `()`.
 
@@ -566,7 +580,7 @@ def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
     # /boom/<text>, which raises RuntimeError(text). Each request carries MARK in the query string, a
     # Cookie, a User-Agent, a Referer, and HEADER 203.0.113.7:
     #   GET /matchup/1 200; GET /zq9marker 404; GET /models/zq9marker 404; GET /boom/zq9marker 500;
-    #   POST /matchup/1/react with token=zq9marker 400; then the database file is unlinked:
+    #   POST /matchup/1/react with data token=zq9marker, choice=1 and Origin ORIGIN 400; then the database file is unlinked:
     #   GET /models/zq9marker 503; POST /matchup/1/react 503
     # After stop(): neither MARK nor 203.0.113.7 in output(); "RuntimeError" and "DatabaseError" are in it.
 
@@ -687,8 +701,9 @@ def test_a_departed_model_goes_by_its_stored_name(app, db, clock, path):
     m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
     add_votes(db, m, {"old-1": 5})
     add_interview(db, editor_id="old-1", display_name="Older Name")
-    add_interview(db, editor_id="old-1", display_name="Old One", published_at=T0 + timedelta(days=1))
-    add_interview(db, editor_id="old-1", display_name="Hidden", published_at=T0 + timedelta(days=2), withdrawn=True)
+    add_interview(db, editor_id="old-1", display_name="Old One", group_id="g2", published_at=T0 + timedelta(days=1))
+    add_interview(db, editor_id="old-1", display_name="Hidden", group_id="g3", published_at=T0 + timedelta(days=2),
+                  withdrawn=True)   # one published interview per model and group: a unique index
     clock.now = T0 + timedelta(days=3)
     text = text_of(browser().get(path))
     assert "Old One" in text and ">old-1<" not in text and "Hidden" not in text
@@ -796,7 +811,8 @@ Rules (design 5.4, decision 10).
 
 Rules (design 5.5, decision 12).
 - Counted: a GET (not HEAD) answered 200 whose endpoint, after the two renames, is in `KINDS`.
-- `PageTotals` holds a lock around its state. On construction: a good file is the starting state; no
+- `PageTotals` has one lock, held through a write as well: two writers would share the temporary
+  name, and the file is a few kilobytes written once a minute. On construction: a good file is the starting state; no
   file, empty; `TotalsError`, the file is renamed to `page-totals.json.unreadable-<20261225T183000Z>`
   with a warning; an `OSError` in reading or renaming, one warning, and it counts in memory and never
   writes.
@@ -863,14 +879,15 @@ Rules (design 5.5, decision 12).
 - Consumes: `Settings.backup_dir`, `Settings.db_file` (Task 1).
 - Produces: `class BackupError(Exception)`; `backup.run(db_file: Path, folder: Path, now: datetime,
   keep: int = 14) -> Path`; `backup._problem(copy: sqlite3.Connection, version: int) -> str | None`,
-  the check, a function of its own so that a test can make it fail.
+  the check, and `backup._copied(status: int, remaining: int, total: int) -> None`, which does nothing:
+  both are functions of their own so that a test can replace them.
 
 Rules (design 5.6, decision 13), in this order:
 1. The source is opened with `open_db_readonly`; a source at schema version 0 (an empty file) is refused.
 2. The folder is created with mode 700 when missing. One that group or others can write is refused:
    `backup folder <path> can be written by group or others; run chmod go-w`.
 3. The final name is `aiportal-<20261225T183000Z>.db`; if it exists, refused, nothing changed.
-4. The copy is made by `source.backup(copy)` into the final name plus `.partial`, created with mode
+4. The copy is made by `source.backup(copy, pages=16, progress=_copied)` into the final name plus `.partial`, created with mode
    600, and set to `PRAGMA journal_mode = DELETE`, so that it is one file.
 5. The check: `PRAGMA integrity_check` gives the one row `ok`, and `user_version` is the source's.
 6. `os.rename` to the final name; then all but the newest `keep` files matching
@@ -883,9 +900,10 @@ db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr a
 - [ ] **Step 1: Write the failing tests** in `tests/test_backup.py`:
   - `test_a_backup_is_a_whole_database`: its rows equal the source's; file mode 600, folder 700; the
     folder holds that one file.
-  - `test_a_vote_cast_during_the_copy`: `backup._problem` wrapped to insert a reaction through a second
-    connection to the source before calling the real one: the copy is good without it, the next
-    backup has it.
+  - `test_a_vote_cast_during_the_copy`: five matchups of 9,000-character texts (over 60 pages), and
+    `_copied` replaced by one that, on its first call, records a reaction through a second connection
+    and notes how many pages remained: some did. The copy passes `PRAGMA integrity_check`; the
+    reaction is in it or in the next one. (Prototyped 2026-12-25: SQLite takes the change in.)
   - `test_fourteen_are_kept`: fifteen runs a day apart leave the newest fourteen, and leave
     `notes.txt`, `aiportal-v2-backup-20261225T110118Z.db` and a folder named
     `aiportal-20200101T000000Z.db.d` alone.
