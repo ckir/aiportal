@@ -36,6 +36,7 @@ rating_prior = 1.0
 reactions_per_minute = 10
 form_token_hours = 12
 cookie_secure = false
+client_address_header = ""
 """
 
 # The frozen interview settings, and the same file with interviews switched off.

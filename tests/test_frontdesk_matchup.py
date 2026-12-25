@@ -38,6 +38,7 @@ CONFIG = FrontDeskConfig(
     reactions_per_minute=10,
     form_token_hours=12,
     cookie_secure=False,
+    client_address_header="",
 )
 
 

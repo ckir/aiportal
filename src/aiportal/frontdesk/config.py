@@ -10,6 +10,7 @@ from aiportal.newsroom_config import read_settings
 
 # A host in lower case (a name, an IPv4 address or a bracketed IPv6 address), and a port.
 _ORIGIN = re.compile(r"(https?)://([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([1-9][0-9]{0,4}))?")
+_HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]*")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 # Far below it the rating's elimination divides by zero or gives wrong ratings.
 _SMALLEST_PRIOR = 1e-6
@@ -26,6 +27,7 @@ class FrontDeskConfig:
     reactions_per_minute: int
     form_token_hours: int
     cookie_secure: bool
+    client_address_header: str  # empty: the connection's address
 
 
 def load_frontdesk_config(path: Path) -> FrontDeskConfig:
@@ -51,6 +53,12 @@ def load_frontdesk_config(path: Path) -> FrontDeskConfig:
 
     if not isinstance(values["host"], str) or not values["host"]:
         raise refuse("host", "must be a string")
+    if values["host"] not in ("127.0.0.1", "::1"):
+        raise refuse("host", "must be 127.0.0.1 or ::1: this command is for this machine only")
+
+    header = values["client_address_header"]
+    if not isinstance(header, str) or (header and not _HEADER_NAME.fullmatch(header)):
+        raise refuse("client_address_header", "must be empty or a header name of letters, digits and hyphens")
 
     return FrontDeskConfig(**values)
 

@@ -99,10 +99,6 @@ class _Column:
     chosen: bool
 
 
-def _address() -> str:
-    return request.remote_addr or ""
-
-
 def _rate_key(address: str) -> str:
     try:
         parsed = ipaddress.ip_address(address)
@@ -202,6 +198,21 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if "db" not in g:
             g.db = open_db_frontdesk(db_file)
         return g.db
+
+    def _address() -> str:
+        """The reader's address, or "" when there is no usable one."""
+        if not config.client_address_header:
+            return request.remote_addr or ""
+        # The named header or nothing: any other source could be the reader's own choice.
+        value = request.headers.get(config.client_address_header, "")
+        # ip_address takes anything after "%", even a comma and a second value, as part of one address.
+        if "%" in value:
+            return ""
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            return ""
+        return value
 
     @app.teardown_request
     def close_database(error: BaseException | None) -> None:
@@ -388,6 +399,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if origin is not None and origin != config.site_url:
             return refuse(403, "This request did not come from this site.")
         address = _address()
+        if not address:  # before the limiter: these requests would all share one bucket
+            return refuse(403, _UNAVAILABLE)
         if not limiter.allow(_rate_key(address)):
             return refuse(429, "Too many requests. Please wait a minute and try again.")
         view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, None)
