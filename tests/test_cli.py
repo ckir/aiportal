@@ -692,3 +692,94 @@ def test_the_server_logs_no_address(frontdesk_files, roster, tmp_path, capsys, c
     assert "127.0.0.1" not in logged and "code 505" not in logged
     failures = [(r.levelname, r.getMessage(), r.exc_info) for r in caplog.records if r.name == "aiportal.frontdesk"]
     assert failures == [("ERROR", "request failed outside the application: ValueError: Invalid IPv6 URL", None)]
+
+
+def interview_file(path):
+    """A database with one published interview and one suggestion."""
+    at = "2027-01-04T09:00:00.000000Z"
+    with closing(open_db(path)) as db:
+        db.execute(
+            "INSERT INTO interview (week, group_id, group_title, group_title_el, editor_id, display_name, maker,"
+            " family, state, started_at, deadline_at, published_at) VALUES ('2027-01-03', 'work', 'WORK',"
+            " 'WORK-EL', 'glm-5.3', 'GLM', 'Z.ai', 'glm', 'published', ?, ?, ?)",
+            (at, at, at),
+        )
+        db.execute(
+            "INSERT INTO question_suggestion (interview_id, question_id, text, created_at) VALUES (1, 'q', 'Why?', ?)",
+            (at,),
+        )
+
+
+def test_interview_commands_read_and_write_the_database(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "a.db"
+    interview_file(path)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    for argv, out in [
+        (["interviews"], "1  2027-01-03  glm-5.3  work  published\n"),
+        (["interview-show", "1"], "Interview 1: GLM (Z.ai), WORK, week 2027-01-03, published\n\n"),
+        (["interview-withdraw", "1"], "interview 1 withdrawn\n"),
+        (["interview-restore", "1"], "interview 1 restored\n"),
+        (["suggestions"], "1  2027-01-04  glm-5.3  new\n  Why?\n"),
+        (["suggestions", "--done", "1"], "suggestion 1 marked done\n"),
+        (["suggestions"], "1  2027-01-04  glm-5.3  done\n  Why?\n"),
+    ]:
+        assert cli.main(argv) == 0, argv
+        captured = capsys.readouterr()
+        assert (captured.out, captured.err) == (out, ""), argv
+
+
+def test_interview_command_refusals_go_to_standard_error(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "a.db"
+    interview_file(path)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    for argv, message in [
+        (["interview-show", "9"], "no interview 9\n"),
+        (["interview-withdraw", "9"], "no interview 9\n"),
+        (["interview-restore", "1"], "interview 1 is not withdrawn\n"),
+        (["suggestions", "--done", "0"], "no suggestion 0\n"),
+    ]:
+        assert cli.main(argv) == 1, argv
+        captured = capsys.readouterr()
+        assert (captured.out, captured.err) == ("", message), argv
+
+
+def test_interview_withdraw_runs_while_the_newsroom_lock_is_held(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "a.db"
+    interview_file(path)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+    (tmp_path / "data").mkdir()
+
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert cli.main(["interview-withdraw", "1"]) == 0
+
+    assert capsys.readouterr().out == "interview 1 withdrawn\n"
+
+
+READING = [["interviews"], ["interview-show", "1"], ["suggestions"]]
+WRITING = [["interview-withdraw", "1"], ["interview-restore", "1"], ["suggestions", "--done", "1"]]
+
+
+def test_interview_commands_without_a_database(tmp_path, capsys):
+    for argv in READING:
+        assert cli.main(argv) == 0, argv
+        captured = capsys.readouterr()
+        assert (captured.out, captured.err) == ("no newsroom data yet\n", ""), argv
+    for argv in WRITING:
+        assert cli.main(argv) == 1, argv
+        captured = capsys.readouterr()
+        assert (captured.out, captured.err) == ("", "no newsroom data yet\n"), argv
+    assert not (tmp_path / "data").exists()
+
+
+def test_interview_reading_commands_on_an_empty_database_file(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "empty.db"
+    path.touch()
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    for argv in READING:
+        assert cli.main(argv) == 0, argv
+        assert capsys.readouterr().out == "no newsroom data yet\n", argv
+    assert path.stat().st_size == 0

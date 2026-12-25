@@ -15,6 +15,14 @@ from pathlib import Path
 
 from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_frontdesk, open_db_readonly, to_db
 from aiportal.gateway import GatewayClient, GatewayUnreachable
+from aiportal.interview_admin import (
+    list_interviews,
+    list_suggestions,
+    mark_suggestion_done,
+    restore,
+    show_interview,
+    withdraw,
+)
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
 from aiportal.poll import authorship_or_none, poll_once, poll_report
@@ -343,6 +351,51 @@ def _newsroom_status() -> int:
     return 0
 
 
+def _interview_command(args: argparse.Namespace) -> int:
+    """The six commands about interviews and suggested questions. None takes the newsroom lock."""
+    settings = load_settings()
+    writes = args.command in ("interview-withdraw", "interview-restore") or (
+        args.command == "suggestions" and args.done is not None
+    )
+    # A writing command that finds no data has not done what was asked.
+    no_data = ("no newsroom data yet", sys.stderr, 1) if writes else ("no newsroom data yet", sys.stdout, 0)
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        message, stream, code = no_data
+        print(message, file=stream)
+        return code
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+
+    open_it = open_db_frontdesk if writes else open_db_readonly
+    with closing(open_it(settings.db_file)) as db:
+        if not writes:
+            db.execute("BEGIN")  # one snapshot, though a run may be writing
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                print("no newsroom data yet")
+                return 0
+        try:
+            if args.command == "interviews":
+                lines = list_interviews(db)
+            elif args.command == "interview-show":
+                lines = show_interview(db, args.interview_id)
+            elif args.command == "interview-withdraw":
+                lines = [withdraw(db, args.interview_id, _now())]
+            elif args.command == "interview-restore":
+                lines = [restore(db, args.interview_id)]
+            elif writes:
+                lines = [mark_suggestion_done(db, args.done, _now())]
+            else:
+                lines = list_suggestions(db)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+    print("\n".join(lines))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="aiportal")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -355,6 +408,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
     commands.add_parser("db-upgrade", help="move the database to this program's schema version")
     commands.add_parser("frontdesk", help="serve the site on this machine")
+    commands.add_parser("interviews", help="list the interviews, newest first")
+    for name, text in (
+        ("interview-show", "print one interview"),
+        ("interview-withdraw", "take a published interview down"),
+        ("interview-restore", "put a withdrawn interview back"),
+    ):
+        commands.add_parser(name, help=text).add_argument("interview_id", type=int)
+    suggestions = commands.add_parser("suggestions", help="list the questions the models suggested")
+    suggestions.add_argument("--done", type=int, metavar="ID", help="mark one suggestion as handled")
     args = parser.parse_args(argv)
     try:
         if args.command == "poll-once":
@@ -369,6 +431,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _db_upgrade()
         if args.command == "frontdesk":
             return _frontdesk()
+        if args.command == "suggestions" or args.command.startswith("interview"):
+            return _interview_command(args)
         settings = load_settings()
         roster = load_roster(settings.roster_file)
         if args.command == "models":

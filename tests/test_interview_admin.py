@@ -1,0 +1,219 @@
+from contextlib import closing
+from datetime import UTC, datetime
+
+import pytest
+
+from aiportal.db import open_db
+from aiportal.interview_admin import (
+    list_interviews,
+    list_suggestions,
+    mark_suggestion_done,
+    restore,
+    show_interview,
+    withdraw,
+)
+
+NOW = datetime(2027, 1, 20, 12, 30, tzinfo=UTC)
+NOW_TEXT = "2027-01-20T12:30:00.000000Z"
+AT = "2027-01-04T09:00:00.000000Z"
+
+
+@pytest.fixture
+def db(tmp_path):
+    with closing(open_db(tmp_path / "aiportal.db")) as connection:
+        yield connection
+
+
+def add_interview(
+    db, interview_id, *, state="published", week=None, editor_id=None, withdrawn_at=None, failed_reason=None
+):
+    db.execute(
+        "INSERT INTO interview (id, week, group_id, group_title, group_title_el, editor_id, display_name, maker,"
+        " family, state, started_at, deadline_at, published_at, withdrawn_at, failed_reason)"
+        " VALUES (?, ?, 'work', 'WORK', 'WORK-EL', ?, 'Model One', 'Maker', 'fam', ?, ?, ?, ?, ?, ?)",
+        (
+            interview_id,
+            week or f"2027-01-{interview_id:02d}",
+            editor_id or f"editor-{interview_id}",
+            state,
+            AT,
+            AT,
+            AT if state == "published" else None,
+            withdrawn_at,
+            failed_reason,
+        ),
+    )
+
+
+def add_answer(db, interview_id, position, question, text=None):
+    db.execute(
+        "INSERT INTO interview_answer (interview_id, position, question_id, question, question_el,"
+        " asks_for_questions, text, accepted_at) VALUES (?, ?, ?, ?, 'EL', 0, ?, ?)",
+        (interview_id, position, f"q{position}", question, text, None if text is None else AT),
+    )
+
+
+def add_suggestion(db, suggestion_id, interview_id, text, *, created_at=AT, handled_at=None):
+    db.execute(
+        "INSERT INTO question_suggestion (id, interview_id, question_id, text, created_at, handled_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (suggestion_id, interview_id, f"q{suggestion_id}", text, created_at, handled_at),
+    )
+
+
+def withdrawn_at(db, interview_id):
+    return db.execute("SELECT withdrawn_at FROM interview WHERE id = ?", (interview_id,)).fetchone()[0]
+
+
+def test_no_interviews(db):
+    assert list_interviews(db) == ["no interviews yet"]
+
+
+def test_list_interviews_newest_first(db):
+    add_interview(db, 1)
+    add_interview(db, 2, withdrawn_at=AT)
+    add_interview(db, 3, state="failed", failed_reason="checks")
+    add_interview(db, 4, state="open")
+
+    assert list_interviews(db) == [
+        "4  2027-01-04  editor-4  work  open",
+        "3  2027-01-03  editor-3  work  failed (checks)",
+        "2  2027-01-02  editor-2  work  published withdrawn",
+        "1  2027-01-01  editor-1  work  published",
+    ]
+
+
+def test_show_interview(db):
+    add_interview(db, 1, state="open")
+    add_answer(db, 1, 2, "Second?")
+    add_answer(db, 1, 1, "First?", "One line.\n\nAnother.")
+
+    assert show_interview(db, 1) == [
+        "Interview 1: Model One (Maker), WORK, week 2027-01-01, open",
+        "",
+        "1. First?",
+        "One line.\n\nAnother.",
+        "",
+        "2. Second?",
+        "(no answer yet)",
+        "",
+    ]
+
+
+def test_show_an_unknown_interview(db):
+    with pytest.raises(ValueError, match="^no interview 7$"):
+        show_interview(db, 7)
+
+
+def test_withdraw(db):
+    add_interview(db, 1)
+
+    assert withdraw(db, 1, NOW) == "interview 1 withdrawn"
+    assert withdrawn_at(db, 1) == NOW_TEXT
+
+
+@pytest.mark.parametrize(
+    ("interview_id", "message"),
+    [
+        (9, "no interview 9"),
+        (1, "interview 1 is not published"),
+        (2, "interview 2 is not published"),
+        (3, "interview 3 is already withdrawn"),
+    ],
+)
+def test_withdraw_refusals(db, interview_id, message):
+    add_interview(db, 1, state="open")
+    add_interview(db, 2, state="failed", failed_reason="calls")
+    add_interview(db, 3, withdrawn_at=AT)
+
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        withdraw(db, interview_id, NOW)
+    assert [withdrawn_at(db, number) for number in (1, 2, 3)] == [None, None, AT]
+
+
+def test_restore(db):
+    add_interview(db, 1, withdrawn_at=AT)
+
+    assert restore(db, 1) == "interview 1 restored"
+    assert withdrawn_at(db, 1) is None
+
+
+@pytest.mark.parametrize(
+    ("interview_id", "message"),
+    [(9, "no interview 9"), (1, "interview 1 is not withdrawn"), (2, "interview 2 is not withdrawn")],
+)
+def test_restore_refusals(db, interview_id, message):
+    add_interview(db, 1)
+    add_interview(db, 2, state="open")
+
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        restore(db, interview_id)
+
+
+def test_withdraw_then_restore_round_trips(db):
+    add_interview(db, 1)
+    before = list_interviews(db)
+
+    withdraw(db, 1, NOW)
+    assert list_interviews(db) == ["1  2027-01-01  editor-1  work  published withdrawn"]
+    restore(db, 1)
+
+    assert list_interviews(db) == before
+
+
+def test_no_suggestions(db):
+    assert list_suggestions(db) == ["no suggestions yet"]
+
+
+def test_list_suggestions_unhandled_first(db):
+    add_interview(db, 1)
+    add_interview(db, 2, withdrawn_at=AT)
+    add_suggestion(db, 1, 1, "Handled.", handled_at=AT)
+    add_suggestion(db, 2, 2, "From a withdrawn one.", created_at="2027-01-05T23:59:59.000000Z")
+    add_suggestion(db, 3, 1, "1. A list?\n2. Of questions?")
+
+    assert list_suggestions(db) == [
+        "2  2027-01-05  editor-2  new  (interview withdrawn)",
+        "  From a withdrawn one.",
+        "3  2027-01-04  editor-1  new",
+        "  1. A list?",
+        "  2. Of questions?",
+        "1  2027-01-04  editor-1  done",
+        "  Handled.",
+    ]
+
+
+def test_mark_suggestion_done(db):
+    add_interview(db, 1)
+    add_suggestion(db, 1, 1, "Why?")
+
+    assert mark_suggestion_done(db, 1, NOW) == "suggestion 1 marked done"
+    assert db.execute("SELECT handled_at FROM question_suggestion").fetchone()[0] == NOW_TEXT
+
+
+@pytest.mark.parametrize(
+    ("suggestion_id", "message"), [(9, "no suggestion 9"), (1, "suggestion 1 is already done")]
+)
+def test_mark_suggestion_done_refusals(db, suggestion_id, message):
+    add_interview(db, 1)
+    add_suggestion(db, 1, 1, "Why?", handled_at=AT)
+
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        mark_suggestion_done(db, suggestion_id, NOW)
+    assert db.execute("SELECT handled_at FROM question_suggestion").fetchone()[0] == AT
+
+
+def test_model_text_cannot_move_the_cursor(db):
+    hostile = "a\x1b[2Jb\rc\u2028d\ne"
+    add_interview(db, 1)
+    add_answer(db, 1, 1, "Q?", hostile)
+    add_suggestion(db, 1, 1, hostile)
+
+    shown = show_interview(db, 1)
+    suggested = list_suggestions(db)
+
+    assert shown[3] == "a[2Jbcd\ne"
+    assert suggested[1:] == ["  a[2Jbcd", "  e"]
+    for output in ("\n".join(shown), "\n".join(suggested)):
+        assert "\x1b" not in output
+        assert "\r" not in output
