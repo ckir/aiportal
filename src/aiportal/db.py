@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _LOCK_WAIT_S = 5.0
 _LOCK_PAUSE_S = 0.05
@@ -73,7 +73,9 @@ CREATE TABLE IF NOT EXISTS attempt (
     retry_at TEXT,
     duration_s REAL,
     check_codes TEXT,
-    accepted INTEGER
+    accepted INTEGER,
+    interview_id INTEGER REFERENCES interview,
+    position INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS entry (
@@ -123,6 +125,73 @@ CREATE TABLE IF NOT EXISTS reaction (
 CREATE UNIQUE INDEX IF NOT EXISTS reaction_matchup_reader ON reaction (matchup_id, reader_id);
 CREATE UNIQUE INDEX IF NOT EXISTS reaction_counted_range ON reaction (matchup_id, range_digest) WHERE counted = 1;
 
+CREATE TABLE IF NOT EXISTS interview (
+    id INTEGER PRIMARY KEY,
+    week TEXT NOT NULL UNIQUE,            -- first day of the interview week, local, "2027-01-03"
+    group_id TEXT NOT NULL,
+    group_title TEXT NOT NULL,
+    group_title_el TEXT NOT NULL,
+    editor_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    maker TEXT NOT NULL,
+    family TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'published', 'failed')),
+    started_at TEXT NOT NULL,
+    deadline_at TEXT NOT NULL,
+    wait_until TEXT,                      -- no call before this, after a refusal
+    published_at TEXT,
+    withdrawn_at TEXT,
+    failed_reason TEXT,
+    calls_used INTEGER NOT NULL DEFAULT 0,
+    CHECK ((state = 'published') = (published_at IS NOT NULL)),
+    CHECK ((state = 'failed') = (failed_reason IS NOT NULL)),
+    CHECK (withdrawn_at IS NULL OR state = 'published')
+);
+CREATE UNIQUE INDEX IF NOT EXISTS interview_one_open ON interview (state) WHERE state = 'open';
+CREATE UNIQUE INDEX IF NOT EXISTS interview_published_once ON interview (editor_id, group_id)
+    WHERE state = 'published';
+
+CREATE TABLE IF NOT EXISTS interview_answer (
+    id INTEGER PRIMARY KEY,
+    interview_id INTEGER NOT NULL REFERENCES interview,
+    position INTEGER NOT NULL,            -- from 1
+    question_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    question_el TEXT NOT NULL,
+    asks_for_questions INTEGER NOT NULL CHECK (asks_for_questions IN (0, 1)),
+    text TEXT,                            -- null until accepted
+    routed_via TEXT,
+    accepted_at TEXT,
+    reasks INTEGER NOT NULL DEFAULT 0,
+    CHECK ((text IS NULL) = (accepted_at IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS interview_answer_position ON interview_answer (interview_id, position);
+
+CREATE TABLE IF NOT EXISTS question_suggestion (
+    id INTEGER PRIMARY KEY,
+    interview_id INTEGER NOT NULL REFERENCES interview,
+    question_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    handled_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS question_suggestion_once ON question_suggestion (interview_id, question_id);
+
+CREATE TABLE IF NOT EXISTS interview_try (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    week TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('failed', 'not_ready')),
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS interview_try_once ON interview_try (editor_id, group_id, week);
+
+CREATE TABLE IF NOT EXISTS interview_group (
+    group_id TEXT PRIMARY KEY,
+    passed_at TEXT NOT NULL
+);
+
 PRAGMA user_version = {SCHEMA_VERSION};
 COMMIT;
 """
@@ -149,6 +218,73 @@ _UPGRADE_FROM_1 = (
 )""",
     "CREATE UNIQUE INDEX reaction_matchup_reader ON reaction (matchup_id, reader_id)",
     "CREATE UNIQUE INDEX reaction_counted_range ON reaction (matchup_id, range_digest) WHERE counted = 1",
+)
+
+# The additions for a version 2 file, one statement each, as above.
+_UPGRADE_FROM_2 = (
+    """CREATE TABLE interview (
+    id INTEGER PRIMARY KEY,
+    week TEXT NOT NULL UNIQUE,            -- first day of the interview week, local, "2027-01-03"
+    group_id TEXT NOT NULL,
+    group_title TEXT NOT NULL,
+    group_title_el TEXT NOT NULL,
+    editor_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    maker TEXT NOT NULL,
+    family TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'published', 'failed')),
+    started_at TEXT NOT NULL,
+    deadline_at TEXT NOT NULL,
+    wait_until TEXT,                      -- no call before this, after a refusal
+    published_at TEXT,
+    withdrawn_at TEXT,
+    failed_reason TEXT,
+    calls_used INTEGER NOT NULL DEFAULT 0,
+    CHECK ((state = 'published') = (published_at IS NOT NULL)),
+    CHECK ((state = 'failed') = (failed_reason IS NOT NULL)),
+    CHECK (withdrawn_at IS NULL OR state = 'published')
+)""",
+    "CREATE UNIQUE INDEX interview_one_open ON interview (state) WHERE state = 'open'",
+    "CREATE UNIQUE INDEX interview_published_once ON interview (editor_id, group_id) WHERE state = 'published'",
+    """CREATE TABLE interview_answer (
+    id INTEGER PRIMARY KEY,
+    interview_id INTEGER NOT NULL REFERENCES interview,
+    position INTEGER NOT NULL,            -- from 1
+    question_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    question_el TEXT NOT NULL,
+    asks_for_questions INTEGER NOT NULL CHECK (asks_for_questions IN (0, 1)),
+    text TEXT,                            -- null until accepted
+    routed_via TEXT,
+    accepted_at TEXT,
+    reasks INTEGER NOT NULL DEFAULT 0,
+    CHECK ((text IS NULL) = (accepted_at IS NULL))
+)""",
+    "CREATE UNIQUE INDEX interview_answer_position ON interview_answer (interview_id, position)",
+    """CREATE TABLE question_suggestion (
+    id INTEGER PRIMARY KEY,
+    interview_id INTEGER NOT NULL REFERENCES interview,
+    question_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    handled_at TEXT
+)""",
+    "CREATE UNIQUE INDEX question_suggestion_once ON question_suggestion (interview_id, question_id)",
+    """CREATE TABLE interview_try (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    week TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('failed', 'not_ready')),
+    created_at TEXT NOT NULL
+)""",
+    "CREATE UNIQUE INDEX interview_try_once ON interview_try (editor_id, group_id, week)",
+    """CREATE TABLE interview_group (
+    group_id TEXT PRIMARY KEY,
+    passed_at TEXT NOT NULL
+)""",
+    "ALTER TABLE attempt ADD COLUMN interview_id INTEGER REFERENCES interview",
+    "ALTER TABLE attempt ADD COLUMN position INTEGER",
 )
 
 
@@ -183,7 +319,7 @@ def _upgrade_from_1(connection: sqlite3.Connection, path: Path) -> None:
     try:
         with transaction(connection):
             # Another program may have done it while this one waited for the write lock.
-            if connection.execute("PRAGMA user_version").fetchone()[0] == 2:
+            if connection.execute("PRAGMA user_version").fetchone()[0] >= 2:
                 return
             for statement in _UPGRADE_FROM_1:
                 connection.execute(statement)
@@ -195,18 +331,36 @@ def _upgrade_from_1(connection: sqlite3.Connection, path: Path) -> None:
         raise DatabaseError(f"database {path} cannot be moved to schema version 2: {error}") from error
 
 
+def _upgrade_from_2(connection: sqlite3.Connection, path: Path) -> None:
+    try:
+        with transaction(connection):
+            # As above.
+            if connection.execute("PRAGMA user_version").fetchone()[0] == 3:
+                return
+            for statement in _UPGRADE_FROM_2:
+                connection.execute(statement)
+            connection.execute("PRAGMA user_version = 3")
+    except sqlite3.Error as error:
+        if "database is locked" in str(error):
+            raise  # for the caller to try again
+        raise DatabaseError(f"database {path} cannot be moved to schema version 3: {error}") from error
+
+
 def _prepare(connection: sqlite3.Connection, path: Path) -> None:
     """Creates or upgrades the schema. Safe to run again after a lock stopped it."""
     if connection.in_transaction:  # a schema script stopped halfway
         connection.execute("ROLLBACK")
     # Look before changing anything: a refused file must stay as it was.
-    version = _version_of(connection, path, 1, SCHEMA_VERSION)
+    version = _version_of(connection, path, 1, 2, SCHEMA_VERSION)
     connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA foreign_keys = ON")
     if version == 0:
         connection.executescript(_SCHEMA)
-    elif version == 1:
-        _upgrade_from_1(connection, path)
+    else:
+        if version == 1:
+            _upgrade_from_1(connection, path)
+        if version < SCHEMA_VERSION:
+            _upgrade_from_2(connection, path)
 
 
 def open_db(path: Path) -> sqlite3.Connection:
