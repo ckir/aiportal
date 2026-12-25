@@ -233,7 +233,8 @@ def _db_backup() -> int:
         # Not `Path.exists`: it calls a file that cannot be looked at absent.
         settings.db_file.stat()
     except FileNotFoundError:
-        print("no newsroom data yet", file=sys.stderr)  # asked for a backup, and there is none
+        # The path, because this runs from a timer, where a wrong one must be seen.
+        print(f"there is no database at {settings.db_file}: nothing to back up", file=sys.stderr)
         return 1
     except OSError as error:
         return _cannot_use(error, settings.db_file)

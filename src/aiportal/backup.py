@@ -18,7 +18,6 @@ _COPIES = "aiportal-????????T??????Z.db"
 _PARTIAL = ".partial"
 # What SQLite may put beside a file it is writing.
 _COMPANIONS = ("", "-journal", "-wal", "-shm")
-_PAGES_A_STEP = 16
 
 
 class BackupError(Exception):
@@ -37,7 +36,7 @@ def _problem(copy: sqlite3.Connection, version: int) -> str | None:
 
 
 def _copied(status: int, remaining: int, total: int) -> None:
-    """Called between the copy's steps."""
+    """Called when a step of the copy has run."""
 
 
 def _remove(partial: Path) -> None:
@@ -59,11 +58,15 @@ def _copy(source: sqlite3.Connection, partial: Path, version: int) -> None:
     finally:
         os.close(descriptor)
     with closing(sqlite3.connect(partial, isolation_level=None)) as copy:
-        source.backup(copy, pages=_PAGES_A_STEP, progress=_copied)
+        # In one step: a write between steps starts the copy again, so under steady votes it would never end.
+        # In WAL mode the step holds up no writer.
+        source.backup(copy, pages=-1, progress=_copied)
         # The copy takes over the source's WAL mode, in which a database is more than one file.
         mode = copy.execute("PRAGMA journal_mode = DELETE").fetchone()[0]
         if mode != "delete":
             raise BackupError(f"the copy stays in journal mode {mode}")
+    # A new connection: the one that wrote the copy answers from its memory, and passes a damaged file.
+    with closing(sqlite3.connect(f"{partial.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)) as copy:
         problem = _problem(copy, version)
     if problem is not None:
         raise BackupError(f"the copy failed the check: {problem}")
@@ -121,6 +124,8 @@ def run(db_file: Path, folder: Path, now: datetime, keep: int = 14) -> Path:
                 raise
             source.close()
             os.rename(partial, final)
+            # The new name must be on the disk before an older copy goes.
+            os.fsync(held)
             _prune(folder, final, keep)
         finally:
             os.close(held)

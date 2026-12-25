@@ -1047,5 +1047,5 @@ def test_db_backup_reports_a_missing_database(monkeypatch, tmp_path, capsys):
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == "no newsroom data yet\n"
+    assert captured.err == f"there is no database at {tmp_path / 'a.db'}: nothing to back up\n"
     assert not (tmp_path / "a.db").exists()

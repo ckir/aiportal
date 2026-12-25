@@ -3,7 +3,8 @@ import os
 import sqlite3
 import stat
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from frontdesk_data import add_matchup
@@ -54,32 +55,128 @@ def test_a_backup_is_a_whole_database(source, folder):
     assert names(folder) == [path.name]
 
 
-def test_a_vote_cast_during_the_copy(tmp_path, folder, monkeypatch):
+def test_votes_during_the_copy_do_not_hold_it_up(tmp_path, folder, monkeypatch):
     source = tmp_path / "a.db"
     with closing(open_db(source)) as db:
         matchups = [add_matchup(db, texts=["α" * 9000] * 3) for _ in range(5)]
         assert db.execute("PRAGMA page_count").fetchone()[0] > 60
-    remaining_at_vote = []
+    readers = []
 
     def vote(status, remaining, total):
-        if remaining_at_vote:
-            return
-        remaining_at_vote.append(remaining)
+        if len(readers) == 20:
+            raise RuntimeError("the copy does not end")
+        reader = f"reader-{len(readers)}"
         with closing(open_db(source)) as other:
-            outcome = record_reaction(other, matchup_id=matchups[0], reader_id="A", kind="skip", entry_id=None,
-                                      range_digest="A", entry_order=(1, 2, 3),
+            outcome = record_reaction(other, matchup_id=matchups[0], reader_id=reader, kind="skip", entry_id=None,
+                                      range_digest=reader, entry_order=(1, 2, 3),
                                       now=datetime(2026, 12, 25, 7, 0, tzinfo=UTC))
         assert outcome == "counted"
+        readers.append(reader)
 
+    silent = backup._copied
     monkeypatch.setattr(backup, "_copied", vote)
 
     first = backup.run(source, folder, NOW)
 
-    assert remaining_at_vote and remaining_at_vote[0] > 0
+    assert readers
     with closing(sqlite3.connect(first)) as db:
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-    held = rows(first)["reaction"] or rows(backup.run(source, folder, NOW + timedelta(seconds=1)))["reaction"]
-    assert len(held) == 1
+    monkeypatch.setattr(backup, "_copied", silent)
+    held = {row[2] for path in (first, backup.run(source, folder, NOW + timedelta(seconds=1)))
+            for row in rows(path)["reaction"]}
+    assert held == set(readers)
+
+
+def test_a_damaged_copy_is_refused(source, folder, monkeypatch):
+    for day in range(14):
+        backup.run(source, folder, NOW + timedelta(days=day))
+    before = names(folder)
+    check = backup._problem
+
+    def damage_then_check(copy, version):
+        [partial] = folder.glob("*.partial")
+        with partial.open("r+b") as file:
+            file.seek(100)
+            file.write(bytes(3900))
+        return check(copy, version)
+
+    monkeypatch.setattr(backup, "_problem", damage_then_check)
+
+    with pytest.raises(backup.BackupError):
+        backup.run(source, folder, NOW + timedelta(days=14))
+
+    assert len(before) == 14 and names(folder) == before
+
+
+def test_a_copy_of_another_version_is_refused(source, folder):
+    path = backup.run(source, folder, NOW)
+
+    with closing(open_db_readonly(path)) as copy:
+        assert backup._problem(copy, 3) is None
+        assert backup._problem(copy, 4) == "it has schema version 3, the database has 4"
+
+
+def test_the_copy_has_no_final_name_until_it_is_checked(source, folder, monkeypatch):
+    check = backup._problem
+    seen = []
+
+    def look_then_check(copy, version):
+        seen.append([(entry.name, stat.S_IMODE(entry.stat().st_mode)) for entry in folder.iterdir()])
+        return check(copy, version)
+
+    monkeypatch.setattr(backup, "_problem", look_then_check)
+
+    backup.run(source, folder, NOW)
+
+    assert seen == [[(name_at(NOW) + ".partial", 0o600)]]
+
+
+def test_the_name_is_utc(source, folder):
+    with pytest.raises(ValueError):
+        backup.run(source, folder, datetime(2026, 12, 25, 18, 30))
+    assert not folder.exists()
+
+    path = backup.run(source, folder, datetime(2026, 12, 25, 23, 30, tzinfo=timezone(timedelta(hours=5))))
+
+    assert path.name == "aiportal-20261225T183000Z.db"
+
+
+def test_after_a_clock_set_back_the_new_copy_stays(source, folder):
+    folder.mkdir()
+    folder.chmod(0o700)
+    later = [name_at(NOW + timedelta(days=day)) for day in range(1, 15)]
+    for name in later:
+        (folder / name).write_text("a later copy")
+
+    path = backup.run(source, folder, NOW)
+
+    assert names(folder) == sorted([path.name, *later])
+
+
+def test_the_rename_is_flushed_before_anything_older_goes(source, folder, monkeypatch):
+    old = backup.run(source, folder, NOW)
+    done = []
+    rename, fsync, unlink = os.rename, os.fsync, Path.unlink
+
+    def renaming(from_, to):
+        done.append("rename")
+        rename(from_, to)
+
+    def flushing(descriptor):
+        done.append("fsync" if os.path.samestat(os.fstat(descriptor), folder.stat()) else "fsync elsewhere")
+        fsync(descriptor)
+
+    def deleting(path, missing_ok=False):
+        done.append(f"delete {path.name}")
+        unlink(path, missing_ok)
+
+    monkeypatch.setattr(os, "rename", renaming)
+    monkeypatch.setattr(os, "fsync", flushing)
+    monkeypatch.setattr(Path, "unlink", deleting)
+
+    backup.run(source, folder, NOW + timedelta(days=1), keep=1)
+
+    assert done == ["rename", "fsync", f"delete {old.name}"]
 
 
 def test_fourteen_are_kept(source, folder):
