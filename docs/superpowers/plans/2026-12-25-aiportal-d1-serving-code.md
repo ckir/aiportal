@@ -67,6 +67,8 @@ the templates of Task 9.
   (`gunicorn/http/wsgi.py:248-249`; measured on Python 3.14.4).
 - A name in the configuration file that gunicorn does not know is ignored without a word
   (`gunicorn/app/base.py`, "Ignore unknown names"), so a misspelt setting looks like a set one.
+- `GUNICORN_CMD_ARGS` is applied after the configuration file (`gunicorn/app/base.py:171`) and wins over
+  every line of it: measured, it moves the bind to a network port and puts gunicorn's own logger back.
 - gunicorn uses passed sockets only when `LISTEN_PID` is its own process id, and then removes both
   variables from its environment (`gunicorn/systemd.py:35-43`). So the configuration file must make
   the same check, and a reload (SIGHUP), which runs the file again without them, ends the server
@@ -445,14 +447,15 @@ def test_with_no_header_named_the_connection_is_the_address(app, db):
 `ops/public/gunicorn.conf.py`, complete:
 
 ```python
-"""gunicorn's settings for the front desk. Before changing a line read "What gunicorn 27.0.1 does" in
-docs/superpowers/plans/2026-12-25-aiportal-d1-serving-code.md: each closes something found in its
-source, and gunicorn ignores a misspelt name without a word."""
+"""gunicorn's settings for the front desk. Each line closes something found in the source of gunicorn
+27.0.1: read there what a setting does before changing it. A misspelt name is ignored without a word."""
 
 import os
 
 if "PORT" in os.environ:
     raise SystemExit("PORT is set: the front desk listens on a Unix socket only")
+if "GUNICORN_CMD_ARGS" in os.environ:  # read after this file, so it would win over every line of it
+    raise SystemExit("GUNICORN_CMD_ARGS is set: it would override this file")
 # gunicorn's own test (gunicorn/systemd.py): it uses a passed socket only under this process id, and
 # would otherwise listen on 127.0.0.1:8000.
 if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
@@ -596,6 +599,7 @@ def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
     ({"AIPORTAL_SOCKET": "relative.sock"}, "no socket passed by systemd"),
     ({"AIPORTAL_SOCKET": "", "LISTEN_FDS": "1", "LISTEN_PID": "1"}, "no socket passed by systemd"),
     ({"PORT": "8765"}, "PORT is set"),
+    ({"GUNICORN_CMD_ARGS": "--log-level info"}, "GUNICORN_CMD_ARGS is set"),
 ])
 def test_it_refuses_to_start_without_a_socket_of_its_own(tmp_path, env, said): ...
     # the process ends by itself within 10 s with code 1, its output has `said` and no "Listening at"
@@ -616,7 +620,7 @@ def test_every_name_in_the_configuration_is_gunicorn_s(monkeypatch): ...
 
   A comment in place of a body fixes what the test does and asserts; write exactly that. The marker
   test needs the application's own log lines to change (Task 4): here it is marked
-  `xfail(strict=True, reason="Task 4")`.
+  `xfail(strict=True, reason="the application's own log lines still quote the path")`.
 
   `tests/test_gunicorn_log.py` drives `QuietLogger(gunicorn.config.Config())` directly with a handler
   that collects records on `gunicorn.error`: one case per rule above, each with `MARK` in the
