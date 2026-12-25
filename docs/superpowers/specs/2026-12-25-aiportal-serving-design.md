@@ -141,7 +141,10 @@ and rolled out like earlier plans; the front desk keeps running the old way unti
   is the builder's choice, with the reason written beside it); no access log; errors to standard
   error; a worker timeout; a keep-alive limit; limits on the request line and header sizes.
 - It listens on a socket passed by systemd when there is one, and otherwise on the path the
-  operator names. It never listens on a network port.
+  operator names. It never listens on a network port, and it fails closed: started with neither
+  a passed socket nor a named path, or with a network address, it ends with a message and
+  listens on nothing. **[to measure, D1]** gunicorn's own default when no address is given,
+  read in its source, so that the refusal is written against what gunicorn really does.
 - **[to measure, D1]** What bounds a client that connects and sends nothing, or sends its
   headers or its body a byte at a time, under gunicorn's threaded worker: which setting ends
   each case, read in gunicorn's source and then measured.
@@ -238,7 +241,11 @@ the rating's sensitivity to input order; the About test's partial pin.
   cannot open or move is reported and left alone, and the server then counts in memory only and
   writes nothing. Existing counts are never overwritten with fewer. There is one server process,
   so one writer; the command only reads, and reads a whole file because the file is replaced by
-  a rename. The file
+  a rename. A file that parses but does not have the expected shape (a day that is not a
+  date, a kind the program does not know, a count that is not a whole number of zero or more)
+  is treated as unparseable. A write that fails while the server is running is logged once per
+  failure, leaves no temporary file behind, is tried again at the next interval, and never
+  makes a reader's request fail. The file
   is `page-totals.json` in the folder that holds the database, for the server and for the
   command alike: the two run under different accounts with different data directories, and the
   database's folder is the one place both are pointed at.
@@ -284,7 +291,9 @@ the rating's sensitivity to input order; the About test's partial pin.
   the file named by `AIPORTAL_SETTINGS_FILE`; `~/.config/aiportal/settings.toml`;
   `/etc/aiportal/settings.toml`. Only the first file found is read; files are not merged. Its
   keys are the environment variables' own names (`AIPORTAL_DB_FILE = "..."`), and any setting
-  the environment can give may be given there. A variable in the environment still wins over
+  the environment can give may be given there, except `AIPORTAL_SETTINGS_FILE` itself, which
+  is refused in a file. Every value is a non-empty string; an empty one, which the environment
+  treats as unset (`load_settings` in `src/aiportal/settings.py`), is refused in a file. A variable in the environment still wins over
   the file. A file that exists and cannot be read or parsed, or names a setting the program does
   not know, stops the command with a message; so does `AIPORTAL_SETTINGS_FILE` naming a file
   that does not exist. Nothing is skipped silently. With no file anywhere the program behaves as
@@ -342,15 +351,17 @@ command or file text, before it is applied.
 - `aiportal-frontdesk.socket` (system): a socket under `/run`, owned by `caddy`, mode 600.
 - `aiportal-frontdesk.service` (system): gunicorn as `aiportal-web`, group `aiportal`, umask
   007, with the home directories hidden, the file system read-only except `/var/lib/aiportal`
-  and its own state folder, no new privileges, a private temporary folder. It starts at boot.
+  and its own state folder, no new privileges, a private temporary folder. Both the socket and the service are enabled, so
+  the service is started at boot and not only by the first reader **[call]**: a start that fails
+  (a missing database, a bad settings file) then shows in the system's state at once.
 - The owner's user units for the newsroom and the backup gain umask 007 and nothing else. The
   database's new place reaches them, and every command the owner types, through the owner's
   settings file alone (section 5.7); no unit sets it in its environment, so there is one thing
   to change and one thing to undo. The newsroom's other data stays in the owner's home.
-- At boot the socket unit creates the socket and its folder under `/run` before anything can
-  connect; the service starts on the first connection. Caddy needs no ordering against it: a
-  request arriving before the socket exists is answered 502, which is the case section 6.4's
-  error handling covers.
+- At boot the socket unit creates the socket and its folder under `/run`. Caddy is not ordered
+  against it: a request arriving before the socket exists, or while the service is down, gets
+  a 502 from Caddy. Keeping the reader's address out of Caddy's log in that case is the open
+  measurement of section 6.4, not something this section settles.
 - The old user unit `aiportal-frontdesk.service` is stopped and disabled.
 - **The owner's new group.** Programs the owner's account is already running, the user service
   manager among them, do not gain the group `aiportal` when the account is added to it. Until
