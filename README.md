@@ -106,9 +106,11 @@ would send `http://localhost:31420` as the page's origin, which differs from `si
 are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that the newsroom has not yet moved to
 schema version 2.
 
-The timer files in `ops/dev/` are for development on one machine. They run a frozen checkout
+The unit files in `ops/dev/` are for development on one machine. They run a frozen checkout
 under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a
-running timer.
+running timer or the front desk. `aiportal-frontdesk.service` keeps the front desk running and
+restarts it after a failure; its output goes to the journal
+(`journalctl --user -u aiportal-frontdesk`).
 
 ## Layout
 
@@ -119,7 +121,7 @@ running timer.
 | `tests/` | the tests |
 | `config/` | the roster, the prompt bank, the newsroom's settings |
 | `config/frontdesk.toml` | the front desk's settings |
-| `ops/dev/` | development timer files |
+| `ops/dev/` | development unit files: the timers and the front desk |
 | `docs/superpowers/specs/` | the design |
 | `docs/superpowers/plans/` | the build plans |
 | `docs/measurements/` | what was measured on the real gateway |

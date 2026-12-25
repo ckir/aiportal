@@ -95,3 +95,52 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   2026-12-30T04:00Z and its frozen checkout knows the old roster; both must change first.
 - [ ] The prompt `favourite-writing` invites a poem or song while every editor is told to write
   150 to 450 words of plain prose. For the owner.
+
+## Front desk (plan F): left open on purpose
+
+For plan D (serving the public):
+
+- [ ] `config/frontdesk.toml` accepts any `host`, so `0.0.0.0` would serve Flask's development
+  server beyond this machine.
+- [ ] The development server sets no socket timeout: an idle client holds a thread until it
+  disconnects (2,500 idle connections gave 2,501 threads). A failure in the server itself, outside
+  the request handler, would still print the client's address.
+- [ ] How a production server or proxy passes request lengths is unchecked (the 411 and 413 rules
+  were probed on werkzeug's own server only).
+- [ ] The rate limiter scans every key on each call, under its lock.
+- [ ] The line `request failed outside the application` has no length limit, and Flask's own
+  `Exception on <path>` line is unfiltered if something fails after dispatch.
+- [ ] The upgrade lock belongs to the data directory, not the database file.
+- [ ] A salted digest of a /24 can be reversed by anyone holding the database (the salt is beside
+  it; about 16 million ranges). The design accepts this; say so on the About page or change it.
+
+Small behaviour gaps:
+
+- [ ] Errors about the cookie secret file call it a "key file" (`load_or_create_secret` reads it
+  with `read_gateway_key`). A crash while creating it leaves an empty file that blocks later
+  starts until it is deleted.
+- [ ] `/models/<id>` answers 200 for a model that has left the roster and whose only published
+  entries are in open matchups.
+- [ ] The open/closed rule is written in `_visible`, `feed.build` and two statements in
+  `store.py`; they agree today.
+- [ ] `list_matchups` counts votes for unpublished matchups and discards them; `load_matchup`
+  reads counts and the reader's reaction in separate statements.
+- [ ] `site_url` misjudges contrived IP spellings (`http://[::ffff:1.2.3.4]`, `http://0x7f000001`).
+- [ ] `fit` depends on the order of its input by about a millionth of a rating point, and its
+  stated bound at a million votes on one pair has less than a factor of two to spare.
+- [ ] `vote_range_v4_bits` below 1 gets the generic wording, not "between 8 and 32".
+
+Tests that could be tighter:
+
+- [ ] Nothing pins `matchup.state = 'published'` in the vote statement, `already` ahead of
+  `closed`, or that a non-integrity database error reaches `record_reaction`'s caller.
+- [ ] "`list_matchups` does not read entry text" is pinned only by its result.
+- [ ] The closing-instant page test does not fetch `/models/<id>`; the returned-matchup test does
+  not assert `range_v4_bits IS NULL`.
+- [ ] `test_the_shipped_file_loads` pins all nine shipped front desk values.
+- [ ] The matchup tests share a module-level `_APPS` dictionary.
+
+Tools:
+
+- [ ] The `rtk` output filter prints `Pytest: No tests collected` for
+  `uv run pytest -q --collect-only`; `rtk bypass` of the same command lists the tests.

@@ -1,0 +1,16 @@
+# Development unit for this machine. It runs the front desk from the same frozen checkout as the
+# newsroom, so edits in the working repository do not affect it. It listens on this machine only
+# (config/frontdesk.toml); serving the public is plan D's work.
+[Unit]
+Description=aiportal front desk (development server on this machine)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/aiportal-runtime/newsroom
+ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal frontdesk
+# It refuses a database the newsroom has not yet created or upgraded; try again after a firing.
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=default.target
