@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import zlib
 from contextlib import closing
 from dataclasses import replace
@@ -246,6 +247,41 @@ def test_a_double_click_without_a_cookie_is_one_reader(app, db):
     [row] = reactions(db)
     assert row["counted"] == 1
     assert "Your vote was counted." in text_of(reader.get(f"/matchup/{m}"))
+
+
+def test_votes_arriving_together_through_the_route_give_one_counted_vote(app, db):
+    m = add_matchup(db)
+    # Six readers of one /24 and one more whose form is sent twice with no cookie: eight requests,
+    # inside the limit of ten a minute for the range.
+    forms = []
+    for last in range(1, 8):
+        reader = browser(f"203.0.113.{last}")
+        forms.append((reader, form(reader.get(f"/matchup/{m}"))[0]))
+    twin = browser("203.0.113.7")
+    forms.append((twin, forms[-1][1]))
+    barrier = threading.Barrier(len(forms), timeout=10)
+    responses, raised = [None] * len(forms), []
+
+    def send(index, reader, token):
+        try:
+            barrier.wait()
+            responses[index] = react(reader, m, token, "1")
+        except BaseException as error:
+            raised.append(error)
+
+    threads = [threading.Thread(target=send, args=(i, *pair)) for i, pair in enumerate(forms)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads) and raised == []
+    assert [response.status_code for response in responses] == [303] * len(forms)
+    assert all(COOKIE in response.headers["Set-Cookie"] for response in responses)
+    assert responses[-1].headers["Set-Cookie"] == responses[-2].headers["Set-Cookie"]
+    rows = reactions(db)
+    assert len(rows) == 7 and len({row["reader_id"] for row in rows}) == 7
+    assert [row["counted"] for row in rows].count(1) == 1
+    assert len({row["range_digest"] for row in rows}) == 1
 
 
 def test_after_closing_everyone_sees_authors_and_shares(app, db, clock):
