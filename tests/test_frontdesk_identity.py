@@ -209,3 +209,15 @@ def test_secret_errors_say_cookie_secret(tmp_path, content, mode):
         load_or_create_secret(path)
     assert "cookie secret file" in str(error.value) and "key file" not in str(error.value)
     assert path.read_bytes() == content
+
+
+def test_a_secret_file_that_cannot_be_read_is_not_replaced(tmp_path):
+    path = tmp_path / "cookie.secret"
+    path.write_bytes(b"s" * 64)
+    path.chmod(0)
+    with pytest.raises(SettingsError) as error:
+        load_or_create_secret(path)
+    assert "cookie secret file" in str(error.value)
+    path.chmod(0o600)
+    assert path.read_bytes() == b"s" * 64
+    assert list(tmp_path.iterdir()) == [path]

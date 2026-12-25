@@ -38,6 +38,7 @@ def test_bad_key_file_names_path_not_content(tmp_path, setup):
     if setup == "other_readable": f.write_text("freellmapi-SECRET"); f.chmod(0o604)
     with pytest.raises(SettingsError) as e: read_gateway_key(f)
     assert str(f) in str(e.value) and "SECRET" not in str(e.value)
+    assert str(e.value).startswith(("key file ", "cannot read key file "))
 
 @pytest.mark.parametrize("content", [
     b"freellmapi-Zq7\xff\xfeWv9",
@@ -51,7 +52,7 @@ def test_unusable_key_is_refused_without_quoting_it(tmp_path, content):
     f = tmp_path / "k"; f.write_bytes(content); f.chmod(0o600)
     with pytest.raises(SettingsError) as e: read_gateway_key(f)
     message = str(e.value)
-    assert str(f) in message
+    assert str(f) in message and message.startswith("key file ")
     assert not any(part in message for part in ("freellmapi-Zq7", "Wv9", "\\xff", "\u03ba"))
 
 

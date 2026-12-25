@@ -6,6 +6,7 @@ import re
 import sqlite3
 import threading
 import zlib
+from collections import OrderedDict
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
@@ -569,6 +570,14 @@ def test_rate_limiter_counts_per_key_over_sixty_seconds():
     clock.advance(microseconds=1)
     assert limiter.allow("a")
     assert not limiter.allow("a")
+
+
+def test_an_allowed_call_puts_its_key_last():
+    limiter = RateLimiter(10, Clock())
+    for key in ("a", "b", "a"):
+        assert limiter.allow(key)
+    assert list(limiter._calls) == ["b", "a"]
+    assert isinstance(limiter._calls, OrderedDict)
 
 
 def test_rate_limiter_forgets_idle_keys():

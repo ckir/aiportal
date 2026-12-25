@@ -7,7 +7,7 @@ import re
 import sqlite3
 import threading
 import traceback
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -93,7 +93,8 @@ class RateLimiter:
         self._max_keys = max_keys
         # Allowed calls only, oldest first. The keys are in the order of their newest one, so the
         # idle and the surplus are all at the front and no call has to look at every key.
-        self._calls: dict[str, deque[datetime]] = {}
+        # Ordered, because the first key of a plain dict is found by stepping over all those removed before it.
+        self._calls: OrderedDict[str, deque[datetime]] = OrderedDict()
         self._lock = threading.Lock()
 
     def allow(self, key: str) -> bool:
