@@ -1024,3 +1024,28 @@ def test_newsroom_status_names_no_next_interview_while_one_is_open(newsroom_cli,
         interview_id = add_interview(db, "glm-5.3", "2026-12-13", "open", calls=1)
 
     assert interview_lines(status(capsys))[1] == f"next interview: none while interview {interview_id} is open"
+
+
+def test_db_backup_prints_where(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "a.db"))
+    monkeypatch.delenv("AIPORTAL_BACKUP_DIR", raising=False)
+    open_db(tmp_path / "a.db").close()
+
+    assert cli.main(["db-backup"]) == 0
+
+    [copy] = (tmp_path / "data" / "backups").iterdir()
+    captured = capsys.readouterr()
+    assert captured.out == f"backed up to {copy}\n"
+    assert captured.err == ""
+
+
+def test_db_backup_reports_a_missing_database(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "a.db"))
+    monkeypatch.delenv("AIPORTAL_BACKUP_DIR", raising=False)
+
+    assert cli.main(["db-backup"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "no newsroom data yet\n"
+    assert not (tmp_path / "a.db").exists()

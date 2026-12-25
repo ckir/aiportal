@@ -83,6 +83,7 @@ file only and is never printed or logged.
 | `uv run aiportal newsroom-run` | one firing of the newsroom |
 | `uv run aiportal newsroom-status` | says what the newsroom has done; calls no model |
 | `uv run aiportal db-upgrade` | moves the database to the schema version of this code; refuses while a newsroom run is in progress |
+| `uv run aiportal db-backup` | copies the database into the backups folder, checks the copy and keeps the newest fourteen |
 | `uv run aiportal frontdesk` | serves the site on this machine |
 | `uv run aiportal readers` | prints each day's page totals and how many readers acted, and how many came back |
 | `uv run aiportal interviews` | lists the interviews, newest first |
@@ -100,6 +101,7 @@ Settings, each an environment variable with a default:
 | `AIPORTAL_GATEWAY_KEY_FILE` | `~/.config/aiportal/gateway.key` |
 | `AIPORTAL_DATA_DIR` | `~/.local/share/aiportal` |
 | `AIPORTAL_DB_FILE` | `<data dir>/aiportal.db` |
+| `AIPORTAL_BACKUP_DIR` | `<data dir>/backups` |
 | `AIPORTAL_ROSTER_FILE` | `config/roster.toml` |
 | `AIPORTAL_NEWSROOM_FILE` | `config/newsroom.toml` |
 | `AIPORTAL_PROMPTS_FILE` | `config/prompts.toml` |

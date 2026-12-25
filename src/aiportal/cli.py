@@ -13,6 +13,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from aiportal import backup
 from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_frontdesk, open_db_readonly, to_db
 from aiportal.gateway import GatewayClient, GatewayUnreachable
 from aiportal.interview import _eligible, _longest_ago, current_group, owing, week_of
@@ -223,6 +224,24 @@ def _db_upgrade() -> int:
     except OSError as error:
         return _cannot_use(error, settings.db_file)
     print(f"database {settings.db_file} is at schema version {SCHEMA_VERSION}")
+    return 0
+
+
+def _db_backup() -> int:
+    settings = load_settings()
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet", file=sys.stderr)  # asked for a backup, and there is none
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    try:
+        path = backup.run(settings.db_file, settings.backup_dir, _now())
+    except OSError as error:
+        return _cannot_use(error, settings.backup_dir)
+    print(f"backed up to {path}")
     return 0
 
 
@@ -524,6 +543,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("newsroom-run", help="run one firing of the newsroom")
     commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
     commands.add_parser("db-upgrade", help="move the database to this program's schema version")
+    commands.add_parser("db-backup", help="copy the database into the backups folder and check the copy")
     commands.add_parser("frontdesk", help="serve the site on this machine")
     commands.add_parser("readers", help="say how many pages were served each day and how many readers acted")
     commands.add_parser("interviews", help="list the interviews, newest first")
@@ -547,6 +567,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _newsroom_status()
         if args.command == "db-upgrade":
             return _db_upgrade()
+        if args.command == "db-backup":
+            return _db_backup()
         if args.command == "frontdesk":
             return _frontdesk()
         if args.command == "readers":
@@ -564,6 +586,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         GatewayUnreachable,
         ConfigError,
         DatabaseError,
+        backup.BackupError,
         sqlite3.DatabaseError,  # a file that is not a database, and `OperationalError`
     ) as error:
         print(error, file=sys.stderr)
