@@ -13,21 +13,28 @@ from pathlib import Path
 from itsdangerous import BadData, URLSafeSerializer
 
 from aiportal.db import from_db, to_db
-from aiportal.settings import read_gateway_key
+from aiportal.settings import SettingsError, read_gateway_key
 
 _READER_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def load_or_create_secret(path: Path) -> str:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # Raised after the `try`, as in `read_gateway_key`: the new error keeps no context.
+    failure = None
     try:
-        # The mode is given at creation, so the file is never readable by others, even briefly.
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        pass
-    else:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            file.write(secrets.token_urlsafe(48))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            # The mode is given at creation, so the file is never readable by others, even briefly.
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                file.write(secrets.token_urlsafe(48))
+    except OSError as error:
+        failure = f"cannot create cookie secret file {path}: {error.strerror}"
+    if failure is not None:
+        raise SettingsError(failure)
     return read_gateway_key(path)
 
 
@@ -71,7 +78,7 @@ class Signer:
             return None
         try:
             reader_id = self._readers.loads(cookie)
-        except BadData:
+        except (BadData, UnicodeError):  # UnicodeError: a lone surrogate cannot be encoded
             return None
         if not isinstance(reader_id, str) or not _READER_ID.fullmatch(reader_id):
             return None
@@ -87,7 +94,7 @@ class Signer:
             return None
         try:
             payload = self._forms.loads(text)
-        except BadData:
+        except (BadData, UnicodeError):
             return None
         if not isinstance(payload, dict) or payload.keys() != {"m", "o", "d", "r", "t"}:
             return None

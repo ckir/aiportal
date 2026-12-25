@@ -2,6 +2,7 @@
 
 import re
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, fields
 from datetime import time
 from pathlib import Path
@@ -50,9 +51,11 @@ def _read_toml(path: Path) -> dict[str, object]:
         raise ConfigError(f"cannot load {path}: {error}") from error
 
 
-def load_newsroom_config(path: Path, roster: Roster) -> NewsroomConfig:
+def read_settings(path: Path, schema: type) -> tuple[dict[str, object], Callable[[str, str], ConfigError]]:
+    """The values of a settings file whose keys are exactly the fields of the dataclass `schema`,
+    its `int` fields checked, and the maker of errors for the caller's own checks."""
     values = _read_toml(path)
-    names = [field.name for field in fields(NewsroomConfig)]
+    names = [field.name for field in fields(schema)]
 
     def refuse(key: str, problem: str) -> ConfigError:
         return ConfigError(f"{path}: {key} {problem}")
@@ -63,10 +66,15 @@ def load_newsroom_config(path: Path, roster: Roster) -> NewsroomConfig:
     for key in values:
         if key not in names:
             raise refuse(key, "is not a known key")
-    for field in fields(NewsroomConfig):
+    for field in fields(schema):
         # `type`, not `isinstance`: a bool is an int to Python.
         if field.type is int and (type(values[field.name]) is not int or values[field.name] < 1):
             raise refuse(field.name, "must be a whole number, 1 or more")
+    return values, refuse
+
+
+def load_newsroom_config(path: Path, roster: Roster) -> NewsroomConfig:
+    values, refuse = read_settings(path, NewsroomConfig)
     if values["matchup_size"] < 2:
         raise refuse("matchup_size", "must be 2 or more")
     if values["answer_min_words"] >= values["answer_max_words"]:

@@ -1,10 +1,10 @@
 """The front desk's settings file."""
 
-import tomllib
-from dataclasses import dataclass, fields
+import sys
+from dataclasses import dataclass
 from pathlib import Path
 
-from aiportal.newsroom_config import ConfigError
+from aiportal.newsroom_config import read_settings
 
 
 @dataclass(frozen=True)
@@ -21,32 +21,13 @@ class FrontDeskConfig:
 
 
 def load_frontdesk_config(path: Path) -> FrontDeskConfig:
-    try:
-        with path.open("rb") as file:
-            values = tomllib.load(file)
-    except (OSError, ValueError) as error:  # ValueError covers bad TOML and bad UTF-8
-        raise ConfigError(f"cannot load {path}: {error}") from error
-    names = [field.name for field in fields(FrontDeskConfig)]
-
-    def refuse(key: str, problem: str) -> ConfigError:
-        return ConfigError(f"{path}: {key} {problem}")
-
-    for key in names:
-        if key not in values:
-            raise refuse(key, "is missing")
-    for key in values:
-        if key not in names:
-            raise refuse(key, "is not a known key")
-    for field in fields(FrontDeskConfig):
-        # `type`, not `isinstance`: a bool is an int to Python.
-        if field.type is int and (type(values[field.name]) is not int or values[field.name] < 1):
-            raise refuse(field.name, "must be a whole number, 1 or more")
+    values, refuse = read_settings(path, FrontDeskConfig)
     if not 1024 <= values["port"] <= 65535 or values["port"] in (3000, 3001):
         raise refuse("port", "must be between 1024 and 65535, and not 3000 or 3001")
 
     prior = values["rating_prior"]
-    # `not prior > 0`, so that nan is refused too.
-    if type(prior) not in (int, float) or not prior > 0:
+    # A chained comparison, so that nan is refused; it is exact for integers too large for a float.
+    if type(prior) not in (int, float) or not 0 < prior <= sys.float_info.max:
         raise refuse("rating_prior", "must be a number above 0")
     values["rating_prior"] = float(prior)
 

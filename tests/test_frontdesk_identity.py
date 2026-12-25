@@ -88,6 +88,12 @@ def test_a_signed_cookie_that_is_no_reader_id_is_refused(payload):
     cookie = URLSafeSerializer("secret-one", salt="reader").dumps(payload)
     assert Signer("secret-one").read_reader(cookie) is None
 
+def test_a_reader_cookie_that_is_no_text_is_refused():
+    assert Signer("secret-one").read_reader("\udc80") is None
+
+def test_a_form_token_that_is_no_text_is_refused():
+    assert Signer("secret-one").read_form_token("\udc80", NOW, timedelta(hours=12)) is None
+
 def test_secret_file_is_created_private_and_reused(tmp_path):
     path = tmp_path / "conf" / "cookie.secret"
     first = load_or_create_secret(path)
@@ -100,3 +106,11 @@ def test_secret_file_readable_by_others_is_refused(tmp_path):
     path.chmod(0o644)
     with pytest.raises(SettingsError):
         load_or_create_secret(path)
+
+def test_a_secret_file_that_cannot_be_created_is_refused(tmp_path):
+    (tmp_path / "conf").write_text("a file, not a directory")
+    path = tmp_path / "conf" / "cookie.secret"
+    with pytest.raises(SettingsError) as error:
+        load_or_create_secret(path)
+    assert str(error.value).startswith(f"cannot create cookie secret file {path}: ")
+    assert error.value.__context__ is None and error.value.__cause__ is None

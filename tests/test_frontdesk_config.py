@@ -85,7 +85,11 @@ def test_a_port_at_the_edge_is_accepted(tmp_path, value):
     assert _load(tmp_path, _set("port", value)).port == value
 
 
-@pytest.mark.parametrize("value", ["0", "0.0", "-1.0", "true", '"1.0"', "nan"])
+@pytest.mark.parametrize(
+    "value",
+    ["0", "0.0", "-1.0", "true", '"1.0"', "nan", "inf", "1" + "0" * 400],
+    ids=["zero", "zero-float", "negative", "bool", "string", "nan", "inf", "huge-integer"],
+)
 def test_a_rating_prior_that_is_not_above_0_is_refused(tmp_path, value):
     _assert_refused(tmp_path, "rating_prior", value, "must be a number above 0")
 
