@@ -853,7 +853,7 @@ Rules (design 5.5, decision 12).
   `os.replace`. A failed write logs one warning, removes the temporary file, keeps the counts, and the
   next attempt is an interval later. `count` never raises, and the application also guards the call:
   an exception from it is logged by type and the page is sent.
-- Shape: an object; keys that `date.fromisoformat` accepts and that are ten characters long; values
+- Shape: an object; keys that are a day as `date.isoformat` writes it (so not `2026-W52-5`); values
   objects with keys in `KINDS` and whole numbers of zero or more (`true` is not a number).
 - `aiportal readers` opens the database with `open_db_readonly` and prints, newest day first, a line
   for each day found in either source, then the returning readers:
@@ -876,11 +876,15 @@ Rules (design 5.5, decision 12).
   - `test_it_adds_to_the_file_it_finds`; `test_writes_are_an_interval_apart`: at 59 s no file, at 60 s
     a file; `test_flush_writes_only_what_is_new`: a second `flush` leaves the file's `st_ino` alone.
   - `test_a_file_of_the_wrong_shape_is_moved_aside`, for `[`, `[]`, `{"2026-13-01": {}}`,
-    `{"20261225": {}}`, `{"2026-12-25": []}`, `{"2026-12-25": {"nope": 1}}`, and `{"home": -1}`,
+    `{"20261225": {}}`, `{"2026-W52-5": {}}`, `{"2026-12-25": []}`, `{"2026-12-25": {"nope": 1}}`, and `{"home": -1}`,
     `{"home": true}`, `{"home": 1.5}` under a good day: the bytes are kept under the new name, and
     counting starts from empty and is written.
   - `test_a_file_that_cannot_be_opened_is_left_alone`: mode 0; counts are in `snapshot`, `flush` changes
     neither its bytes (read after chmod) nor the folder's list of names.
+  - `test_a_bad_file_that_cannot_be_moved_is_left_alone`: the rename raises `PermissionError`, and, as a second
+    case, the name it would get exists already: counts are in `snapshot`, and `flush` changes no file's bytes.
+  - `test_counts_from_several_threads_add_up`: four threads, each 500 times `count` under a
+    `sys.setswitchinterval(1e-6)` that is restored: the total is 2,000. It must fail without the lock.
   - `test_a_failed_write_is_tried_again`: `os.replace` fails once: one warning, no temporary file, no
     exception; an interval later the file holds every count.
   - `test_a_reader_never_sees_half_a_file`: one thread calls `count` 2,000 times with
@@ -894,9 +898,12 @@ Rules (design 5.5, decision 12).
 
   In `tests/test_readers.py`: a database with two matchups and three reactions inserted by
   `record_reaction` (reader A on 24 and 25 December, reader B on the 25th) and a totals file, giving
-  exactly the block above; the no-file and wrong-shape cases; that the command leaves the folder's list
+  exactly the block above, but for reader B acting twice on the 25th, once in each matchup, still one reader;
+  a day with one page (`1 page`); the no-file and wrong-shape cases; that the command leaves the folder's list
   of names as it was, the two companion files aside. In `tests/test_frontdesk_served.py`:
-  `test_the_totals_are_written_when_the_server_stops`: three pages, `stop()`, the file holds three.
+  `test_the_totals_are_written_when_the_server_stops`: three pages, `stop()`, the file holds three. In
+  `tests/test_page_totals.py`, `test_the_frontdesk_command_counts_nothing`: `make_app` without `count_page`
+  serves a page: no `page-totals*` in the database's folder.
 - [ ] **Step 2: Run them, see them fail. Step 3: implement. Step 4: the whole suite passes.**
 - [ ] **Step 5: Commit** `Front desk: page totals, and a command for readers who came back`.
 
