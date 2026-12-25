@@ -34,6 +34,12 @@ The tests use a stand-in gateway: they call no model and need no access key.
 - In `config/interview.toml` the ids of groups and questions are permanent: stored interviews are
   matched to them, so never change or reuse one.
 
+## Making a release (maintainer)
+
+Set the version with `uv version --bump minor` (or `patch`), commit it to `main` and push. Then push a
+tag of the same version: `git tag v0.2.0 && git push origin v0.2.0`. The release workflow checks that the
+tag is on `main` and matches `pyproject.toml`, runs the tests, and publishes the release with its notes.
+
 ## Licence of contributions
 
 The project is under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). By contributing you
