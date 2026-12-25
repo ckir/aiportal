@@ -156,15 +156,16 @@ gunicorn alone does not keep answering when slow clients hold every thread; the 
 it has to read requests whole, which is still to be proved.
 
 **The settings file.** The variables in the table above may also be given in a TOML file, under the
-same names (`AIPORTAL_DB_FILE = "..."`), each a string that is not empty. The first of these that
-exists is read, and no other:
+same names (`AIPORTAL_DB_FILE = "..."`), each a string that is not empty. Every one but
+`AIPORTAL_GATEWAY_URL` is a path, and in the file it must be absolute once `~` is expanded. The first
+of these that exists is read, and no other:
 
 1. the file named by `AIPORTAL_SETTINGS_FILE`, which must then exist;
 2. `~/.config/aiportal/settings.toml`;
 3. `/etc/aiportal/settings.toml`.
 
-A variable in the environment wins over the file. A file that cannot be read or parsed, or that
-names a setting the program does not know, stops the command.
+A variable in the environment wins over the file. A file that cannot be read or parsed, that
+names a setting the program does not know, or that gives a relative path, stops the command.
 
 **The templates** for the installation, and what they expect of the machine, are described in
 [ops/public/README.md](ops/public/README.md).

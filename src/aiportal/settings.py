@@ -50,6 +50,15 @@ class Settings:
     backup_dir: Path
 
 
+def _expanded(value: str | Path, setting: str) -> Path:
+    """The path with `~` expanded; `setting` is what the message calls its source."""
+    try:
+        return Path(value).expanduser()
+    except RuntimeError:  # `~name` for a user the machine does not know
+        pass
+    raise SettingsError(f"{setting} names a home directory that cannot be found")
+
+
 def _read_settings_file(path: Path) -> dict[str, str] | None:
     """The file's values, or None where there is no file. A file that is there is used or refused."""
     # Raised after the `try`, as for the key file: the error must not carry the file's contents.
@@ -70,13 +79,16 @@ def _read_settings_file(path: Path) -> dict[str, str] | None:
             raise SettingsError(f"settings file {path} may not set {name!r}")
         if not isinstance(value, str) or not value.strip():
             raise SettingsError(f"settings file {path}: {name} must be a string that is not empty")
+        # All but the URL are paths. A relative one would mean another file in every folder.
+        if name != "AIPORTAL_GATEWAY_URL" and not _expanded(value, f"settings file {path}: {name}").is_absolute():
+            raise SettingsError(f"settings file {path}: {name} must be an absolute path")
     return values
 
 
 def _settings_file_values(named: str | None) -> dict[str, str]:
     """What the one settings file gives: the named one, else the first of the fixed places."""
     if named is not None:
-        path = Path(named).expanduser()
+        path = _expanded(named, "AIPORTAL_SETTINGS_FILE")
         values = _read_settings_file(path)
         if values is None:
             raise SettingsError(f"settings file {path}, named by AIPORTAL_SETTINGS_FILE, does not exist")
@@ -94,7 +106,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     env = _settings_file_values(env.get("AIPORTAL_SETTINGS_FILE")) | env
 
     def path(name: str, default: str | Path) -> Path:
-        return Path(env.get(name, default)).expanduser()
+        return _expanded(env.get(name, default), name)
 
     data_dir = path("AIPORTAL_DATA_DIR", "~/.local/share/aiportal")
 

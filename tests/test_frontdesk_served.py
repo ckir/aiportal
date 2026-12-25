@@ -186,6 +186,15 @@ def test_a_missing_database_stops_the_server_once(tmp_path):
         assert server.output().count("does not exist; the newsroom creates it") == 1
 
 
+def test_a_file_that_is_not_a_database_is_named(tmp_path):
+    (tmp_path / "a.db").write_bytes(b"this is not a database\n" * 100)
+    with serve(tmp_path) as server:
+        assert server.process.wait(15) != 0
+        output = server.output()
+    assert output.count(f"cannot use database {tmp_path / 'a.db'}: file is not a database\n") == 1
+    assert "Traceback" not in output
+
+
 @pytest.mark.skipif(shutil.which("systemd-socket-activate") is None, reason="needs systemd")
 def test_it_serves_on_a_socket_passed_by_systemd(tmp_path):
     make_database(tmp_path)

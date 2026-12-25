@@ -44,6 +44,9 @@ def build_app() -> Flask:
         app = make_app(settings, load_frontdesk_config(settings.frontdesk_file), count_page=totals.count)
         atexit.register(totals.flush)  # gunicorn's worker runs these when the server stops
         return app
-    except (SettingsError, RosterError, ConfigError, DatabaseError, sqlite3.DatabaseError, OSError) as error:
+    except (SettingsError, RosterError, ConfigError, DatabaseError, OSError) as error:
         print(error, file=sys.stderr)
         sys.exit(3)  # on this code gunicorn's master stops instead of starting another worker
+    except sqlite3.DatabaseError as error:  # only after the settings are loaded; SQLite does not name the file
+        print(f"cannot use database {settings.db_file}: {error}", file=sys.stderr)
+        sys.exit(3)

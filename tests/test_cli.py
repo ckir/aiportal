@@ -1049,3 +1049,29 @@ def test_db_backup_reports_a_missing_database(monkeypatch, tmp_path, capsys):
     assert captured.out == ""
     assert captured.err == f"there is no database at {tmp_path / 'a.db'}: nothing to back up\n"
     assert not (tmp_path / "a.db").exists()
+
+
+@pytest.mark.parametrize("command", [
+    "newsroom-run", "newsroom-status", "db-upgrade", "db-backup", "frontdesk", "readers", "interviews",
+])
+def test_an_error_of_sqlite_says_which_database(frontdesk_files, server, monkeypatch, tmp_path, capsys, command):
+    path = tmp_path / "other.db"
+    path.write_bytes(b"this is not a database\n" * 100)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    assert cli.main([command]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"cannot use database {path}: file is not a database\n"
+    assert server == []
+
+
+def test_frontdesk_puts_an_ipv6_address_in_brackets(frontdesk_files, server, capsys, tmp_path):
+    (tmp_path / "frontdesk.toml").write_text(FRONTDESK_TOML.replace('"127.0.0.1"', '"::1"'), encoding="utf-8")
+    open_db(load_settings().db_file).close()
+
+    assert cli.main(["frontdesk"]) == 0
+
+    assert capsys.readouterr().out == "front desk at http://[::1]:31420\n"
+    assert server[0]["host"] == "::1"

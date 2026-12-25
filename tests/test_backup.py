@@ -93,12 +93,12 @@ def test_a_damaged_copy_is_refused(source, folder, monkeypatch):
     before = names(folder)
     check = backup._problem
 
-    def damage_then_check(copy, version):
+    def damage_then_check(copy, version, partial_path):
         [partial] = folder.glob("*.partial")
         with partial.open("r+b") as file:
             file.seek(100)
             file.write(bytes(3900))
-        return check(copy, version)
+        return check(copy, version, partial_path)
 
     monkeypatch.setattr(backup, "_problem", damage_then_check)
 
@@ -113,7 +113,7 @@ def test_what_the_check_reports_is_believed(source, folder, monkeypatch):
     check = backup._problem
     reported = []
 
-    def damage_then_check(copy, version):
+    def damage_then_check(copy, version, partial_path):
         [partial] = folder.glob("*.partial")
         with closing(open_db_readonly(source)) as db:
             page = db.execute("SELECT rootpage FROM sqlite_master WHERE name = 'matchup_edition_kind'").fetchone()[0]
@@ -125,7 +125,7 @@ def test_what_the_check_reports_is_believed(source, folder, monkeypatch):
             file.seek((page - 1) * size + 1)
             file.write(bytes(7))
         reported.extend(row[0] for row in copy.execute("PRAGMA integrity_check"))
-        return check(copy, version)
+        return check(copy, version, partial_path)
 
     monkeypatch.setattr(backup, "_problem", damage_then_check)
 
@@ -145,11 +145,11 @@ def test_a_copy_cut_short_is_refused(source, folder, monkeypatch):
     check = backup._problem
     reported = []
 
-    def cut_then_check(copy, version):
+    def cut_then_check(copy, version, partial_path):
         [partial] = folder.glob("*.partial")
         os.truncate(partial, partial.stat().st_size - 100)
         reported.extend(row[0] for row in copy.execute("PRAGMA integrity_check"))
-        return check(copy, version)
+        return check(copy, version, partial_path)
 
     monkeypatch.setattr(backup, "_problem", cut_then_check)
 
@@ -164,17 +164,17 @@ def test_a_copy_of_another_version_is_refused(source, folder):
     path = backup.run(source, folder, NOW)
 
     with closing(open_db_readonly(path)) as copy:
-        assert backup._problem(copy, 3) is None
-        assert backup._problem(copy, 4) == "it has schema version 3, the database has 4"
+        assert backup._problem(copy, 3, path) is None
+        assert backup._problem(copy, 4, path) == "it has schema version 3, the database has 4"
 
 
 def test_the_copy_has_no_final_name_until_it_is_checked(source, folder, monkeypatch):
     check = backup._problem
     seen = []
 
-    def look_then_check(copy, version):
+    def look_then_check(copy, version, partial_path):
         seen.append([(entry.name, stat.S_IMODE(entry.stat().st_mode)) for entry in folder.iterdir()])
-        return check(copy, version)
+        return check(copy, version, partial_path)
 
     monkeypatch.setattr(backup, "_problem", look_then_check)
 
@@ -251,7 +251,7 @@ def test_a_copy_that_fails_the_check_is_removed(source, folder, monkeypatch):
         backup.run(source, folder, NOW + timedelta(days=day))
     before = names(folder)
     assert len(before) == 14
-    monkeypatch.setattr(backup, "_problem", lambda copy, version: "row 1 missing")
+    monkeypatch.setattr(backup, "_problem", lambda copy, version, partial: "row 1 missing")
 
     with pytest.raises(backup.BackupError, match="row 1 missing"):
         backup.run(source, folder, NOW + timedelta(days=14))
@@ -312,3 +312,51 @@ def test_two_runs_at_once(source, folder):
         os.close(held)
 
     assert names(folder) == [partial.name]
+
+
+_ROUGH = "one\ntwo\x1b[31mthree\r" + "x" * 600
+
+
+def _returns(copy, version, partial):
+    return _ROUGH
+
+
+def _raises(copy, version, partial):
+    raise sqlite3.OperationalError(_ROUGH)
+
+
+@pytest.mark.parametrize("check", [_returns, _raises], ids=["reported", "raised"])
+def test_what_the_check_says_is_one_short_printable_line(source, folder, monkeypatch, check):
+    monkeypatch.setattr(backup, "_problem", check)
+
+    with pytest.raises(backup.BackupError) as refused:
+        backup.run(source, folder, NOW)
+
+    assert str(refused.value) == ("the copy failed the check: one two [31mthree " + "x" * 600)[:500]
+    assert names(folder) == []
+
+
+def test_a_damaged_schema_is_a_failed_check(source, folder, monkeypatch):
+    check = backup._problem
+
+    def damage_then_check(copy, version, partial_path):
+        content = partial_path.read_bytes()
+        assert b"CREATE TABLE" in content
+        partial_path.write_bytes(content.replace(b"CREATE TABLE", b"CREATE TABL\xff"))
+        return check(copy, version, partial_path)
+
+    monkeypatch.setattr(backup, "_problem", damage_then_check)
+
+    with pytest.raises(backup.BackupError, match="^the copy failed the check: .*can't decode byte"):
+        backup.run(source, folder, NOW)
+
+    assert names(folder) == []
+
+
+def test_a_folder_whose_name_is_not_utf_8(source, tmp_path):
+    folder = tmp_path / os.fsdecode(b"backups-\xff")
+
+    path = backup.run(source, folder, NOW)
+
+    assert path == folder / name_at(NOW)
+    assert rows(path) == rows(source)

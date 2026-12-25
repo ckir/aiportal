@@ -246,3 +246,45 @@ def test_the_setting_names():
 def test_the_fixed_places():
     assert USER_SETTINGS_FILE == Path.home() / ".config/aiportal/settings.toml"
     assert SYSTEM_SETTINGS_FILE == Path("/etc/aiportal/settings.toml")
+
+
+_PATH_NAMES = sorted(SETTING_NAMES - {"AIPORTAL_GATEWAY_URL"})
+
+
+@pytest.mark.parametrize("name", _PATH_NAMES)
+def test_a_relative_path_in_a_settings_file_is_refused(tmp_path, name):
+    f = write(tmp_path / "s.toml", f'{name} = "zq7/relative"\n')
+    with pytest.raises(SettingsError) as raised:
+        load_settings({"AIPORTAL_SETTINGS_FILE": str(f)})
+    assert str(raised.value) == f"settings file {f}: {name} must be an absolute path"
+
+
+def test_a_settings_file_may_give_a_path_from_the_home_directory(tmp_path):
+    f = write(tmp_path / "s.toml", 'AIPORTAL_DB_FILE = "~/x"\n')
+    assert load_settings({"AIPORTAL_SETTINGS_FILE": str(f)}).db_file == Path.home() / "x"
+
+
+def test_the_gateway_url_is_not_asked_to_be_a_path(tmp_path):
+    f = write(tmp_path / "s.toml", 'AIPORTAL_GATEWAY_URL = "http://h:1"\n')
+    assert load_settings({"AIPORTAL_SETTINGS_FILE": str(f)}).gateway_url == "http://h:1"
+
+
+def test_a_variable_may_be_a_relative_path():
+    assert load_settings({"AIPORTAL_DB_FILE": "a.db"}).db_file == Path("a.db")
+
+
+_NO_HOME = "~nosuchuser-zq7/x"
+
+
+def test_an_unknown_home_directory_in_a_settings_file_is_a_settings_error(tmp_path):
+    f = write(tmp_path / "s.toml", f'AIPORTAL_DB_FILE = "{_NO_HOME}"\n')
+    with pytest.raises(SettingsError) as raised:
+        load_settings({"AIPORTAL_SETTINGS_FILE": str(f)})
+    assert str(raised.value) == f"settings file {f}: AIPORTAL_DB_FILE names a home directory that cannot be found"
+
+
+@pytest.mark.parametrize("name", ["AIPORTAL_DB_FILE", "AIPORTAL_SETTINGS_FILE"])
+def test_an_unknown_home_directory_in_a_variable_is_a_settings_error(name):
+    with pytest.raises(SettingsError) as raised:
+        load_settings({name: _NO_HOME})
+    assert str(raised.value) == f"{name} names a home directory that cannot be found"

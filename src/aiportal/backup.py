@@ -18,13 +18,15 @@ _COPIES = "aiportal-????????T??????Z.db"
 _PARTIAL = ".partial"
 # What SQLite may put beside a file it is writing.
 _COMPANIONS = ("", "-journal", "-wal", "-shm")
+# The most characters of an error of the check.
+_MESSAGE_LIMIT = 500
 
 
 class BackupError(Exception):
     """No backup was made."""
 
 
-def _problem(copy: sqlite3.Connection, version: int) -> str | None:
+def _problem(copy: sqlite3.Connection, version: int, path: Path) -> str | None:
     """Why the copy cannot be trusted, or None."""
     found = [row[0] for row in copy.execute("PRAGMA integrity_check")]
     if found != ["ok"]:
@@ -36,10 +38,17 @@ def _problem(copy: sqlite3.Connection, version: int) -> str | None:
     # `integrity_check` can pass a file cut short in its last page.
     pages = copy.execute("PRAGMA page_count").fetchone()[0]
     size = copy.execute("PRAGMA page_size").fetchone()[0]
-    length = os.stat(copy.execute("PRAGMA database_list").fetchone()[2]).st_size
+    # Not the path SQLite knows: it cannot give one whose folder has a name that is not UTF-8.
+    length = os.stat(path).st_size
     if length != pages * size:
         return f"it is {length} bytes long, its {pages} pages of {size} make {pages * size}"
     return None
+
+
+def _check_failed(detail: str) -> BackupError:
+    """One short printable line: what SQLite says of a damaged file may hold any character, at any length."""
+    message = f"the copy failed the check: {detail}"
+    return BackupError("".join(c if c.isprintable() else " " for c in message)[:_MESSAGE_LIMIT])
 
 
 def _copied(status: int, remaining: int, total: int) -> None:
@@ -75,12 +84,12 @@ def _copy(source: sqlite3.Connection, partial: Path, version: int) -> None:
     # A new connection: the one that wrote the copy answers from its memory, and passes a damaged file.
     try:
         with closing(sqlite3.connect(f"{partial.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)) as copy:
-            problem = _problem(copy, version)
-    except sqlite3.Error as error:
+            problem = _problem(copy, version, partial)
+    except (sqlite3.Error, UnicodeDecodeError) as error:  # the latter from a damaged schema
         # Said of the copy: SQLite's own words would read as if the database were damaged.
-        raise BackupError(f"the copy failed the check: {error}") from error
+        raise _check_failed(str(error)) from error
     if problem is not None:
-        raise BackupError(f"the copy failed the check: {problem}")
+        raise _check_failed(problem)
 
 
 def _prune(folder: Path, newest: Path, keep: int) -> None:
