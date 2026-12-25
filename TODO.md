@@ -163,3 +163,21 @@ Stale statements found while preparing plan N2:
   `interview_refusal_wait_minutes` would pass (`src/aiportal/interview.py`, `_ask`).
 - [ ] `printable()` in `src/aiportal/interview_admin.py` is tested on answer and suggestion text
   only, not on a display name, maker, group title or question.
+
+## From building plan I2 (interview pages), 2026-12-25. Before the site is public (plan D)
+
+- [ ] A model that has left the roster: its profile answers 200 when its only published entry is
+  in a matchup still open for voting, which shows it as an author before the reveal; interview
+  pages now link such models' profiles. Count only closed matchups in the profile's 404 rule
+  (`src/aiportal/frontdesk/app.py`, `profile`). The same model shows its raw editor id in matchup
+  columns, home results and the ranking, but its stored name on its profile and interviews.
+- [ ] Stored control characters (NUL and others) reach HTML pages unchanged: the newsroom's
+  `_clean` replaces lone surrogates only and the `paragraphs` filter strips nothing, while the
+  feed strips them (`_NOT_XML` in `frontdesk/feed.py`). Applies to matchup and interview text.
+- [ ] Flask's `int` route converter accepts non-ASCII digits, so `/matchup/١` and `/interviews/١`
+  answer as aliases of id 1 (no hidden page is shown; one page gets several addresses).
+- [ ] The About test pins six of the new sentences, not the whole approved text
+  (`tests/test_frontdesk_interviews.py`).
+- [ ] Set the real `site_url` before the feed is public (every feed identifier contains it), keep
+  the proxy from caching pages (withdrawal relies on `no-store`), and serve at the domain root
+  (the navigation uses fixed paths).
