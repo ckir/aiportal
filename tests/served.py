@@ -82,6 +82,7 @@ def end(process: subprocess.Popen) -> int:
     try:
         return process.wait(40)
     except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
         return process.wait()
     finally:
         with suppress(ProcessLookupError):  # nothing is left of the group after a clean stop
