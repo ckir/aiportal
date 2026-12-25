@@ -75,8 +75,9 @@ def load_interview(db: sqlite3.Connection, interview_id: int) -> InterviewView |
         answers = tuple(
             AnswerView(**answer)
             for answer in db.execute(
-                "SELECT position, question_id, question, question_el, text FROM interview_answer"
-                " WHERE interview_id = ? ORDER BY position",
+                "SELECT answer.position, answer.question_id, answer.question, answer.question_el, answer.text"
+                " FROM interview JOIN interview_answer AS answer ON answer.interview_id = interview.id"
+                f" WHERE interview.id = ? AND {_VISIBLE} ORDER BY answer.position",
                 (interview_id,),
             )
         )
