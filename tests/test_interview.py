@@ -23,7 +23,7 @@ from newsroom_data import (
     rows,
 )
 
-from aiportal.db import open_db, to_db
+from aiportal.db import from_db, open_db, to_db
 from aiportal.frontdesk.store import attempts_by_editor
 from aiportal.interview import (
     INTERVIEW_INSTRUCTIONS,
@@ -637,6 +637,55 @@ def test_an_interview_whose_answers_are_all_in_is_published_at_the_next_firing(n
     )
     assert fire(newsroom)["interview"] == "published"
     assert len(completions(g)) == 1
+
+
+@pytest.mark.parametrize("limit", ["past the deadline", "at the call limit"])
+def test_an_interview_whose_answers_are_all_in_is_published_even_at_a_limit(newsroom, g, limit):
+    on_duty(g, A)
+    answers(g, A)
+    fire(newsroom)
+    newsroom.db.execute(
+        "UPDATE interview_answer SET text = ?, accepted_at = ? WHERE position = 2", (GOOD, to_db(newsroom.clock.now))
+    )
+    if limit == "at the call limit":
+        newsroom = replace(newsroom, interview=replace(newsroom.interview, interview_max_calls=1))
+        assert interview(newsroom)["calls_used"] == newsroom.interview.interview_max_calls
+        result = fire(newsroom)
+    else:
+        result = fire(newsroom, minutes=60 * newsroom.interview.interview_deadline_hours + 1)
+        assert newsroom.clock.now > from_db(interview(newsroom)["deadline_at"])
+
+    assert result["interview"] == "published"
+    row = interview(newsroom)
+    assert (row["state"], row["failed_reason"]) == ("published", None)
+    assert row["published_at"] == to_db(newsroom.clock.now)
+    assert tries(newsroom) == []
+    assert len(completions(g)) == 1
+
+
+@pytest.mark.parametrize(
+    ("behaviour", "outcome"),
+    [("hang", "timeout"), ("server_error", "error"), ("refuse", "refused"), ("disconnect", "unreachable")],
+)
+def test_a_call_that_brings_no_answer_during_a_reask_is_not_a_second_failed_check(newsroom, g, behaviour, outcome):
+    on_duty(g, A)
+    answers(g, A, text_of(20))
+    assert fire(newsroom)["interview"] == "open"
+    assert answered(newsroom)[0]["reasks"] == 1
+
+    getattr(g, behaviour)(A)
+    assert fire(newsroom)["interview"] == "open"
+    row = interview(newsroom)
+    assert (row["state"], row["failed_reason"]) == ("open", None)
+    assert [a["outcome"] for a in interview_attempts(newsroom)] == ["answered", outcome]
+    assert (answered(newsroom)[0]["reasks"], answered(newsroom)[0]["text"]) == (1, None)
+    assert tries(newsroom) == []
+
+    answers(g, A)
+    assert fire(newsroom, minutes=61)["interview"] == "open"  # past a refusal's sixty minutes
+    assert fire(newsroom)["interview"] == "published"
+    assert [row["text"] for row in answered(newsroom)] == [GOOD, GOOD]
+    assert tries(newsroom) == []
 
 
 @pytest.mark.parametrize("how", ["switched off", "removed"])
