@@ -1,0 +1,208 @@
+"""The front desk as gunicorn serves it: real processes, on Unix sockets only."""
+
+import re
+import runpy
+import shutil
+import signal
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+
+import gunicorn.config
+import httpx
+import pytest
+from frontdesk_data import add_interview, add_matchup
+from served import (
+    CONFIGURATION,
+    FRONTDESK,
+    command,
+    end,
+    environment,
+    serve,
+    socket_folder,
+    start,
+    wait_until_up,
+    with_setting,
+)
+
+from aiportal.db import open_db, open_db_readonly
+from aiportal.frontdesk.identity import range_digest
+from aiportal.frontdesk.store import load_matchup
+
+HEADER = "X-Aiportal-Client-Address"
+ORIGIN = "https://kirgoussios.com"
+MARK = "zq9marker"
+H = b" HTTP/1.1\r\nHost: frontdesk\r\nConnection: close\r\n"
+
+
+def make_database(folder):
+    with closing(open_db(folder / "a.db")) as db:
+        # The server's clock is real.
+        add_matchup(db, published_at=datetime.now(UTC) - timedelta(hours=1))
+        add_interview(db)
+
+
+@pytest.fixture
+def served(tmp_path):
+    make_database(tmp_path)
+    with serve(tmp_path) as server:
+        yield server
+
+
+@pytest.fixture(scope="module")
+def shared_server(tmp_path_factory):
+    """One server for the tests that only read."""
+    folder = tmp_path_factory.mktemp("shared")
+    make_database(folder)
+    with serve(folder) as server:
+        yield server
+
+
+@pytest.mark.parametrize("path", ["/", "/arena", "/matchup/1", "/interviews", "/interviews/1", "/questions/q01",
+                                  "/models", "/models/alpha-1", "/about", "/feed.xml", "/static/site.css"])
+def test_every_page_is_served(shared_server, path):
+    answer = shared_server.client.get(path)
+    assert answer.status_code == 200
+    if path != "/static/site.css":
+        assert answer.headers["Cache-Control"] == "no-store"
+
+
+def test_a_vote_with_the_production_origin_and_header(served, tmp_path):
+    headers = {HEADER: "203.0.113.7", "Origin": ORIGIN}
+    text = served.client.get("/matchup/1", headers=headers).text
+    token = re.search(r'name="token" value="([^"]+)"', text).group(1)
+    answer = served.client.post("/matchup/1/react", data={"token": token, "choice": "1"}, headers=headers)
+    assert answer.status_code == 303 and "Secure" in answer.headers["Set-Cookie"]
+    with closing(open_db_readonly(tmp_path / "a.db")) as db:
+        view = load_matchup(db, 1, None)
+        assert [row["range_digest"] for row in db.execute("SELECT range_digest FROM reaction")] == [
+            range_digest("203.0.113.7", view.range_salt, view.range_v4_bits)]
+
+
+@pytest.mark.parametrize("lines", [b"", 2 * b"X-Aiportal-Client-Address: 203.0.113.7\r\n",
+                                   b"X_Aiportal_Client_Address: 203.0.113.7\r\n", b"X-Forwarded-For: 203.0.113.7\r\n"])
+def test_no_usable_address_no_voting(shared_server, lines):
+    answer = shared_server.raw(b"GET /matchup/1" + H + lines + b"\r\n")
+    assert b"Voting is unavailable on your connection." in answer
+
+
+def test_a_socket_connection_has_no_address(tmp_path):
+    make_database(tmp_path)
+    with serve(tmp_path, frontdesk=with_setting(FRONTDESK, "client_address_header", '""')) as server:
+        assert "Voting is unavailable on your connection." in server.client.get("/matchup/1").text
+
+
+VOTE = b"POST /matchup/1/react" + H + b"X-Aiportal-Client-Address: 203.0.113.7\r\n"
+FORM = b"Content-Type: application/x-www-form-urlencoded\r\n"
+BAD = {
+    "no length": (VOTE + b"\r\n", 411),
+    "chunked": (VOTE + FORM + b"Transfer-Encoding: chunked\r\n\r\n9\r\nzq9marker\r\n0\r\n\r\n", 411),
+    "body over the limit": (VOTE + FORM + b"Content-Length: 20000\r\n\r\n" + b"zq9marker=" + b"a" * 19990, 413),
+    "body cut short": (VOTE + FORM + b"Content-Length: 500\r\n\r\nchoice=zq9marker", 400),
+    "long line": (b"GET /zq9marker" + b"a" * 3000 + H + b"\r\n", 414),
+    "long header": (b"GET /" + H + b"X-Big: zq9marker" + b"a" * 5000 + b"\r\n\r\n", 431),
+    "many headers": (b"GET /" + H + b"X-A: zq9marker\r\n" * 60 + b"\r\n", 431),
+    "not a request": (b"NOT zq9marker REQUEST\r\n\r\n", 400),
+    "header without a colon": (b"GET /" + H + b"Cookie zq9marker\r\n\r\n", 400),
+    "unknown expectation": (b"GET /" + H + b"Expect: zq9marker\r\n\r\n", 417),
+}
+
+
+@pytest.mark.parametrize("name", BAD)
+def test_bad_requests_are_refused_and_not_quoted_in_the_log(served, name):
+    data, status = BAD[name]
+    assert served.raw(data, close=name == "body cut short").split()[1] == str(status).encode()
+    served.stop()
+    assert MARK not in served.output() and "203.0.113.7" not in served.output()
+
+
+FAILING = """\
+from aiportal.frontdesk.wsgi import build_app
+
+
+def build():
+    app = build_app()
+
+    @app.get("/boom/<text>")
+    def boom(text):
+        raise RuntimeError(text)
+
+    return app
+"""
+
+
+@pytest.mark.xfail(strict=True, reason="Task 4")
+def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
+    make_database(tmp_path)
+    (tmp_path / "failing.py").write_text(FAILING, encoding="utf-8")
+    headers = {"Cookie": f"aiportal_reader={MARK}", "User-Agent": MARK, "Referer": f"https://{MARK}/",
+               HEADER: "203.0.113.7"}
+    query = {"q": MARK}
+    form = {"token": MARK, "choice": "1"}
+    with serve(tmp_path, app="failing:build()") as server:
+        def get(path):
+            return server.client.get(path, params=query, headers=headers).status_code
+
+        def post(**more):
+            return server.client.post("/matchup/1/react", params=query, data=form,
+                                      headers=headers | more).status_code
+
+        assert get("/matchup/1") == 200
+        assert get(f"/{MARK}") == 404
+        assert get(f"/models/{MARK}") == 404
+        assert get(f"/boom/{MARK}") == 500
+        assert post(Origin=ORIGIN) == 400
+        (tmp_path / "a.db").unlink()
+        assert get(f"/models/{MARK}") == 503
+        assert post() == 503
+        server.stop()
+        output = server.output()
+    assert MARK not in output and "203.0.113.7" not in output
+    assert "RuntimeError" in output and "DatabaseError" in output
+
+
+@pytest.mark.parametrize("env, said", [
+    ({"AIPORTAL_SOCKET": ""}, "no socket passed by systemd"),
+    ({"AIPORTAL_SOCKET": "relative.sock"}, "no socket passed by systemd"),
+    ({"AIPORTAL_SOCKET": "", "LISTEN_FDS": "1", "LISTEN_PID": "1"}, "no socket passed by systemd"),
+    ({"PORT": "8765"}, "PORT is set"),
+])
+def test_it_refuses_to_start_without_a_socket_of_its_own(tmp_path, env, said):
+    with serve(tmp_path, env=env) as server:
+        assert server.process.wait(10) == 1
+        assert said in server.output() and "Listening at" not in server.output()
+
+
+def test_a_missing_database_stops_the_server_once(tmp_path):
+    with serve(tmp_path) as server:
+        assert server.process.wait(15) != 0
+        assert server.output().count("does not exist; the newsroom creates it") == 1
+
+
+@pytest.mark.skipif(shutil.which("systemd-socket-activate") is None, reason="needs systemd")
+def test_it_serves_on_a_socket_passed_by_systemd(tmp_path):
+    make_database(tmp_path)
+    with socket_folder() as sockets:
+        socket_path = sockets / "s.sock"
+        env = environment(tmp_path, socket_path)
+        del env["AIPORTAL_SOCKET"]
+        arguments = ["systemd-socket-activate", "-l", str(socket_path),
+                     *(f"--setenv={name}={value}" for name, value in env.items()), *command()]
+        process = start(arguments, env, tmp_path)
+        try:
+            wait_until_up(process, socket_path)
+            transport = httpx.HTTPTransport(uds=str(socket_path))
+            with httpx.Client(transport=transport, base_url="http://frontdesk") as client:
+                # The first connection is what starts gunicorn.
+                assert client.get("/", timeout=15).status_code == 200
+            process.send_signal(signal.SIGTERM)
+            process.wait(40)
+            assert socket_path.exists()
+        finally:
+            end(process)
+
+
+def test_every_name_in_the_configuration_is_gunicorn_s(monkeypatch):
+    monkeypatch.setenv("AIPORTAL_SOCKET", "/nowhere/s.sock")
+    monkeypatch.delenv("PORT", raising=False)
+    names = {name for name in runpy.run_path(str(CONFIGURATION)) if not name.startswith("_") and name != "os"}
+    assert names - set(gunicorn.config.Config().settings) == set()

@@ -226,25 +226,16 @@ def _db_upgrade() -> int:
 
 def _frontdesk() -> int:
     # Here, not at the top: the other commands must run where Flask is not installed.
-    from aiportal.frontdesk.app import create_app
     from aiportal.frontdesk.config import load_frontdesk_config
-    from aiportal.frontdesk.identity import load_or_create_secret
     from aiportal.frontdesk.server import SilentRequestHandler
+    from aiportal.frontdesk.wsgi import make_app
 
     settings = load_settings()
-    roster = load_roster(settings.roster_file)
     config = load_frontdesk_config(settings.frontdesk_file)
     try:
-        open_db_frontdesk(settings.db_file).close()  # a missing or old file ends the command here
+        app = make_app(settings, config)  # a missing or old database ends the command here
     except OSError as error:
         return _cannot_use(error, settings.db_file)
-    app = create_app(
-        db_file=settings.db_file,
-        config=config,
-        roster=roster,
-        secret=load_or_create_secret(settings.cookie_secret_file),
-        clock=_now,
-    )
     print(f"front desk at http://{config.host}:{config.port}", flush=True)
     # Not left to FLASK_DEBUG: the debugger would run whatever code a page's visitor typed.
     app.run(host=config.host, port=config.port, threaded=True, debug=False,
