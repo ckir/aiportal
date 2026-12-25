@@ -334,7 +334,7 @@ hyphens`. It also refuses a `host` other than `127.0.0.1` or `::1`, with the rea
   file's existing way of writing a settings file and expecting `ConfigError`: the header accepts
   `""` and `X-Aiportal-Client-Address`; refuses `3`, `"X_Under"`, `"Bad Name"`, `"-x"`; `host`
   accepts `127.0.0.1` and `::1`, refuses `0.0.0.0`, `localhost`, `192.168.1.5`. In
-  `tests/test_frontdesk_address.py` (fixtures `db`, `clock`, `roster` and the helpers of
+  `tests/test_frontdesk_address.py` (fixtures `app`, `db`, `clock`, `roster` and the helpers of
   `tests/test_frontdesk_matchup.py`; build the application with
   `dataclasses.replace(CONFIG, client_address_header="X-Aiportal-Client-Address")`):
 
@@ -658,10 +658,12 @@ Rules (design 5.3, decision 8). A line is `<METHOD> <endpoint> : ...` with `-` w
   `aiportal.frontdesk` records. New, in `tests/test_frontdesk_matchup.py`:
   `test_a_database_error_s_text_is_cut` (`load_matchup` raises `sqlite3.OperationalError("x" * 2000)`:
   300 `x`, not 301), `test_a_failure_outside_the_handlers_names_no_path` (`render_template` in
-  `aiportal.frontdesk.app` raises `RuntimeError("zq9marker")`, `GET /matchup/1?q=zq9marker`, with
-  `app.config["PROPAGATE_EXCEPTIONS"] = False`: status 500, no record's message, `args` or `exc_text`
-  holds `zq9marker`, no record has `exc_info`), `test_an_unknown_method_is_not_logged_as_sent` (a
-  request with method `ZQ9MARKER` while `before_request` fails: `OTHER -: `). Remove the `xfail`
+  `aiportal.frontdesk.app` raises `RuntimeError("zq9marker")` on its first two calls and is the real one
+  after them, so the page fails, the error page fails, and Flask's own handling gets a page out;
+  `app.config["PROPAGATE_EXCEPTIONS"] = False`; `GET /matchup/1?q=zq9marker`: status 500, two records, neither
+  with `zq9marker` in its message or with `exc_info`. Prototyped: today the second is `Exception on
+  /matchup/1 [GET]` with a traceback), `test_an_unknown_method_is_not_logged_as_sent` (the test registers a
+  `before_request` that raises; method `ZQ9MARKER` on `/matchup/1`: the line starts `OTHER -: `). Remove the `xfail`
   of Task 3.
 - [ ] **Step 2: Run them, see them fail. Step 3: implement. Step 4: the whole suite passes, none xfailed.**
 - [ ] **Step 5: Commit** `Front desk: log lines name the route, never the path`.
@@ -710,7 +712,8 @@ def test_a_departed_model_goes_by_its_stored_name(app, db, clock, path):
                   withdrawn=True)   # one published interview per model and group: a unique index
     clock.now = T0 + timedelta(days=3)
     text = text_of(browser().get(path))
-    assert "Old One" in text and ">old-1<" not in text and "Hidden" not in text
+    assert "Old One" in text and "Hidden" not in text
+    assert "old-1" not in text.replace("/models/old-1", "")   # today: "old-1, Alpha One" at home, "Written by old-1" in the feed
 
 def test_a_departed_model_without_an_interview_goes_by_its_id(app, db, clock):
     m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
@@ -957,7 +960,8 @@ What each file fixes (design 5.8, 6.1, 6.2, 6.4). Paths: `/opt/aiportal` (checko
   exact set of further restrictions is D2's to measure; none is added here.
 - `aiportal-backup.service` and `.timer`: user units of the owner, like `ops/dev/`: `Type=oneshot`,
   `UMask=0077`, `ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal db-backup`;
-  `OnCalendar=*-*-* 03:20:00`, `Persistent=true`.
+  `OnCalendar=*-*-* 03:20:00`, `Persistent=true`, and `[Install]` with `WantedBy=timers.target`, without which it
+  cannot be enabled.
 - `frontdesk.toml`: the shipped `config/frontdesk.toml` with `site_url =
   "https://kirgoussios.com"`, `cookie_secure = true`, `client_address_header =
   "X-Aiportal-Client-Address"`; every other value equal to the shipped file's.
