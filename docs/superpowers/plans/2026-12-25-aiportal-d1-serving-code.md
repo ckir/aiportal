@@ -697,6 +697,9 @@ Rules (design 5.3, decision 8). A line is `<METHOD> <endpoint> : ...` with `-` w
 Rules (design 5.4, decisions 9 and 11).
 - A profile answers 404 unless the model is on the roster, `closed_entries_of` gives an entry, or it
   has a visible interview.
+- A matchup page links an author's name only when that profile answers 200; else the name stands without
+  a link. Tested by `test_a_departed_model_is_not_linked_before_it_has_a_profile`: a reader who has voted on an
+  open matchup with `old-1` sees `old-1` and no `/models/old-1`, and sees the link once the matchup has closed.
 - All five uses of `display_name` in `app.py` and `feed.py` (`_columns`, `home`, `models`, `profile`,
   `_results`) pass the stored names, read once per request. In `profile` this replaces the special
   case that reads `newest.display_name`.
@@ -746,7 +749,7 @@ def test_control_characters_are_not_sent(app, db, clock, path):
 def test_only_the_digits_0_to_9_make_a_number(app, db, path):
     add_matchup(db); add_interview(db)
     assert browser().get(path).status_code == 404
-    assert browser().post("/matchup/١/react").status_code in (404, 411)
+    assert browser().post("/matchup/١/react", data={"choice": "1"}).status_code == 404   # with a body: without one 411 comes first
 ```
 
   `add_votes` needs the matchup's editors only; the interview helper stores each `display_name` as
