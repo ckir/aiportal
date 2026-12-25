@@ -24,9 +24,10 @@ def fit(wins: Mapping[tuple[str, str], int], prior: float) -> dict[str, float]:
     theta = dict.fromkeys(ids, 0.0)
     for _ in range(100):
         gradient, matrix = _derivatives(ids, wins, prior, theta)
-        if all(abs(slope) < 1e-9 for slope in gradient):
+        steepest = max(map(abs, gradient), default=0.0)
+        if steepest < 1e-9:
             break
-        theta = _line_search(wins, prior, theta, _solve(matrix, gradient))
+        theta = _line_search(ids, wins, prior, theta, _solve(matrix, gradient), steepest)
     return theta
 
 
@@ -67,14 +68,23 @@ def _solve(matrix: Sequence[Sequence[float]], vector: Sequence[float]) -> list[f
 
 
 def _line_search(
-    wins: Mapping[tuple[str, str], int], prior: float, theta: Mapping[str, float], direction: Sequence[float]
+    ids: Sequence[str],
+    wins: Mapping[tuple[str, str], int],
+    prior: float,
+    theta: Mapping[str, float],
+    direction: Sequence[float],
+    steepest: float,
 ) -> dict[str, float]:
-    """`theta` moved along `direction`, the step halved until the objective is not lower."""
+    """`theta` moved along `direction`, the step halved until the objective is not lower or the
+    largest slope is below `steepest`, the one at `theta`."""
     before = _objective(wins, prior, theta)
     scale = 1.0
     while True:
-        trial = {editor: value + scale * step for (editor, value), step in zip(theta.items(), direction)}
+        trial = {editor: theta[editor] + scale * step for editor, step in zip(ids, direction)}
         if scale < 1e-12 or _objective(wins, prior, trial) >= before:
+            return trial
+        # Near the maximum a good step gains less than the objective's rounding error.
+        if max(map(abs, _derivatives(ids, wins, prior, trial)[0])) < steepest:
             return trial
         scale /= 2
 

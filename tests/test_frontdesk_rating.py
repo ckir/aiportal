@@ -1,6 +1,7 @@
 import math
 import random
 
+from aiportal.frontdesk import rating
 from aiportal.frontdesk.rating import fit, standings
 
 
@@ -92,7 +93,7 @@ def assert_at_optimum(wins, theta):
         for b in theta:
             games = wins.get((a, b), 0) + wins.get((b, a), 0)
             gradient += wins.get((a, b), 0) - games / (1 + math.exp(theta[b] - theta[a]))
-        assert abs(gradient) < 1e-6, (a, gradient)
+        assert abs(gradient) < 1e-8, (a, gradient)
 
 
 def test_the_fit_reaches_the_optimum_with_many_votes():
@@ -131,3 +132,16 @@ def test_two_groups_joined_by_one_matchup_reach_the_optimum():
 def test_a_total_sweep_among_many_models_is_finite():
     result = dict.fromkeys("bcdefghijkl", 0) | {"a": 2000}
     assert ratings([result]) == {"a": 2775} | dict.fromkeys("bcdefghijkl", 1384)
+
+
+def test_the_fit_stops_well_before_its_round_limit(monkeypatch):
+    wins = simulated_wins("abcdefghijkl", seed=100, matchups=3000)
+    original, calls = rating._derivatives, []
+
+    def counted(*arguments):
+        calls.append(None)
+        return original(*arguments)
+
+    monkeypatch.setattr(rating, "_derivatives", counted)
+    fit(wins, 1.0)
+    assert len(calls) < 40
