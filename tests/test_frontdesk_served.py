@@ -197,6 +197,33 @@ def test_a_file_that_is_not_a_database_is_named(tmp_path):
     assert "Traceback" not in output
 
 
+def test_a_database_that_cannot_be_written_stops_the_server(tmp_path):
+    make_database(tmp_path)
+    path = tmp_path / "a.db"
+    mode = path.stat().st_mode
+    try:
+        path.chmod(0o440)
+        with serve(tmp_path) as server:
+            assert server.process.wait(15) == 3
+            assert server.output().count(f"no permission to write {path}") == 1
+    finally:
+        path.chmod(mode)
+
+
+def test_a_folder_that_cannot_be_written_stops_the_server(tmp_path):
+    folder = tmp_path / "own"  # not `tmp_path` itself, where the server's output goes
+    make_database(folder)
+    mode = folder.stat().st_mode
+    try:
+        folder.chmod(0o500)
+        with serve(tmp_path, env={"AIPORTAL_DB_FILE": str(folder / "a.db")}) as server:
+            assert server.process.wait(15) == 3
+            # To the end of the line: the database's own path begins with the folder's.
+            assert server.output().count(f"no permission to write {folder}\n") == 1
+    finally:
+        folder.chmod(mode)
+
+
 @pytest.mark.skipif(shutil.which("systemd-socket-activate") is None, reason="needs systemd")
 def test_it_serves_on_a_socket_passed_by_systemd(tmp_path):
     make_database(tmp_path)

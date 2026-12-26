@@ -1,5 +1,6 @@
 """The newsroom database: its schema, its time format and its transactions."""
 
+import os
 import sqlite3
 import time
 from collections.abc import Callable, Iterator
@@ -396,6 +397,19 @@ def open_db_frontdesk(path: Path) -> sqlite3.Connection:
         connection.close()
         raise
     return connection
+
+
+def refuse_unwritable(path: Path) -> None:
+    """For the front desk, at its start: refuses a database that this account may not write, naming what stops it."""
+    # Permissions, not a trial write: `BEGIN IMMEDIATE` succeeds on a read-only file, and a real write could
+    # wait for the newsroom.
+    for needed in (path.parent, path, path.with_name(f"{path.name}-wal"), path.with_name(f"{path.name}-shm")):
+        try:
+            needed.stat()  # not `Path.exists`, as above
+        except FileNotFoundError:
+            continue
+        if not os.access(needed, os.W_OK):
+            raise DatabaseError(f"database {path} cannot be used: no permission to write {needed}")
 
 
 def to_db(moment: datetime) -> str:

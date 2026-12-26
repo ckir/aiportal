@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from flask import Flask
 
-from aiportal.db import DatabaseError, open_db_frontdesk
+from aiportal.db import DatabaseError, open_db_frontdesk, refuse_unwritable
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import FrontDeskConfig, load_frontdesk_config
 from aiportal.frontdesk.identity import load_or_create_secret
@@ -25,6 +25,7 @@ def _now() -> datetime:
 def make_app(settings: Settings, config: FrontDeskConfig, *,
              count_page: Callable[[str], None] | None = None) -> Flask:
     roster = load_roster(settings.roster_file)
+    refuse_unwritable(settings.db_file)
     open_db_frontdesk(settings.db_file).close()  # a missing or old database is refused at the start
     return create_app(
         db_file=settings.db_file,

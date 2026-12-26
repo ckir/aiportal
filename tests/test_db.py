@@ -15,6 +15,7 @@ from aiportal.db import (
     open_db,
     open_db_frontdesk,
     open_db_readonly,
+    refuse_unwritable,
     to_db,
     transaction,
 )
@@ -778,3 +779,33 @@ def test_companion_files_take_the_database_files_mode(tmp_path):
             assert [companion.stat().st_mode & 0o777 for companion in companions] == [0o660, 0o660]
     finally:
         os.umask(previous)
+
+
+@pytest.mark.parametrize("case", ["folder", "file", "wal", "shm"])
+def test_a_database_without_permission_to_write_is_refused(tmp_path, case):
+    path = tmp_path / "own" / "a.db"
+    connection = open_db(path)
+    if case in ("folder", "file"):
+        connection.close()  # the other two need the companion files, which go with the last connection
+    unwritable = {"folder": path.parent, "file": path,
+                  "wal": path.with_name("a.db-wal"), "shm": path.with_name("a.db-shm")}[case]
+    mode = unwritable.stat().st_mode
+    try:
+        unwritable.chmod(0o500 if case == "folder" else 0o440)
+        with pytest.raises(DatabaseError) as e:
+            refuse_unwritable(path)
+        assert str(e.value) == f"database {path} cannot be used: no permission to write {unwritable}"
+    finally:
+        unwritable.chmod(mode)
+        connection.close()
+
+
+def test_a_writable_database_without_companion_files_is_let_through(tmp_path):
+    path = tmp_path / "a.db"
+    open_db(path).close()
+    assert [file.name for file in tmp_path.iterdir()] == ["a.db"]
+    assert refuse_unwritable(path) is None
+
+
+def test_a_missing_database_in_a_writable_folder_is_left_to_the_opening(tmp_path):
+    assert refuse_unwritable(tmp_path / "a.db") is None
