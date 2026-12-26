@@ -15,7 +15,7 @@ subtle_claim = "The 1.0.0 packages require Python 3.10 or newer, ending support 
 [[source]]
 url = "https://openai.com/index/human-oversight-of-ai-research/"
 subtle_claim = "The comprehension survey drew responses from 212 members of the research staff."
-# Unsupported: the source reports percentages from its survey but never a number of respondents.
+# Contradicted: the source says that 94 researchers answered. (S0 took this for an omission; corrected 2026-12-26.)
 
 [[source]]
 url = "https://www.anthropic.com/news/an-update-on-independent-evaluators"

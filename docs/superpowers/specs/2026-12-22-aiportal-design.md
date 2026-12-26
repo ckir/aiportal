@@ -281,8 +281,8 @@ operator or for another program on the machine. It is not a public URL. **[call]
   that editor. The header is split at its first `/` only (platform, then upstream id, which may
   itself contain `/` and a suffix such as `:free`) and compared without regard to case. If the
   header is missing or names something else, the piece is discarded. The upstream ids are known
-  for only three of the nine roster models so far; the rest must be observed before launch
-  (section 10).
+  for every roster model since the roster was re-picked on 2026-12-25: `config/roster.toml` lists
+  only values seen on this machine.
 - **Completeness.** The model finished normally, the text is within the length bounds for its
   kind, and it is not a refusal.
 - **Sources (news only).** The article contains at least one link, every link in it is one of
@@ -530,7 +530,8 @@ Still open:
    last 19.5 hours) the owner chose: the owner repairs the misfiled OpenRouter keys in the
    gateway; every model the gateway lists as ready is asked a short question, and the families
    that answer then write one full article and make one check; the roster is rebuilt from what
-   really answers. Plan N1 is written meanwhile. The roster itself is not yet changed. The
+   really answers. Plan N1 is written meanwhile. **[done, 2026-12-25]** The roster was
+   re-picked and has seven models (`config/roster.toml`). The
    owner also decided that the warning in section 5 counts roster models that answered in the
    last day, not the "ready" flag.
 5. Whether free access is a hard limit, and what gives if the free models cannot fill an

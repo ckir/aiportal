@@ -5,8 +5,8 @@
 #
 # Re-picked on 2026-12-25 from a sweep of the gateway's ready models
 # (scripts/roster_sweep.py, scripts/roster_sweep_answer.py): one model from
-# each family that wrote an acceptable newsroom answer, each through a
-# different provider. Repeat the sweep weekly and re-pick from what it shows.
+# each family that wrote an acceptable newsroom answer. Three of the seven
+# depend on one provider, OVH (see below). Repeat the sweep weekly and re-pick from what it shows.
 
 [[editor]]
 id = "gpt-oss-120b"

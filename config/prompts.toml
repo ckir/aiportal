@@ -6,7 +6,7 @@ text = "Which person would you like to meet if you were human?"
 
 [[prompt]]
 id = "favourite-writing"
-text = "Write your favourite piece of writing: a poem, a song, or a short passage of prose."
+text = "Write a short passage of prose in the style you like best."
 
 [[prompt]]
 id = "one-day-human"

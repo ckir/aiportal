@@ -51,13 +51,13 @@ Page fetcher
 - [ ] `extract_text` merges the text of following elements into an unclosed `<p>`.*
 - [ ] `extract_text` keeps paragraph text only; headings and lists are dropped. Decide in plan N2.
 
-Trial and poll
-- [ ] The trial summary's "caught" counts include any unsupported verdict, whether or not it cites the planted sentence.
-- [ ] `run_trial` writes article sections only at the end; a killed run leaves only the header.
-- [ ] No test covers a timeout inside `run_trial`, or a refusal at the write or check stage.
-- [ ] `src/aiportal/trial.py` mixes running the trial and rendering its report.
-- [ ] `_Article.attempt` is typed `Attempt` but a re-check sets it to `None`.
-- [ ] The trial record writes the same value under `routed_via` and `routed_via_raw` (`_attempt_fields`).*
+Trial and poll. The six ticked points about the trial are closed without a change (owner, 2026-12-26): the trial is over.
+- [x] The trial summary's "caught" counts include any unsupported verdict, whether or not it cites the planted sentence.
+- [x] `run_trial` writes article sections only at the end; a killed run leaves only the header.
+- [x] No test covers a timeout inside `run_trial`, or a refusal at the write or check stage.
+- [x] `src/aiportal/trial.py` mixes running the trial and rendering its report.
+- [x] `_Article.attempt` is typed `Attempt` but a re-check sets it to `None`.
+- [x] The trial record writes the same value under `routed_via` and `routed_via_raw` (`_attempt_fields`).*
 - [ ] `poll_once` has no minimum interval, so a suspend and resume can give two ticks under 30 minutes apart.
 
 ## From building plan N1 (the newsroom for prompt matchups), 2026-12-24
@@ -88,8 +88,8 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
 - [ ] A warning on how many models can write was deferred (owner, 2026-12-24): feed it from the
   availability poll's records once the roster is re-picked. The poll's timer stops itself on
   2026-12-30T04:00Z and its frozen checkout knows the old roster; both must change first.
-- [ ] The prompt `favourite-writing` invites a poem or song while every editor is told to write
-  150 to 450 words of plain prose. For the owner.
+- [x] The prompt `favourite-writing` invites a poem or song while every editor is told to write
+  150 to 450 words of plain prose. Reworded to ask for prose (owner, 2026-12-26); it had not been used yet.
 
 ## Front desk (plan F): left open on purpose
 
@@ -142,12 +142,12 @@ Tools:
 
 Stale statements found while preparing plan N2:
 
-- [ ] The design (`docs/superpowers/specs/2026-12-22-aiportal-design.md`, sections 6.6 and 9)
+- [x] The design (`docs/superpowers/specs/2026-12-22-aiportal-design.md`, sections 6.6 and 9)
   still speaks of nine roster models and says the roster is not yet changed; it was re-picked on
   2026-12-25 and has seven.
-- [ ] The header of `config/roster.toml` says each model comes through a different provider;
+- [x] The header of `config/roster.toml` says each model comes through a different provider;
   three of the seven are served only by OVH through one key, as the file says further down.
-- [ ] `config/trial_sources.toml` calls the planted "212 members of the research staff" false by
+- [x] `config/trial_sources.toml` calls the planted "212 members of the research staff" false by
   omission; the saved source says 94 researchers answered, so that plant is contradicted, not
   omitted. S0's result for that source measures a contradicted figure.
 
