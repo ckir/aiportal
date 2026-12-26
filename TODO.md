@@ -169,7 +169,7 @@ Stale statements found while preparing plan N2:
 
 - [ ] The About test pins six of the new sentences, not the whole approved text
   (`tests/test_frontdesk_interviews.py`).
-- [ ] Install the real `site_url` (`ops/public/frontdesk.toml`) before the feed is public (every feed identifier contains it), keep
+- [x] Install the real `site_url` (`ops/public/frontdesk.toml`) before the feed is public (every feed identifier contains it), keep
   the proxy from caching pages (withdrawal relies on `no-store`), and serve at the domain root
   (the navigation uses fixed paths).
 
@@ -177,15 +177,15 @@ Stale statements found while preparing plan N2:
 
 Rare faults; none blocks the merge.
 
-- [ ] A database whose schema text holds a byte that is not UTF-8 ends every database command, and the front desk's start
+- [x] A database whose schema text holds a byte that is not UTF-8 ends every database command, and the front desk's start
   (exit 1, not 3), in a traceback (`_version_of` in `src/aiportal/db.py`). Older than plan D1.
-- [ ] Python's `sqlite3` quotes the stored text in "Could not decode to UTF-8 column", and `main` in `src/aiportal/cli.py`
+- [x] Python's `sqlite3` quotes the stored text in "Could not decode to UTF-8 column", and `main` in `src/aiportal/cli.py`
   prints SQLite's errors: a command on a damaged database could print a piece of what is stored.
-- [ ] `db-backup` into a folder whose name is not UTF-8 makes a good copy, then fails to print its path.
-- [ ] A NUL byte in a path of the settings file ends in a traceback (`src/aiportal/settings.py`).
-- [ ] The cookie secret's folder, when missing, is created with the default mode, not 700; the file itself is 600
+- [x] `db-backup` into a folder whose name is not UTF-8 makes a good copy, then fails to print its path.
+- [x] A NUL byte in a path of the settings file ends in a traceback (`src/aiportal/settings.py`).
+- [x] The cookie secret's folder, when missing, is created with the default mode, not 700; the file itself is 600
   (`src/aiportal/frontdesk/identity.py`). In public, systemd makes the folder.
-- [ ] Under `aiportal frontdesk`, on this machine only, an exception that escapes the application is written by Werkzeug's
+- [x] Under `aiportal frontdesk`, on this machine only, an exception that escapes the application is written by Werkzeug's
   `server.log` as a whole traceback with the error's text (`src/aiportal/frontdesk/server.py`).
 
 Tools:
@@ -199,24 +199,24 @@ Tools:
 
 ## From building plan D2 (the installation), 2026-12-26
 
-- [ ] The served tests start gunicorn with `PYTHONPATH` naming only the test's folder (`environment` in `tests/served.py`), so
+- [x] The served tests start gunicorn with `PYTHONPATH` naming only the test's folder (`environment` in `tests/served.py`), so
   the server imports the installed `aiportal`. A changed copy of the source tree is then not what is tested, and a
   mutation check on it passes falsely. Put the tree's own `src` on that path.
-- [ ] `run` in `ops/public/release.py`, which `undo.py` uses too, has no time limit: a command that hangs hangs the script.
-- [ ] After a second try of a failed release, the former commits that `release.py` prints may be those of the failed
+- [x] `run` in `ops/public/release.py`, which `undo.py` uses too, has no time limit: a command that hangs hangs the script.
+- [x] After a second try of a failed release, the former commits that `release.py` prints may be those of the failed
   one.
-- [ ] The way back that `release.py` prints has an earlier line that begins with a single hash too
+- [x] The way back that `release.py` prints has an earlier line that begins with a single hash too
   (`# repeat the next two`): say "the single-hash lines below, up to End of the restore".
-- [ ] A closed terminal ends `release.py` or `undo.py` without the report of how far it came.
-- [ ] `undo.py` writes over the owner's cookie secret at its original name and does not keep what stood there (Stage C
+- [x] A closed terminal ends `release.py` or `undo.py` without the report of how far it came.
+- [x] `undo.py` writes over the owner's cookie secret at its original name and does not keep what stood there (Stage C
   keeps the original as `cookie.secret.before-d2`).
 - [ ] On 2026-12-27, after 03:20: the first backup that the timer made by itself, and `aiportal readers` (plan D2, the last
   step of Stage E).
 - [ ] On 2027-01-25 ask the owner whether what was kept for the way back may go: the old database and cookie secret (names
   ending in `.before-d2`), `/etc/caddy/Caddyfile.before-d2`, and the archive of the old site in the owner's home.
-- [ ] `src/aiportal/backup.py` checks its copy's length, not the database's: a database cut short inside its last page gives a
+- [x] `src/aiportal/backup.py` checks its copy's length, not the database's: a database cut short inside its last page gives a
   backup that passes, with zeros in place of the missing bytes. `undo.py` looks at the database's length first.
-- [ ] `move_back` in `ops/public/undo.py`, called alone, accepts a database cut short inside its last page; `undo` itself looks
+- [x] `move_back` in `ops/public/undo.py`, called alone, accepts a database cut short inside its last page; `undo` itself looks
   first (`_check`). Put the look at the length into `_copy`, so that every caller has it.
 - [ ] The `agy_ask` tool (clavity-ls 0.21.1) reports a stall after 600 seconds in all, although agy was still working (measured
   twice, 78 to 110 new steps). Wait for its reply file; do not send the question again.

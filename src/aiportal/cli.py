@@ -14,7 +14,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from aiportal import backup
-from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_frontdesk, open_db_readonly, to_db
+from aiportal.db import (
+    SCHEMA_VERSION,
+    DatabaseError,
+    error_text,
+    open_db,
+    open_db_frontdesk,
+    open_db_readonly,
+    to_db,
+)
 from aiportal.gateway import GatewayClient, GatewayUnreachable
 from aiportal.interview import _eligible, _longest_ago, current_group, owing, week_of
 from aiportal.interview_admin import (
@@ -546,6 +554,9 @@ def _interview_command(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        # A path whose name is not UTF-8 is printed with the bytes it has, not a traceback after the work is done.
+        sys.stdout.reconfigure(errors="surrogateescape")
     parser = argparse.ArgumentParser(prog="aiportal")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("models", help="count the gateway's models and name the roster members on duty")
@@ -604,5 +615,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 1
     except sqlite3.DatabaseError as error:  # a file that is not a database, and `OperationalError`
-        print(f"cannot use database {_database}: {error}", file=sys.stderr)
+        print(f"cannot use database {_database}: {error_text(error)}", file=sys.stderr)
         return 1

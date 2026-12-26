@@ -18,6 +18,7 @@ from conftest import FROZEN_ENV
 from test_frontdesk_config import GOOD
 
 CONFIGURATION = Path(__file__).resolve().parents[1] / "ops" / "public" / "gunicorn.conf.py"
+SOURCE_TREE = Path(__file__).resolve().parents[1] / "src"
 
 
 def with_setting(text: str, key: str, value: str) -> str:
@@ -47,7 +48,8 @@ def environment(folder: Path, socket_path: Path, frontdesk: str | None = None) -
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(folder / "home"),
         "XDG_RUNTIME_DIR": str(folder / "run"),
-        "PYTHONPATH": str(folder),
+        # Then this tree's source: without it gunicorn imports whatever aiportal is installed.
+        "PYTHONPATH": os.pathsep.join([str(folder), str(SOURCE_TREE)]),
         "PYTHONDONTWRITEBYTECODE": "1",  # no `__pycache__` beside gunicorn's settings in the repository
         **FROZEN_ENV,
         "AIPORTAL_SETTINGS_FILE": str(folder / "settings.toml"),

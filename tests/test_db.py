@@ -11,6 +11,7 @@ from aiportal import db as db_module
 from aiportal.db import (
     SCHEMA_VERSION,
     DatabaseError,
+    error_text,
     from_db,
     open_db,
     open_db_frontdesk,
@@ -822,3 +823,58 @@ def test_a_writable_database_without_companion_files_is_let_through(tmp_path):
 
 def test_a_missing_database_in_a_writable_folder_is_left_to_the_opening(tmp_path):
     assert refuse_unwritable(tmp_path / "a.db") is None
+
+
+STORED = "zq9marker"
+
+
+def stored_text_not_utf_8(*_args, **_kwargs):
+    """Raises what Python's sqlite3 raises for a stored text that is not UTF-8: it quotes the text."""
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.execute(f"SELECT CAST(x'{STORED.encode().hex()}ff' AS TEXT) AS x").fetchone()
+
+
+def schema_not_utf_8(path):
+    """A database of this version whose schema holds a byte that is not UTF-8."""
+    open_db(path).close()
+    content = path.read_bytes()
+    assert b"CREATE TABLE" in content
+    path.write_bytes(content.replace(b"CREATE TABLE", b"CREATE TABL\xff"))
+
+
+@pytest.mark.parametrize("opener", [open_db, open_db_readonly, open_db_frontdesk])
+def test_a_schema_that_is_not_utf_8_is_a_damaged_database(tmp_path, opener):
+    path = tmp_path / "a.db"
+    schema_not_utf_8(path)
+
+    with pytest.raises(DatabaseError) as refused:
+        opener(path)
+
+    assert str(refused.value) == f"database {path} is damaged: its schema holds text that is not UTF-8"
+    # The decoding error holds the file's bytes.
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
+
+
+def test_the_text_of_an_error_quotes_nothing_stored():
+    with pytest.raises(sqlite3.OperationalError) as raised:
+        stored_text_not_utf_8()
+    assert STORED in str(raised.value)  # or this test would show nothing
+
+    assert error_text(raised.value) == "a stored text is not UTF-8"
+    assert error_text(sqlite3.OperationalError("disk I/O error")) == "disk I/O error"
+
+
+def test_an_upgrade_that_meets_a_stored_text_that_is_not_utf_8_does_not_quote_it(tmp_path):
+    class Stops(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql == "STOP":
+                stored_text_not_utf_8()
+            return super().execute(sql, *args)
+
+    opened = sqlite3.connect(tmp_path / "a.db", isolation_level=None, factory=Stops)
+    with closing(opened) as connection, pytest.raises(DatabaseError) as refused:
+        db_module._upgrade(connection, tmp_path / "a.db", ("STOP",), 2)
+
+    assert str(refused.value) == (
+        f"database {tmp_path / 'a.db'} cannot be moved to schema version 2: a stored text is not UTF-8"
+    )

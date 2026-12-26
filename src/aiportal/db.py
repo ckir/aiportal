@@ -293,12 +293,27 @@ class DatabaseError(Exception):
     """The database file cannot be used by this program."""
 
 
+def error_text(error: Exception) -> str:
+    """The error's text, unless it would quote what is stored: it is printed or logged."""
+    # Python's sqlite3 puts the whole stored value into this message.
+    if isinstance(error, sqlite3.OperationalError) and str(error).startswith("Could not decode to UTF-8 column"):
+        return "a stored text is not UTF-8"
+    return str(error)
+
+
 def _version_of(connection: sqlite3.Connection, path: Path, *known: int) -> int:
     """The file's schema version, 0 when it holds nothing yet; refuses any version not in `known`."""
     # One statement, so that another process creating the schema cannot come between the two reads.
-    version, objects = connection.execute(
-        "SELECT user_version, (SELECT count(*) FROM sqlite_master) FROM pragma_user_version"
-    ).fetchone()
+    # Raised after the `try`, as for the key file: a decoding error holds the file's bytes.
+    failure = None
+    try:
+        version, objects = connection.execute(
+            "SELECT user_version, (SELECT count(*) FROM sqlite_master) FROM pragma_user_version"
+        ).fetchone()
+    except UnicodeDecodeError:
+        failure = f"database {path} is damaged: its schema holds text that is not UTF-8"
+    if failure is not None:
+        raise DatabaseError(failure)
     if not (version == 0 and objects == 0) and version not in known:
         raise DatabaseError(f"database {path} has schema version {version}; this program knows {SCHEMA_VERSION}")
     return version
@@ -329,7 +344,8 @@ def _upgrade(connection: sqlite3.Connection, path: Path, statements: tuple[str, 
     except sqlite3.Error as error:
         if "database is locked" in str(error):
             raise  # for the caller to try again
-        raise DatabaseError(f"database {path} cannot be moved to schema version {target}: {error}") from error
+        why = error_text(error)
+        raise DatabaseError(f"database {path} cannot be moved to schema version {target}: {why}") from error
 
 
 def _prepare(connection: sqlite3.Connection, path: Path) -> None:

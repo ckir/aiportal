@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from flask import render_template
 from frontdesk_data import T0, add_matchup, add_votes, entry_ids
+from test_db import stored_text_not_utf_8
 
 from aiportal.db import open_db
 from aiportal.frontdesk.app import RateLimiter, create_app
@@ -662,6 +663,14 @@ def test_a_page_that_cannot_be_read_is_logged_without_the_address(app, db, caplo
     assert browser().get(f"/matchup/{m}").status_code == 503
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     assert "GET matchup: DatabaseError: " in record.getMessage() and ADDRESS not in record.getMessage()
+
+
+def test_a_page_stopped_by_a_stored_text_does_not_log_it(app, db, monkeypatch, caplog):
+    m = add_matchup(db)
+    monkeypatch.setattr("aiportal.frontdesk.app.load_matchup", stored_text_not_utf_8)
+    assert browser().get(f"/matchup/{m}").status_code == 503
+    [line] = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert line == "GET matchup: OperationalError: a stored text is not UTF-8"
 
 
 def assert_error_page(response, status, message):

@@ -241,3 +241,17 @@ def test_a_new_secret_is_on_disk_before_it_has_its_name(tmp_path, monkeypatch, b
         monkeypatch.setattr(os, name, recorded(name, getattr(os, name)))
     load_or_create_secret(path)
     assert done == [("fsync", True), (naming, None)]
+
+
+def test_the_secret_s_folder_is_made_private_and_one_that_is_there_keeps_its_mode(tmp_path):
+    there = tmp_path / "there"
+    there.mkdir()
+    there.chmod(0o755)
+    previous = os.umask(0o022)
+    try:
+        load_or_create_secret(tmp_path / "made" / "cookie.secret")
+        load_or_create_secret(there / "cookie.secret")
+    finally:
+        os.umask(previous)
+    assert (tmp_path / "made").stat().st_mode & 0o777 == 0o700
+    assert there.stat().st_mode & 0o777 == 0o755

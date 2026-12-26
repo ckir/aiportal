@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from frontdesk_data import add_matchup
+from test_db import stored_text_not_utf_8
 
 from aiportal import backup
 from aiportal.db import DatabaseError, open_db, open_db_readonly
@@ -379,3 +380,38 @@ def test_a_folder_whose_name_is_not_utf_8(source, tmp_path):
 
     assert path == folder / name_at(NOW)
     assert rows(path) == rows(source)
+
+
+def test_a_database_of_part_pages_is_refused(source, folder):
+    older = backup.run(source, folder, NOW - timedelta(days=1))
+    with closing(open_db_readonly(source)) as db:
+        size = db.execute("PRAGMA page_size").fetchone()[0]
+    length = source.stat().st_size - 100
+    os.truncate(source, length)
+
+    with pytest.raises(backup.BackupError) as refused:
+        backup.run(source, folder, NOW)
+
+    assert str(refused.value) == (
+        f"database {source} is damaged: it is {length} bytes long, not whole pages of {size}"
+    )
+    assert names(folder) == [older.name]
+
+
+def test_a_copy_stopped_by_a_stored_text_does_not_quote_it(source, folder, monkeypatch):
+    monkeypatch.setattr(backup, "_copied", lambda *_: None)
+    monkeypatch.setattr(backup, "_copy", stored_text_not_utf_8)
+
+    with pytest.raises(backup.BackupError) as refused:
+        backup.run(source, folder, NOW)
+
+    assert str(refused.value) == f"the copy of {source} failed: a stored text is not UTF-8"
+
+
+def test_a_check_stopped_by_a_stored_text_does_not_quote_it(source, folder, monkeypatch):
+    monkeypatch.setattr(backup, "_problem", stored_text_not_utf_8)
+
+    with pytest.raises(backup.BackupError) as refused:
+        backup.run(source, folder, NOW)
+
+    assert str(refused.value) == "the copy failed the check: a stored text is not UTF-8"

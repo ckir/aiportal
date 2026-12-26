@@ -8,6 +8,7 @@ import signal
 from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import gunicorn.config
 import httpx
@@ -25,6 +26,7 @@ from served import (
     wait_until_up,
     with_setting,
 )
+from test_db import schema_not_utf_8, stored_text_not_utf_8
 
 from aiportal.db import open_db, open_db_readonly
 from aiportal.frontdesk import wsgi
@@ -319,3 +321,45 @@ def test_what_cannot_be_used_is_said_in_one_line(tmp_path, monkeypatch, capsys, 
     captured = capsys.readouterr()
     assert stopped.value.code == 3 and captured.out == ""
     assert captured.err.count("\n") == 1 and str(named) in captured.err
+
+
+def test_a_damaged_schema_stops_the_server_in_one_line(tmp_path, monkeypatch, capsys):
+    for name, value in environment(tmp_path, tmp_path / "s.sock").items():
+        if name.startswith("AIPORTAL_"):
+            monkeypatch.setenv(name, value)
+    schema_not_utf_8(tmp_path / "a.db")
+    with pytest.raises(SystemExit) as stopped:
+        wsgi.build_app()
+    captured = capsys.readouterr()
+    assert stopped.value.code == 3 and captured.out == ""
+    assert captured.err == f"database {tmp_path / 'a.db'} is damaged: its schema holds text that is not UTF-8\n"
+
+
+def test_a_start_stopped_by_a_stored_text_does_not_quote_it(tmp_path, monkeypatch, capsys):
+    for name, value in environment(tmp_path, tmp_path / "s.sock").items():
+        if name.startswith("AIPORTAL_"):
+            monkeypatch.setenv(name, value)
+    monkeypatch.setattr(wsgi, "make_app", stored_text_not_utf_8)
+    with pytest.raises(SystemExit) as stopped:
+        wsgi.build_app()
+    captured = capsys.readouterr()
+    assert stopped.value.code == 3 and captured.out == ""
+    assert captured.err == f"cannot use database {tmp_path / 'a.db'}: a stored text is not UTF-8\n"
+
+
+SOURCE = """\
+import aiportal
+
+
+def app(environ, start_response):
+    body = aiportal.__file__.encode()
+    start_response("200 OK", [("Content-Type", "text/plain"), ("Content-Length", str(len(body)))])
+    return [body]
+"""
+
+
+def test_the_served_process_runs_this_tree_s_source(tmp_path):
+    (tmp_path / "source.py").write_text(SOURCE, encoding="utf-8")
+    with serve(tmp_path, app="source:app") as server:
+        served_from = Path(server.client.get("/").text)
+    assert served_from.is_relative_to(Path(__file__).resolve().parents[1] / "src"), served_from

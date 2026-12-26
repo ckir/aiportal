@@ -27,7 +27,7 @@ def load_or_create_secret(path: Path) -> str:
     # Raised after the `try`, as in `read_gateway_key`: the new error keeps no context.
     failure = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # a new folder is private, as the secret is
         _create_secret_if_none(path)
     except OSError as error:
         failure = f"cannot create cookie secret file {path}: {error.strerror}"

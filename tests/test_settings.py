@@ -288,3 +288,18 @@ def test_an_unknown_home_directory_in_a_variable_is_a_settings_error(name):
     with pytest.raises(SettingsError) as raised:
         load_settings({name: _NO_HOME})
     assert str(raised.value) == f"{name} names a home directory that cannot be found"
+
+
+@pytest.mark.parametrize("name", ["AIPORTAL_DB_FILE", "AIPORTAL_SETTINGS_FILE"])
+def test_a_nul_in_a_variable_is_refused(name):
+    with pytest.raises(SettingsError) as refused:
+        load_settings({name: "/zq9\0marker"})
+    assert str(refused.value) == f"{name} holds a NUL character"
+
+
+def test_a_nul_in_a_file_s_value_is_refused(tmp_path):
+    f = tmp_path / "settings.toml"
+    write(f, 'AIPORTAL_DB_FILE = "/zq9\\u0000marker"\n')
+    with pytest.raises(SettingsError) as refused:
+        load_settings({"AIPORTAL_SETTINGS_FILE": str(f)})
+    assert str(refused.value) == f"settings file {f}: AIPORTAL_DB_FILE holds a NUL character"

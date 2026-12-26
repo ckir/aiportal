@@ -1,6 +1,7 @@
 import fcntl
 import json
 import logging
+import os
 import re
 import socket
 import sqlite3
@@ -14,7 +15,7 @@ from pathlib import Path
 import flask
 import pytest
 from conftest import FROZEN_ENV, KEY
-from test_db import version_1_file
+from test_db import schema_not_utf_8, stored_text_not_utf_8, version_1_file
 from werkzeug.serving import make_server
 
 from aiportal import cli
@@ -1075,3 +1076,77 @@ def test_frontdesk_puts_an_ipv6_address_in_brackets(frontdesk_files, server, cap
 
     assert capsys.readouterr().out == "front desk at http://[::1]:31420\n"
     assert server[0]["host"] == "::1"
+
+
+def test_a_command_says_a_damaged_schema_in_one_line(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "other.db"
+    schema_not_utf_8(path)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    assert cli.main(["db-backup"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"database {path} is damaged: its schema holds text that is not UTF-8\n"
+
+
+def test_a_command_does_not_quote_a_stored_text(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "other.db"
+    open_db(path).close()
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+    monkeypatch.setattr(cli.backup, "run", stored_text_not_utf_8)
+
+    assert cli.main(["db-backup"]) == 1
+
+    assert capsys.readouterr().err == f"cannot use database {path}: a stored text is not UTF-8\n"
+
+
+def test_a_backup_into_a_folder_whose_name_is_not_utf_8_prints_it(tmp_path):
+    open_db(tmp_path / "a.db").close()
+    (tmp_path / "home").mkdir()
+    (tmp_path / "settings.toml").write_text("", encoding="utf-8")
+    folder = tmp_path / os.fsdecode(b"backups-\xff")
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "PYTHONPATH": str(Path(cli.__file__).parents[1]),  # the source under test, not whatever is installed
+        "HOME": str(tmp_path / "home"),
+        "AIPORTAL_SETTINGS_FILE": str(tmp_path / "settings.toml"),
+        "AIPORTAL_DB_FILE": str(tmp_path / "a.db"),
+        "AIPORTAL_DATA_DIR": str(tmp_path / "data"),
+        "AIPORTAL_BACKUP_DIR": str(folder),
+        # Strict, as under most locales that are not C: the default that used to fail.
+        "PYTHONUTF8": "1",
+        "LC_ALL": "C.UTF-8",
+        "PYTHONIOENCODING": "utf-8:strict",
+    }
+    code = "import sys; from aiportal.cli import main; sys.exit(main(['db-backup']))"
+
+    result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=30, check=False)
+
+    assert result.returncode == 0, result.stderr
+    [copy] = folder.iterdir()
+    assert result.stdout == b"backed up to " + os.fsencode(copy) + b"\n"
+
+
+def test_an_error_that_escapes_the_application_is_logged_without_its_text(capfd, caplog):
+    caplog.set_level(logging.DEBUG)
+
+    def failing(environ, start_response):
+        raise RuntimeError("zq9marker")
+
+    server = make_server("127.0.0.1", 0, failing, request_handler=SilentRequestHandler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        answer = send(server.server_port, b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+    assert b" 500 " in answer
+    streams = capfd.readouterr()
+    assert "zq9marker" not in streams.out + streams.err + caplog.text
+    assert [(r.name, r.getMessage(), r.exc_info) for r in caplog.records] == [
+        ("aiportal.frontdesk", "request failed outside the application: RuntimeError", None)
+    ]

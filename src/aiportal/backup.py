@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from aiportal.db import open_db_readonly
+from aiportal.db import error_text, open_db_readonly
 
 # The names this program gives its copies; nothing else in the folder is ever removed.
 _COPIES = "aiportal-????????T??????Z.db"
@@ -87,7 +87,7 @@ def _copy(source: sqlite3.Connection, partial: Path, version: int) -> None:
             problem = _problem(copy, version, partial)
     except (sqlite3.Error, UnicodeDecodeError) as error:  # the latter from a damaged schema
         # Said of the copy: SQLite's own words would read as if the database were damaged.
-        raise _check_failed(str(error)) from error
+        raise _check_failed(error_text(error)) from error
     if problem is not None:
         raise _check_failed(problem)
 
@@ -112,6 +112,11 @@ def run(db_file: Path, folder: Path, now: datetime, keep: int = 14) -> Path:
         version = source.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             raise BackupError(f"database {db_file} has schema version 0; there is nothing to back up")
+        # A file cut short: `integrity_check` passes it, and the copy fills what is missing with zeros.
+        size = source.execute("PRAGMA page_size").fetchone()[0]
+        length = os.stat(db_file).st_size
+        if length % size:
+            raise BackupError(f"database {db_file} is damaged: it is {length} bytes long, not whole pages of {size}")
         try:
             folder.mkdir(mode=0o700, parents=True)
         except FileExistsError:
@@ -140,7 +145,7 @@ def run(db_file: Path, folder: Path, now: datetime, keep: int = 14) -> Path:
                 source.close()
                 _remove(partial)
                 if isinstance(error, (OSError, sqlite3.Error)):
-                    raise BackupError(f"the copy of {db_file} failed: {error}") from error
+                    raise BackupError(f"the copy of {db_file} failed: {error_text(error)}") from error
                 raise
             source.close()
             os.rename(partial, final)

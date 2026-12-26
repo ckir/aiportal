@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from flask import Flask
 
-from aiportal.db import DatabaseError, open_db_frontdesk, refuse_unwritable
+from aiportal.db import DatabaseError, error_text, open_db_frontdesk, refuse_unwritable
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import FrontDeskConfig, load_frontdesk_config
 from aiportal.frontdesk.identity import load_or_create_secret
@@ -49,5 +49,5 @@ def build_app() -> Flask:
         print(error, file=sys.stderr)
         sys.exit(3)  # on this code gunicorn's master stops instead of starting another worker
     except sqlite3.DatabaseError as error:  # only after the settings are loaded; SQLite does not name the file
-        print(f"cannot use database {settings.db_file}: {error}", file=sys.stderr)
+        print(f"cannot use database {settings.db_file}: {error_text(error)}", file=sys.stderr)
         sys.exit(3)

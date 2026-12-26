@@ -26,7 +26,7 @@ from flask import (
 from werkzeug.exceptions import HTTPException
 from werkzeug.routing import IntegerConverter
 
-from aiportal.db import DatabaseError, open_db_frontdesk
+from aiportal.db import DatabaseError, error_text, open_db_frontdesk
 from aiportal.frontdesk import feed
 from aiportal.frontdesk.config import FrontDeskConfig
 from aiportal.frontdesk.feed import display_name
@@ -347,7 +347,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @app.errorhandler(sqlite3.Error)
     def database_failed(error):
         # The database or the system wrote this text, not the reader.
-        text = printable(str(error))[:_LONGEST_ERROR_TEXT]
+        text = printable(error_text(error))[:_LONGEST_ERROR_TEXT]
         app.logger.error("%s: %s: %s", _asked(), type(error).__name__, text)
         return _message(503, _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ, posted_matchup())
 

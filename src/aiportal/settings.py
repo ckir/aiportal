@@ -52,6 +52,8 @@ class Settings:
 
 def _expanded(value: str | Path, setting: str) -> Path:
     """The path with `~` expanded; `setting` is what the message calls its source."""
+    if "\0" in str(value):  # no file system takes it, and the call that finds out raises a traceback
+        raise SettingsError(f"{setting} holds a NUL character")
     try:
         return Path(value).expanduser()
     except RuntimeError:  # `~name` for a user the machine does not know
