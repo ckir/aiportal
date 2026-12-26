@@ -213,3 +213,5 @@ Tools:
   done yet", "Not settled") and `README.md` (the row of D2, "not public yet").
 - [ ] `src/aiportal/backup.py` checks its copy's length, not the database's: a database cut short inside its last page gives a
   backup that passes, with zeros in place of the missing bytes. `undo.py` looks at the database's length first.
+- [ ] `move_back` in `ops/public/undo.py`, called alone, accepts a database cut short inside its last page; `undo` itself looks
+  first (`_check`). Put the look at the length into `_copy`, so that every caller has it.
