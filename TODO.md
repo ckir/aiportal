@@ -117,7 +117,8 @@ For plan D2 (the installation), and before the site is public:
   desk does not change it. Done in `df52f01`: the restore that `ops/public/release.py` prints ends by setting WAL.
 - [x] The two accounts must both be able to write the database's companion files, and the owner to read
   `page-totals.json` (mode 640).
-- [ ] The upgrade lock belongs to the data directory, not the database file.
+- [x] The upgrade lock belongs to the data directory, not the database file. Left as it is (owner, 2026-12-26): it matters
+  only when two setups with different data directories use one database, and the live setup has one.
 - [x] Bring the design (`docs/superpowers/specs/2026-12-25-aiportal-serving-design.md`) in line with what plan D1
   settled: 6.1 says the account has no home (its home is `/var/lib/aiportal-web`, without a login), and 6.2 gives the
   backup umask 007 (it is 0077; the database's companion files take the database's own mode). Done in the commit
