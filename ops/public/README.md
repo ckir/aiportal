@@ -84,6 +84,10 @@ run: both print the reason and that nothing was stopped, and no way back. If a l
 script prints the way back as commands to type. When a backup was made, they include the commands
 that restore it, commented out, and the test that says whether to use them.
 
+The report of a run that failed or was interrupted, by Ctrl-C or by a closed terminal, is also written
+to a file of its own in `~/.local/state/aiportal`; `undo.py` does the same. A command that does not end
+within 10 minutes fails its step, and may still be running.
+
 ## Going back
 
 To take the site back to the old arrangement, the owner runs:
@@ -98,8 +102,8 @@ that Stage C is complete. For a Stage C that stopped before its end there is a s
 `c-back.sh`, which was kept with the plan's written-out commands during the installation.
 
 It lists its steps and waits for the word `undo`. It puts the old Caddyfile back, stops and disables
-the front desk's system units, copies the current database to its old place, copies the cookie secret
-back, points the owner's settings file there, and starts the timers and the private front desk on
+the front desk's system units, copies the current database to its old place, keeps a copy of the
+cookie secret that stands there, copies the public one over it, points the owner's settings file there, and starts the timers and the private front desk on
 `127.0.0.1:31420` again. The old Caddyfile serves the old site, whose files Stage F
 deleted, so unpack their archive first:
 `sudo tar -C /var/www/html -xzf ~/old-site-2026-12-26.tar.gz`.
@@ -108,9 +112,8 @@ It does not remove the account, `/opt/aiportal`, `/etc/aiportal`, the tmpfiles r
 units or the database in `/var/lib/aiportal`. The backup timer keeps running, on the old place.
 
 What stood at the old database place (the database and its companion files) and the owner's earlier
-settings file are kept under `.left-` names. The cookie secret is written to its original name, over
-what stands there; Stage C keeps the original as `cookie.secret.before-d2`, which the script does not
-touch.
+settings file are kept under `.left-` names, and so is a copy of the cookie secret that stood at its
+original name. Stage C's own copy, `cookie.secret.before-d2`, is not touched.
 
 A run that broke off may be run again. But once the private front desk has been started again, a
 further run puts the older copy from `/var/lib/aiportal` over the live database, and votes given since

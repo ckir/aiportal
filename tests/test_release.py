@@ -6,14 +6,17 @@ import importlib.util
 import os
 import shlex
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -36,6 +39,7 @@ def _load():
 
 release = _load()
 _really_run = release.run  # `_main` puts the recording one in its place
+_really_sleep = time.sleep  # and this one, which `subprocess` uses when it waits with a time limit
 
 C = "c" * 40
 FORMER_N = "a" * 40
@@ -55,13 +59,22 @@ STOP, BACKUP, TIMERS_START = 6, 10, 18
 @pytest.fixture
 def places(tmp_path):
     made = release.Places(newsroom=tmp_path / "newsroom", frontdesk=tmp_path / "frontdesk",
-                          units=tmp_path / "units", page="https://example.invalid/about")
+                          units=tmp_path / "units", page="https://example.invalid/about", reports=tmp_path / "reports")
     (made.frontdesk / "ops" / "public").mkdir(parents=True)
     made.units.mkdir()
     for name in UNIT_FILES:
         (made.frontdesk / "ops" / "public" / name).write_text("[Unit]\n", encoding="utf-8")
         (made.units / name).write_text("[Unit]\n", encoding="utf-8")
     return made
+
+
+@pytest.fixture(autouse=True)
+def signals_restored():
+    """`main` installs handlers, which would stay in pytest's own process."""
+    before = {number: signal.getsignal(number) for number in (signal.SIGHUP, signal.SIGTERM)}
+    yield
+    for number, handler in before.items():
+        signal.signal(number, handler)
 
 
 @pytest.fixture(autouse=True)
@@ -152,7 +165,7 @@ def _way_back(places, restore: bool) -> list[str]:
         "To go back, type:",
         "umask 022",
         "systemctl --user stop aiportal-newsroom.timer aiportal-backup.timer",
-        "# repeat the next two until each says inactive or failed",
+        "## repeat the next two until each says inactive or failed",
         "systemctl --user show aiportal-newsroom.service -p ActiveState --value",
         "systemctl --user show aiportal-backup.service -p ActiveState --value",
         "sudo systemctl stop aiportal-frontdesk.socket aiportal-frontdesk.service",
@@ -192,7 +205,36 @@ def _way_back(places, restore: bool) -> list[str]:
 
 def _printed_way_back(message: str) -> list[str]:
     lines = message.rstrip("\n").split("\n")
+    if lines[-1].startswith("this report is also in "):  # said after the report, so no part of the way back
+        del lines[-1]
     return lines[lines.index("To go back, type:"):]
+
+
+@pytest.mark.parametrize("restore", [False, True], ids=["no backup", "backup"])
+def test_the_lines_that_begin_with_one_hash_are_the_restores_commands_and_no_others(restore):
+    way = release._way_back(["/n", "/f"], [FORMER_N, FORMER_F], COPY if restore else None)
+
+    wal = f'''python3 -c 'import sqlite3; print(sqlite3.connect("{DB}").execute("PRAGMA journal_mode = WAL")'''
+    commands = [*(f"# mv -i {DB}{end} {DB}.replaced{end}" for end in ("-journal", "-wal", "-shm", "")),
+                f"# cp {COPY} {DB}", f"# chmod 660 {DB}", f"# {wal}.fetchone()[0])'"]
+    assert [line for line in way if line.startswith("# ")] == (commands if restore else [])
+
+
+@pytest.mark.parametrize(("stood", "said"), [((0,), "newsroom"), ((1,), "front desk"), ((0, 1), "both checkouts"),
+                                             ((), None)], ids=["newsroom", "front desk", "both", "neither"])
+def test_a_former_commit_that_is_the_released_one_is_said_to_be_no_way_back(monkeypatch, places, capsys, stood, said):
+    # The answers to the two questions for HEAD, the fifth and sixth command.
+    run = Recorder(places, fail_at=STOP, answers={4 + which: C for which in stood})
+
+    assert _main(monkeypatch, places, run) == 1
+
+    lines = capsys.readouterr().err.split("\n")
+    former = [C if which in stood else commit for which, commit in enumerate((FORMER_N, FORMER_F))]
+    after = lines[lines.index(f"former commits: newsroom {former[0]}, front desk {former[1]}") + 1]
+    note = (f"note: {said} stood at the released commit before this run; if an earlier try failed, its report names "
+            "the former commit")
+    assert [line for line in lines if line.startswith("note:")] == ([note] if said else [])
+    assert (after == note) == bool(said)
 
 
 def test_a_good_run_is_exactly_these_commands_and_then_the_page(monkeypatch, places, capsys):
@@ -407,7 +449,8 @@ def test_ctrl_c_before_the_stop_says_that_nothing_was_stopped(monkeypatch, place
     assert _main(monkeypatch, places, run) == 130
 
     assert run.calls == _expected(places)[:at + 1]
-    assert capsys.readouterr().err == "interrupted\nnothing was stopped\n"
+    (written,) = places.reports.iterdir()
+    assert capsys.readouterr().err == f"interrupted\nnothing was stopped\nthis report is also in {written}\n"
 
 
 @pytest.mark.parametrize("at", range(STOP, 21))
@@ -478,6 +521,7 @@ def _version_command(monkeypatch, places, capsys, live: Path, copy: Path) -> lis
     run = Recorder(places, answers={BACKUP: f"backed up to {copy}"})
     assert _main(monkeypatch, places, run, fetch=lambda url: 502) == 1
     (line,) = [line for line in _printed_way_back(capsys.readouterr().err) if line.startswith("python3 -c ")]
+    monkeypatch.setattr(release.time, "sleep", _really_sleep)  # the caller runs the command for real
     return shlex.split(line)
 
 
@@ -555,17 +599,20 @@ def test_anything_but_one_commit_is_refused_with_the_usage(monkeypatch, capsys, 
 def test_the_real_places_are_these():
     assert release.PLACES == release.Places(
         newsroom=Path("~/.local/share/aiportal-runtime/newsroom"), frontdesk=Path("/opt/aiportal"),
-        units=Path("/etc/systemd/system"), page="https://kirgoussios.com/about")
+        units=Path("/etc/systemd/system"), page="https://kirgoussios.com/about",
+        reports=Path("~/.local/state/aiportal"))
 
 
 def test_the_home_folder_is_put_in_by_the_script(monkeypatch, places, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     home = release.Places(newsroom=Path("~/newsroom"), frontdesk=places.frontdesk, units=places.units,
-                          page=places.page)
+                          page=places.page, reports=Path("~/reports"))
     run = Recorder(places)
 
     assert _main(monkeypatch, home, run) == 0
     assert run.calls == _expected(places)
+    assert _main(monkeypatch, home, Recorder(places, fail_at=0)) == 1
+    assert len(list((tmp_path / "reports").iterdir())) == 1
 
 
 def test_the_database_named_in_the_way_back_is_the_owners_settings():
@@ -620,6 +667,20 @@ def test_run_closes_standard_input():
         os.dup2(saved, 0)
         os.close(saved)
         os.close(reading)
+
+
+def test_a_command_that_does_not_end_in_time_fails_the_step(monkeypatch):
+    monkeypatch.setattr(release, "_RUN_SECONDS", 0.2)
+    command = _python("import time; time.sleep(5)")
+
+    with pytest.raises(release.StepFailed) as raised:
+        release.run(command)
+
+    assert str(raised.value) == f"{shlex.join(command)} did not end within 10 minutes; it may still be running"
+
+
+def test_a_command_is_given_10_minutes():
+    assert release._RUN_SECONDS == 10 * 60
 
 
 def test_run_names_the_command_its_exit_code_and_the_end_of_what_it_said():
@@ -703,3 +764,178 @@ def test_fetch_follows_no_redirect(monkeypatch):
     (handler,) = handlers
     assert issubclass(handler, urllib.request.HTTPRedirectHandler)
     assert handler().redirect_request(None, None, 301, "moved", {}, "https://elsewhere.invalid/") is None
+
+
+class _Clock:
+    @staticmethod
+    def now(zone):
+        assert zone is UTC
+        return datetime(2026, 12, 26, 12, 0, 0, tzinfo=UTC)
+
+
+def test_a_report_is_written_to_a_new_private_file_and_printed(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(release, "datetime", _Clock)
+    folder = tmp_path / "state" / "aiportal"
+    before = os.umask(0)
+    try:
+        for message in ("first", "second", "third"):
+            release.report(message, folder, "release")
+    finally:
+        os.umask(before)
+
+    name = "release-20261226T120000Z.txt"
+    written = [folder / name, folder / f"{name}.2", folder / f"{name}.3"]
+    assert sorted(folder.iterdir()) == written
+    assert [path.read_text(encoding="utf-8") for path in written] == ["first\n", "second\n", "third\n"]
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert [stat.S_IMODE(path.stat().st_mode) for path in written] == [0o600] * 3
+    assert capsys.readouterr().err == "".join(
+        f"{message}\nthis report is also in {path}\n"
+        for message, path in zip(("first", "second", "third"), written))
+
+
+def test_a_report_that_cannot_be_written_is_printed_all_the_same(tmp_path, capsys):
+    (tmp_path / "taken").write_text("no folder", encoding="utf-8")
+
+    release.report("the way back", tmp_path / "taken", "release")
+
+    first, second = capsys.readouterr().err.splitlines()
+    assert first == "the way back"
+    assert second.startswith("this report could not be written to a file: ")
+
+
+class _Gone:
+    def __init__(self, error):
+        self.error = error
+
+    def write(self, text):
+        raise self.error
+
+    def flush(self):
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [OSError("gone"), ValueError("closed")], ids=["OSError", "ValueError"])
+def test_a_report_that_cannot_be_printed_is_written_all_the_same(monkeypatch, tmp_path, error):
+    monkeypatch.setattr(sys, "stderr", _Gone(error))
+
+    release.report("the way back", tmp_path / "reports", "release")
+
+    (written,) = (tmp_path / "reports").iterdir()
+    assert written.read_text(encoding="utf-8") == "the way back\n"
+
+
+@pytest.mark.parametrize("number", [signal.SIGHUP, signal.SIGTERM], ids=["hang-up", "terminate"])
+def test_a_hang_up_is_one_interruption_and_a_second_one_is_ignored(number):
+    release.stop_on_hangup()
+
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(number)
+
+    assert [signal.getsignal(each) for each in (signal.SIGHUP, signal.SIGTERM)] == [signal.SIG_IGN] * 2
+
+
+@pytest.mark.parametrize(("fail", "code"), [(Recorder, 1), (None, 130)], ids=["failure", "ctrl-c"])
+def test_main_leaves_the_report_of_a_release_in_a_file(monkeypatch, places, capsys, fail, code):
+    run = (fail or Interrupted)(places, fail_at=BACKUP)
+
+    assert _main(monkeypatch, places, run) == code
+
+    (written,) = places.reports.iterdir()
+    assert written.name.startswith("release-")
+    message = written.read_text(encoding="utf-8")
+    assert _printed_way_back(message) == _way_back(places, restore=False)
+    assert capsys.readouterr().err == f"{message}this report is also in {written}\n"
+
+
+@pytest.mark.parametrize("refusal", ["usage", "variables"])
+def test_a_refusal_writes_no_file_and_leaves_the_signals_alone(monkeypatch, places, refusal):
+    before = [signal.getsignal(each) for each in (signal.SIGHUP, signal.SIGTERM)]
+    if refusal == "variables":
+        monkeypatch.setenv("AIPORTAL_DB_FILE", "/scratch/db")
+    monkeypatch.setattr(release, "PLACES", places)
+
+    assert release.main([] if refusal == "usage" else ["v2"]) == (2 if refusal == "usage" else 1)
+
+    assert not places.reports.exists()
+    assert [signal.getsignal(each) for each in (signal.SIGHUP, signal.SIGTERM)] == before
+
+
+def test_progress_that_cannot_be_printed_after_the_stop_gives_the_way_back(monkeypatch, places, capsys):
+    real = print
+
+    def gone(*given, **named):
+        if given == ("starting the front desk",):
+            raise OSError("gone")
+        real(*given, **named)
+
+    monkeypatch.setattr("builtins.print", gone)
+
+    assert _main(monkeypatch, places, Recorder(places)) == 1
+
+    message = capsys.readouterr().err
+    assert "gone" in message.split("\n")
+    assert _printed_way_back(message) == _way_back(places, restore=True)
+
+
+# The script's own `main` in a process of its own, with scratch places and a `run` that runs nothing.
+_CHILD = """
+import shutil, sys, time
+from pathlib import Path
+public, tmp = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(public))
+import release
+
+release.PLACES = release.Places(newsroom=tmp / "newsroom", frontdesk=tmp / "frontdesk", units=tmp / "units",
+                                page="https://example.invalid/about", reports=tmp / "reports")
+
+def run(arguments):
+    if arguments[:3] == ["sudo", "systemctl", "stop"]:
+        print("waiting here", flush=True)
+        for _ in range(400):
+            if (tmp / "go").exists():
+                break
+            time.sleep(0.05)
+    if arguments[-1] == "db-backup":
+        return "backed up to /backups/copy.db"
+    if arguments[-2:] == ["rev-parse", "HEAD"] or "--verify" in arguments:
+        return "c" * 40
+    return "inactive" if "show" in arguments else ""
+
+release.run, release.fetch = run, lambda url: 200
+shutil.which = lambda name: "/usr/bin/uv"
+(tmp / "code").write_text(str(release.main(["v2"])))
+"""
+
+
+@pytest.mark.parametrize(("streams", "number", "code", "said"), [
+    ("open", signal.SIGHUP, "130", "interrupted"),
+    ("open", signal.SIGTERM, "130", "interrupted"),
+    ("closed", signal.SIGHUP, "130", "interrupted"),
+    ("closed", None, "1", "[Errno 32] Broken pipe"),
+], ids=["hang-up", "terminate", "closed terminal", "closed output"])
+def test_a_release_that_loses_its_terminal_leaves_the_way_back_in_a_file(tmp_path, streams, number, code, said):
+    child = subprocess.Popen([sys.executable, "-B", "-c", _CHILD, str(_PUBLIC), str(tmp_path)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env={**os.environ, "HOME": str(tmp_path)})
+    try:
+        while (line := child.stdout.readline()) != "waiting here\n":
+            assert line, "the script ended before the step that waits"
+        if streams == "closed":
+            child.stdout.close()
+            child.stderr.close()
+        if number is None:
+            (tmp_path / "go").touch()
+        else:
+            child.send_signal(number)
+        child.wait(timeout=30)
+    finally:
+        child.kill()
+        child.wait()
+
+    (written,) = (tmp_path / "reports").iterdir()
+    lines = written.read_text(encoding="utf-8").split("\n")
+    assert lines[1] == said
+    assert "To go back, type:" in lines
+    assert "sudo systemctl start aiportal-frontdesk.socket aiportal-frontdesk.service" in lines
+    assert (tmp_path / "code").read_text() == code

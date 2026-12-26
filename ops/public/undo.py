@@ -23,7 +23,14 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from release import Interrupted, StepFailed, run, wait_until_at_rest
+from release import (
+    Interrupted,
+    StepFailed,
+    report,
+    run,
+    stop_on_hangup,
+    wait_until_at_rest,
+)
 
 _TIMERS = ["aiportal-newsroom.timer", "aiportal-backup.timer"]
 _SERVICES = ["aiportal-newsroom.service", "aiportal-backup.service"]
@@ -44,6 +51,7 @@ class UndoPlaces:
     owner_settings: Path
     newsroom: Path
     owner: str
+    reports: Path
 
 
 # The old database and the owner's secret are where the application's own defaults put them.
@@ -52,13 +60,14 @@ PLACES = UndoPlaces(caddyfile=Path("/etc/caddy/Caddyfile"), new_db=Path("/var/li
                     web_secret=Path("/var/lib/aiportal-web/cookie.secret"),
                     owner_secret=Path("~/.config/aiportal/cookie.secret"),
                     owner_settings=Path("~/.config/aiportal/settings.toml"),
-                    newsroom=Path("~/.local/share/aiportal-runtime/newsroom"), owner="")
+                    newsroom=Path("~/.local/share/aiportal-runtime/newsroom"), owner="",
+                    reports=Path("~/.local/state/aiportal"))
 
 
 def real_places() -> UndoPlaces:
     """The places of the account that runs the script."""
     home = {name: getattr(PLACES, name).expanduser()
-            for name in ("old_db", "owner_secret", "owner_settings", "newsroom")}
+            for name in ("old_db", "owner_secret", "owner_settings", "newsroom", "reports")}
     return replace(PLACES, owner=pwd.getpwuid(os.getuid()).pw_name, **home)
 
 
@@ -119,6 +128,14 @@ def _version(connection: sqlite3.Connection) -> int:
     return connection.execute("PRAGMA user_version").fetchone()[0]
 
 
+def _whole_pages(connection: sqlite3.Connection, path: Path) -> None:
+    """`integrity_check` passes a file cut short in its last page, and a copy fills the missing bytes with zeros."""
+    size = connection.execute("PRAGMA page_size").fetchone()[0]
+    length = os.stat(path).st_size
+    if length % size:
+        raise StepFailed(f"database {path} is damaged: it is {length} bytes long, not whole pages of {size}")
+
+
 def _copied(status: int, remaining: int, total: int) -> None:
     """Called when a step of the copy has run."""
 
@@ -152,6 +169,7 @@ def _journal_mode(path: Path, mode: str) -> None:
 def _copy(new: Path, partial: Path) -> dict[str, int]:
     """Fill `partial` with a checked copy in WAL mode, and give the rows of each table."""
     with closing(_read_only(new)) as source:
+        _whole_pages(source, new)
         with closing(sqlite3.connect(partial, isolation_level=None)) as copy:
             # In one step, as in the application's backup: a write between steps would start the copy again.
             source.backup(copy, pages=-1, progress=_copied)
@@ -236,6 +254,23 @@ def _write_settings(path: Path, database: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _keep_secret(secret: Path) -> None:
+    """A copy and not a link: `install` may write into the same file."""
+    try:
+        content = secret.read_bytes()
+    except FileNotFoundError:  # nothing there, or a link that points nowhere
+        return
+    kept = f"{secret}{_left_suffix(secret)}"
+    descriptor = os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "wb") as file:
+        os.fchmod(file.fileno(), 0o600)  # whatever the umask says
+        file.write(content)
+        file.flush()
+        os.fsync(file.fileno())
+    _sync(secret.parent)  # the new name is on the disk before the secret is written over
+    print(f"kept {kept}", flush=True)
+
+
 def _unit(places: UndoPlaces) -> Path:
     """The old front desk's unit, in the newsroom's checkout."""
     return places.newsroom / "ops" / "dev" / "aiportal-frontdesk.service"
@@ -253,11 +288,7 @@ def _check(caddy_backup: Path, places: UndoPlaces, run) -> None:
         found = [row[0] for row in db.execute("PRAGMA integrity_check")]
         if found != ["ok"]:
             raise StepFailed(f"database {places.new_db} is damaged: {'; '.join(found)[:500]}")
-        # That passes a file cut short in its last page, and the copy would fill the missing bytes with zeros.
-        size = db.execute("PRAGMA page_size").fetchone()[0]
-        length = os.stat(places.new_db).st_size
-        if length % size:
-            raise StepFailed(f"database {places.new_db} is damaged: it is {length} bytes long, not whole pages of {size}")
+        _whole_pages(db, places.new_db)
     if not caddy_backup.is_file():
         raise StepFailed(f"there is no Caddyfile backup at {caddy_backup}")
     if not places.newsroom.is_dir():
@@ -298,6 +329,8 @@ def _steps(caddy_backup: Path, places: UndoPlaces, run, sleep) -> list:
         command("sudo", "systemctl", "disable", "--now", *_FRONTDESK),
         (f"stop {_OLD_FRONTDESK} of the user, if it is running", stop_old_frontdesk),
         (f"copy {places.new_db} to {places.old_db}, keeping what is there under a .left- name", move),
+        (f"keep a copy of {places.owner_secret} under a .left- name, if it is there",
+         lambda: _keep_secret(places.owner_secret)),
         command("sudo", "install", "-o", places.owner, "-g", places.owner, "-m", "600", str(places.web_secret),
                 str(places.owner_secret)),
         (f"write {places.owner_settings} naming {places.old_db}, keeping the present file under a .left- name",
@@ -368,12 +401,13 @@ def main(argv: list[str]) -> int:
         if answer != "undo":
             print("nothing was changed", file=sys.stderr)
             return 1
+        stop_on_hangup()
         undo(caddy_backup, places, run, time.sleep)
     except Interrupted as error:
-        print(error, file=sys.stderr)
+        report(str(error), places.reports, "undo")
         return 130
     except StepFailed as error:
-        print(error, file=sys.stderr)
+        report(str(error), places.reports, "undo")
         return 1
     print("undone")
     return 0

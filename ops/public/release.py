@@ -8,12 +8,15 @@ import http.client
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 # The same path as in settings-owner.toml; only the printed way back names it.
@@ -26,6 +29,8 @@ _BACKED_UP = "backed up to "
 # Prints the schema version of each file named after it, and can neither write to one nor create it.
 _VERSIONS = ('import pathlib, sqlite3, sys; [print(sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True)'
              '.execute("PRAGMA user_version").fetchone()[0]) for path in sys.argv[1:]]')
+# A command that hangs would leave the site stopped and nothing said.
+_RUN_SECONDS = 10 * 60
 # the newsroom's longest firing is 70 minutes
 _REST_SECONDS = 75 * 60
 
@@ -35,7 +40,7 @@ class StepFailed(Exception):
 
 
 class Interrupted(StepFailed):
-    """Ctrl-C during a release: the message says what a failed step's would."""
+    """Ctrl-C or a hang-up during a release: the message says what a failed step's would."""
 
 
 @dataclass(frozen=True)
@@ -44,10 +49,49 @@ class Places:
     frontdesk: Path
     units: Path
     page: str
+    reports: Path
 
 
 PLACES = Places(newsroom=Path("~/.local/share/aiportal-runtime/newsroom"), frontdesk=Path("/opt/aiportal"),
-                units=Path("/etc/systemd/system"), page="https://kirgoussios.com/about")
+                units=Path("/etc/systemd/system"), page="https://kirgoussios.com/about",
+                reports=Path("~/.local/state/aiportal"))
+
+
+def stop_on_hangup() -> None:
+    """A closed terminal or a stop from outside is an interruption, and is reported as one."""
+    numbers = (signal.SIGHUP, signal.SIGTERM)
+
+    def interrupt(*args):
+        for number in numbers:  # a second one would cut the report short
+            signal.signal(number, signal.SIG_IGN)
+        raise KeyboardInterrupt
+
+    for number in numbers:
+        signal.signal(number, interrupt)
+
+
+def report(message: str, folder: Path, name: str) -> None:
+    """Write the message to a new file, then print it: after a closed terminal the file is all there is."""
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path, number = folder / f"{name}-{stamp}.txt", 1
+        while True:
+            try:
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                break
+            except FileExistsError:
+                number += 1
+                path = folder / f"{name}-{stamp}.txt.{number}"
+        with os.fdopen(descriptor, "w", encoding="utf-8", errors="backslashreplace") as file:
+            os.fchmod(file.fileno(), 0o600)  # whatever the umask says
+            file.write(f"{message}\n")
+        where = f"this report is also in {path}"
+    except (OSError, ValueError) as error:
+        where = f"this report could not be written to a file: {error}"
+    for line in (message, where):
+        with suppress(OSError, ValueError):
+            print(line, file=sys.stderr, flush=True)
 
 
 def run(arguments: list[str]) -> str:
@@ -55,7 +99,10 @@ def run(arguments: list[str]) -> str:
     command = shlex.join(arguments)
     try:
         done = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                              check=False)
+                              check=False, timeout=_RUN_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        # `sudo`'s own child, or a child of the command, can outlive the one that was killed.
+        raise StepFailed(f"{command} did not end within 10 minutes; it may still be running") from error
     except OSError as error:
         raise StepFailed(f"{command} exited with 127: {error}") from error  # as a shell would number it
     if done.returncode != 0:
@@ -105,7 +152,7 @@ def _way_back(checkouts: list[str], former: list[str], backup: str | None) -> li
     # Stopped first: a restart is what loads the former code, and nothing may hold a database being restored.
     # The owner's own umask could leave the files of the former commit unreadable for the front desk's account.
     lines = ["To go back, type:", "umask 022", shlex.join(["systemctl", "--user", "stop", *_TIMERS]),
-             "# repeat the next two until each says inactive or failed"]
+             "## repeat the next two until each says inactive or failed"]
     lines += [shlex.join(["systemctl", "--user", "show", unit, "-p", "ActiveState", "--value"]) for unit in _SERVICES]
     commands = [["sudo", "systemctl", "stop", *_FRONTDESK]]
     commands += [_checkout(path, commit) for path, commit in zip(checkouts, former)]
@@ -227,11 +274,17 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         doing = "comparing the installed units"
         _warn_of_other_units(places)
         say(f"released {full}")
-    except (StepFailed, KeyboardInterrupt) as error:
+    except (StepFailed, OSError, KeyboardInterrupt) as error:  # OSError: progress that cannot be printed
         stopped_by_hand = isinstance(error, KeyboardInterrupt)
         backup = backup or None  # an empty path names nothing
         lines = [f"failed: {doing}", "interrupted" if stopped_by_hand else str(error), timers,
                  f"former commits: newsroom {former[0]}, front desk {former[1]}"]
+        # A second try of a release finds the commit checked out already: the way back would not leave it.
+        stood = [name for name, commit in zip(("newsroom", "front desk"), former) if commit == full]
+        if stood:
+            which = "both checkouts" if len(stood) == 2 else stood[0]
+            lines.append(f"note: {which} stood at the released commit before this run; if an earlier try failed, its "
+                         "report names the former commit")
         if backup:
             lines.append(f"backup: {backup}")
         message = "\n".join([*lines, *_way_back(checkouts, former, backup)])
@@ -251,14 +304,15 @@ def main(argv: list[str]) -> int:
     # The front desk's account must be able to read /opt/aiportal, whatever shell this was started from.
     os.umask(0o022)
     places = Places(newsroom=PLACES.newsroom.expanduser(), frontdesk=PLACES.frontdesk.expanduser(),
-                    units=PLACES.units, page=PLACES.page)
+                    units=PLACES.units, page=PLACES.page, reports=PLACES.reports.expanduser())
+    stop_on_hangup()
     try:
         release(argv[0], places, run, time.sleep, fetch)
     except Interrupted as error:
-        print(error, file=sys.stderr)
+        report(str(error), places.reports, "release")
         return 130
     except StepFailed as error:
-        print(error, file=sys.stderr)
+        report(str(error), places.reports, "release")
         return 1
     return 0
 

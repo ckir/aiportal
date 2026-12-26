@@ -6,6 +6,7 @@ import os
 import pwd
 import shlex
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -45,6 +46,15 @@ SHOWS = 5, 6
 # database home, the first with the settings naming it.
 FRONTDESK, SECRET, RELOAD_UNITS = 8, 9, 10
 ENDS = ("", "-wal", "-shm", "-journal")
+
+
+@pytest.fixture(autouse=True)
+def signals_restored():
+    """`main` installs handlers, which would stay in pytest's own process."""
+    before = {number: signal.getsignal(number) for number in (signal.SIGHUP, signal.SIGTERM)}
+    yield
+    for number, handler in before.items():
+        signal.signal(number, handler)
 
 
 @pytest.fixture(autouse=True)
@@ -417,6 +427,24 @@ def test_a_copy_cut_short_is_not_moved(monkeypatch, new, old):
     assert _listing(old.parent) == []
 
 
+def test_a_database_cut_short_in_its_last_page_is_not_copied(monkeypatch, new, old):
+    _database(new, ["a" * 3000] * 9)
+    os.truncate(new, new.stat().st_size - 100)  # `integrity_check` finds nothing wrong with that
+    files = _old_files(old)
+
+    def reached(status, remaining, total):
+        pytest.fail("the copy was started")
+
+    monkeypatch.setattr(undo, "_copied", reached)
+    length = new.stat().st_size
+
+    with pytest.raises(undo.StepFailed, match=f"is damaged: it is {length} bytes long, not whole pages of 4096$"):
+        undo.move_back(new, old)
+
+    assert _listing(old.parent) == sorted(files)
+    assert {name: (old.parent / name).read_bytes() for name in files} == files
+
+
 def test_ctrl_c_during_the_copy_removes_only_its_own_file(monkeypatch, new, old):
     files = _old_files(old)
     (old.parent / "aiportal.db.killed.partial").write_bytes(b"left by a killed run")
@@ -438,7 +466,7 @@ def places(tmp_path, new, old):
                            web_secret=tmp_path / "web" / "cookie.secret",
                            owner_secret=tmp_path / "config" / "cookie.secret",
                            owner_settings=tmp_path / "config" / "settings.toml",
-                           newsroom=tmp_path / "newsroom", owner="someone")
+                           newsroom=tmp_path / "newsroom", owner="someone", reports=tmp_path / "reports")
     (made.newsroom / "ops" / "dev").mkdir(parents=True)
     (made.newsroom / "ops" / "dev" / "aiportal-frontdesk.service").write_text("[Unit]\n", encoding="utf-8")
     made.owner_settings.parent.mkdir()
@@ -620,21 +648,22 @@ def test_a_failure_runs_nothing_more_and_says_how_far_it_came(places, backup_fil
     done = lines[lines.index("done:") + 1:lines.index("not done:")]
     not_done = lines[lines.index("not done:") + 1:-1]
     steps = _described(places, backup_file)
-    failed = at if at < SECRET else at + 1 if at == SECRET else at + 2  # the move and the settings are no command
+    failed = at if at < SECRET else at + 2 if at == SECRET else at + 3  # the move, the copy, the settings: no command
     assert lines[0] == f"failed: {steps[failed]}"
     assert done == ([f"  {step}" for step in steps[:failed]] or ["  nothing"])
     assert not_done == ([f"  {step}" for step in steps[failed + 1:]] or ["  nothing"])
 
 
 def _described(places, backup_file) -> list[str]:
-    """The fifteen steps: the check, the twelve other commands, the move and the settings file."""
+    """The sixteen steps: the check, the twelve other commands, the move, the secret's copy and the settings file."""
     commands = [shlex.join(command) for command in _expected(places, backup_file)]
     commands[5:7] = ["wait until aiportal-newsroom.service is at rest", "wait until aiportal-backup.service is at rest"]
     unit = places.newsroom / "ops" / "dev" / "aiportal-frontdesk.service"
     return [(f"check that {places.new_db} opens and that {backup_file}, {places.newsroom}, {unit} and "
              f"{places.web_secret} exist"),
             *commands[1:8], "stop aiportal-frontdesk.service of the user, if it is running",
-            f"copy {places.new_db} to {places.old_db}, keeping what is there under a .left- name", commands[9],
+            f"copy {places.new_db} to {places.old_db}, keeping what is there under a .left- name",
+            f"keep a copy of {places.owner_secret} under a .left- name, if it is there", commands[9],
             f"write {places.owner_settings} naming {places.old_db}, keeping the present file under a .left- name",
             *commands[10:]]
 
@@ -721,6 +750,64 @@ def test_a_break_at_another_step_does_not_speak_of_the_old_name(places, backup_f
 
     message = str(raised.value)
     assert WARNING not in message and "now at " not in message
+
+
+def _installing(places, seen):
+    """A `run` that writes into the owner's secret as `install` may: into the same file."""
+    record = Recorder(places)
+
+    def run(arguments):
+        if arguments[:2] == ["sudo", "install"] and arguments[-1] == str(places.owner_secret):
+            seen.extend(_listing(places.owner_secret.parent))
+            places.owner_secret.write_bytes(b"the public secret")
+        return record(arguments)
+
+    return run
+
+
+def test_the_owners_secret_is_kept_before_the_public_one_is_written_over_it(monkeypatch, places, backup_file, capsys):
+    places.owner_secret.write_bytes(b"the owner's own")
+    places.owner_secret.chmod(0o644)
+    earlier = places.owner_secret.parent / f"cookie.secret{LEFT}"
+    earlier.write_bytes(b"from an earlier run")
+    synced, fsync = [], os.fsync
+    monkeypatch.setattr(os, "fsync", lambda descriptor: (synced.append(os.fstat(descriptor).st_ino), fsync(descriptor)))
+    seen = []
+    before = os.umask(0)
+    try:
+        undo.undo(backup_file, places, _installing(places, seen), _never_sleep)
+    finally:
+        os.umask(before)
+
+    kept = places.owner_secret.parent / f"cookie.secret{LEFT}.2"
+    assert kept.name in seen
+    assert kept.read_bytes() == b"the owner's own"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert kept.stat().st_ino in synced
+    assert earlier.read_bytes() == b"from an earlier run"
+    assert f"kept {kept}\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("there", ["nothing", "a link that points nowhere"])
+def test_no_secret_to_keep_is_no_fault(places, backup_file, capsys, there):
+    if there != "nothing":
+        places.owner_secret.symlink_to("nowhere")
+
+    undo.undo(backup_file, places, Recorder(places), _never_sleep)
+
+    assert not list(places.owner_secret.parent.glob("cookie.secret.*"))
+    assert os.path.lexists(places.owner_secret) == (there != "nothing")
+    assert "cookie.secret.left" not in capsys.readouterr().out
+
+
+def test_a_secret_that_cannot_be_copied_is_not_written_over(places, backup_file):
+    places.owner_secret.mkdir()
+    run = Recorder(places)
+
+    with pytest.raises(undo.StepFailed):
+        undo.undo(backup_file, places, run, _never_sleep)
+
+    assert run.calls == _expected(places, backup_file)[:SECRET]
 
 
 def test_the_settings_name_the_old_place_also_with_a_space_and_a_quote(places, backup_file, tmp_path):
@@ -926,9 +1013,108 @@ def test_the_real_places_are_the_applications_own(monkeypatch, tmp_path):
     assert places.old_db == defaults.db_file
     assert places.owner_secret == defaults.cookie_secret_file
     assert places.owner_settings == settings_file.expanduser()
+    assert places.reports == tmp_path / ".local" / "state" / "aiportal"
     assert places.newsroom == tmp_path / ".local" / "share" / "aiportal-runtime" / "newsroom"
     assert places.caddyfile == Path("/etc/caddy/Caddyfile")
     web = tomllib.loads((_PUBLIC / "settings-web.toml").read_text(encoding="utf-8"))
     assert places.new_db == Path(web["AIPORTAL_DB_FILE"]) == Path("/var/lib/aiportal/aiportal.db")
     assert places.web_secret == Path(web["AIPORTAL_COOKIE_SECRET_FILE"]) == Path("/var/lib/aiportal-web/cookie.secret")
     assert places.owner == _account()
+
+
+@pytest.mark.parametrize(("error", "code"), [(None, 1), (KeyboardInterrupt(), 130)], ids=["failure", "ctrl-c"])
+def test_main_leaves_the_report_of_an_undo_in_a_file(monkeypatch, places, backup_file, capsys, error, code):
+    assert _main(monkeypatch, places, backup_file, Recorder(places, fail_at=3, error=error)) == code
+
+    (written,) = places.reports.iterdir()
+    assert written.name.startswith("undo-")
+    message = written.read_text(encoding="utf-8")
+    assert message.startswith("failed: sudo systemctl reload caddy\n")
+    assert capsys.readouterr().err == f"{message}this report is also in {written}\n"
+
+
+@pytest.mark.parametrize("refusal", ["usage", "variables", "root", "another word", "ctrl-c at the question"])
+def test_a_refusal_writes_no_file_and_leaves_the_signals_alone(monkeypatch, places, backup_file, refusal):
+    before = [signal.getsignal(each) for each in (signal.SIGHUP, signal.SIGTERM)]
+    if refusal == "variables":
+        monkeypatch.setenv("AIPORTAL_DB_FILE", "/scratch/db")
+    if refusal == "root":
+        monkeypatch.setattr(undo.os, "getuid", lambda: 0)
+    if refusal == "ctrl-c at the question":
+        def stop(prompt):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr("builtins.input", stop)
+    monkeypatch.setattr(undo, "PLACES", places)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("no\n"))
+
+    assert undo.main([] if refusal == "usage" else [str(backup_file)]) != 0
+
+    assert not places.reports.exists()
+    assert [signal.getsignal(each) for each in (signal.SIGHUP, signal.SIGTERM)] == before
+
+
+# The script's own `main` in a process of its own, with scratch places and a `run` that runs nothing.
+_CHILD = """
+import sys, time
+from pathlib import Path
+public, tmp = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(public))
+import release, undo
+
+undo.PLACES = undo.UndoPlaces(
+    caddyfile=tmp / "etc" / "Caddyfile", new_db=tmp / "var" / "aiportal.db", old_db=tmp / "share" / "aiportal.db",
+    web_secret=tmp / "web" / "cookie.secret", owner_secret=tmp / "config" / "cookie.secret",
+    owner_settings=tmp / "config" / "settings.toml", newsroom=tmp / "newsroom", owner="someone",
+    reports=tmp / "reports")
+
+def run(arguments):
+    if arguments[:3] == ["sudo", "systemctl", "reload"]:
+        print("waiting here", flush=True)
+        for _ in range(400):
+            if (tmp / "go").exists():
+                break
+            time.sleep(0.05)
+    return "inactive" if "show" in arguments else ""
+
+def refuse(arguments):
+    raise AssertionError(f"a test would run {arguments}")
+
+undo.run, release.run = run, refuse
+(tmp / "code").write_text(str(undo.main([str(tmp / "Caddyfile.before")])))
+"""
+
+
+@pytest.mark.parametrize(("streams", "number", "code", "said"), [
+    ("open", signal.SIGHUP, "130", "interrupted"),
+    ("open", signal.SIGTERM, "130", "interrupted"),
+    ("closed", signal.SIGHUP, "130", "interrupted"),
+    ("closed", None, "1", "[Errno 32] Broken pipe"),
+], ids=["hang-up", "terminate", "closed terminal", "closed output"])
+def test_an_undo_that_loses_its_terminal_leaves_how_far_it_came_in_a_file(tmp_path, places, backup_file, streams,
+                                                                        number, code, said):
+    child = subprocess.Popen([sys.executable, "-B", "-c", _CHILD, str(_PUBLIC), str(tmp_path)],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env={**os.environ, "HOME": str(tmp_path)})
+    try:
+        child.stdin.write("undo\n")
+        child.stdin.close()
+        while not (line := child.stdout.readline()).endswith("waiting here\n"):
+            assert line, "the script ended before the step that waits"
+        if streams == "closed":
+            child.stdout.close()
+            child.stderr.close()
+        if number is None:
+            (tmp_path / "go").touch()
+        else:
+            child.send_signal(number)
+        child.wait(timeout=30)
+    finally:
+        child.kill()
+        child.wait()
+
+    (written,) = places.reports.iterdir()
+    lines = written.read_text(encoding="utf-8").split("\n")
+    assert said in lines[1]
+    assert "done:" in lines and "not done:" in lines
+    assert (tmp_path / "code").read_text() == code
