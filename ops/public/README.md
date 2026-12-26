@@ -92,7 +92,7 @@ To take the site back to the old arrangement, the owner runs:
 python3 -I ops/public/undo.py CADDYFILE_BACKUP
 ```
 
-`CADDYFILE_BACKUP` is the Caddyfile copy of Stage D. After a complete Stage C and before Stage D, a
+`CADDYFILE_BACKUP` is the Caddyfile copy of Stage D, `/etc/caddy/Caddyfile.before-d2`. After a complete Stage C and before Stage D, a
 copy of the present Caddyfile serves; the account `caddy` must be able to read it. The script presumes
 that Stage C is complete. For a Stage C that stopped before its end there is a separate way back,
 `c-back.sh`, kept with the plan's written-out commands while the installation runs.
@@ -101,7 +101,8 @@ It lists its steps and waits for the word `undo`. It puts the old Caddyfile back
 the front desk's system units, copies the current database to its old place, copies the cookie secret
 back, points the owner's settings file there, and starts the timers and the private front desk on
 `127.0.0.1:31420` again. The old Caddyfile serves the old site, so this is for the time before that
-site's files are deleted.
+site's files are deleted. Once Stage F has deleted them, unpack their archive first:
+`sudo tar -C /var/www/html -xzf ~/old-site-2026-12-26.tar.gz`.
 
 It does not remove the account, `/opt/aiportal`, `/etc/aiportal`, the tmpfiles rule, the disabled
 units or the database in `/var/lib/aiportal`. The backup timer keeps running, on the old place.

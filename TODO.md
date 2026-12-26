@@ -209,3 +209,7 @@ Tools:
 - [ ] A closed terminal ends `release.py` or `undo.py` without the report of how far it came.
 - [ ] `undo.py` writes over the owner's cookie secret at its original name and does not keep what stood there (Stage C
   keeps the original as `cookie.secret.before-d2`).
+- [ ] When the installation is finished, bring the texts in line: `ops/public/README.md` ("Nothing here is installed yet", "Not
+  done yet", "Not settled") and `README.md` (the row of D2, "not public yet").
+- [ ] `src/aiportal/backup.py` checks its copy's length, not the database's: a database cut short inside its last page gives a
+  backup that passes, with zeros in place of the missing bytes. `undo.py` looks at the database's length first.

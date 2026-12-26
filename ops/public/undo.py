@@ -253,6 +253,11 @@ def _check(caddy_backup: Path, places: UndoPlaces, run) -> None:
         found = [row[0] for row in db.execute("PRAGMA integrity_check")]
         if found != ["ok"]:
             raise StepFailed(f"database {places.new_db} is damaged: {'; '.join(found)[:500]}")
+        # That passes a file cut short in its last page, and the copy would fill the missing bytes with zeros.
+        size = db.execute("PRAGMA page_size").fetchone()[0]
+        length = os.stat(places.new_db).st_size
+        if length % size:
+            raise StepFailed(f"database {places.new_db} is damaged: it is {length} bytes long, not whole pages of {size}")
     if not caddy_backup.is_file():
         raise StepFailed(f"there is no Caddyfile backup at {caddy_backup}")
     if not places.newsroom.is_dir():
