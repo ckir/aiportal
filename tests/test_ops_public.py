@@ -256,6 +256,12 @@ _CADDYFILE = [
     "}",
     "redir https://{host}{uri} permanent",
     "}",
+    "http://kirgoussios.com., http://www.kirgoussios.com. {",
+    "log aiportal {",
+    "output discard",
+    "}",
+    "redir https://kirgoussios.com{uri} permanent",
+    "}",
     ":80 {",
     "@hostname host aishelter.kirgoussios.com",
     "redir @hostname https://{host}{uri} permanent",
@@ -329,13 +335,14 @@ def _caddy_blocks() -> list[tuple[str, list[str]]]:
 def test_no_block_of_this_site_writes_an_access_log():
     names = {"kirgoussios.com", "www.kirgoussios.com"}
     ours = [(head, body) for head, body in _caddy_blocks()
-            if names & {host.strip().split("://")[-1] for host in head.split(",")}]
+            if names & {host.strip().split("://")[-1].removesuffix(".") for host in head.split(",")}]
 
     # Named, so that a block this test no longer finds is not passed over.
     assert [head for head, _ in ours] == [
         "https://kirgoussios.com",
         "https://www.kirgoussios.com",
         "http://kirgoussios.com, http://www.kirgoussios.com",
+        "http://kirgoussios.com., http://www.kirgoussios.com.",
     ]
     for head, body in ours:
         logs = [at for at, line in enumerate(body) if line.split()[0] == "log"]

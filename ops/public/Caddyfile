@@ -56,6 +56,15 @@ http://kirgoussios.com, http://www.kirgoussios.com {
 	redir https://{host}{uri} permanent
 }
 
+# The same two names with a final dot, which a reader may type. They match no block above, and the
+# next one writes addresses to its access log.
+http://kirgoussios.com., http://www.kirgoussios.com. {
+	log aiportal {
+		output discard
+	}
+	redir https://kirgoussios.com{uri} permanent
+}
+
 :80 {
 	@hostname host aishelter.kirgoussios.com
 	redir @hostname https://{host}{uri} permanent
