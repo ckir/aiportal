@@ -52,7 +52,7 @@ owner, so nothing of the owner's session restarts.
 - A release that fails halfway: nothing after the failed step runs, and the way back is printed (Task 3).
 - The undo script run when the old name already has companion files, or run a second time (Task 4).
 - A newsroom firing that is still running when a release or an undo starts: both wait for it (Tasks 3 and 4).
-- A request with a host in other letters, with a port or with a final dot: its address stays out of the log (Stage D).
+- A request with a host in other letters, with a port or with a final dot: its address stays out of the log (Stage E).
 
 ---
 
@@ -87,6 +87,9 @@ In `tests/test_frontdesk_served.py`, `test_a_database_that_cannot_be_written_sto
 assert server.process.wait(15) == 3
 assert server.output().count(f"no permission to write {tmp_path / 'a.db'}") == 1
 ```
+
+A second case there, `test_a_folder_that_cannot_be_written_stops_the_server`: the database in a folder of its own at 0o500,
+exit code 3 and `no permission to write` with that folder's path (`open_db_frontdesk` alone would say something else).
 
 - [ ] **Step 2: Run them; expected: FAIL** (`refuse_unwritable` cannot be imported; the server keeps running)
 
@@ -192,7 +195,9 @@ git -C F rev-parse HEAD
   was made, and the words `the newsroom and backup timers are stopped`
   (when the `stop` itself failed: `look at the timers: systemctl --user list-timers 'aiportal*'`);
   the backup's path is what follows `backed up to ` in the command's output, and output without it fails the step; commits that differ at the end fail; a page answering 502
-  fails; `wait_until_at_rest` waits through `activating`. After a good run, `/etc/systemd/system/aiportal-frontdesk.socket`
+  fails; `wait_until_at_rest` waits through `activating`, and with a recording `sleep` and a unit that never
+  rests raises `StepFailed` after exactly 75 minutes of waiting; after a failure behind the backup the message holds, in this
+  order, the renaming of the database with `-wal` and `-shm`, `cp`, `chmod 660` and `PRAGMA journal_mode = WAL`. After a good run, `/etc/systemd/system/aiportal-frontdesk.socket`
   and `.service` (a `Places` field, `units: Path`) are compared with the checkout's `ops/public/`: one that differs is named
   in a warning, since a release does not install units.
 
@@ -223,7 +228,7 @@ git -C F rev-parse HEAD
 and at mode 600; it passes `integrity_check`; companion files of the old name left behind are renamed with the suffix
 `.left-<UTC time>`, not deleted, and so is a file already standing at the old name; the new database is unchanged and
 still there; a missing new database raises `StepFailed` and creates nothing. The copy is made at mode 600 from its first
-byte, as `backup._copy` does, under a temporary name in the old folder; only when its integrity and the row count of every
+byte, as `backup._copy` does (the test looks at its mode while the copy runs, under umask 0), under a temporary name in the old folder; only when its integrity and the row count of every
 table equal the new database's are the old names moved away and the copy given its name. A copy that fails the check
 leaves the old folder as it was.
 
@@ -351,3 +356,8 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
 - [ ] The file list of `/var/www/html`; an archive in the owner's home, listed back and compared with the folder.
 - [ ] The owner looks at the new site and confirms. Only then are the folder's contents deleted.
 - [ ] `TODO.md`: on 2027-01-25 ask the owner whether the three kept things may go.
+
+## Stand-downs
+
+- agy, four rounds on 2026-12-26: 26 findings, 25 folded. REJECTED: "a host with a final dot escapes the `exclude`": measured,
+  it matches no site, never reaches the front desk and is answered 200 and empty with the backend down, so no line is written.
