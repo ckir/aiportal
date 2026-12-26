@@ -361,3 +361,5 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
 
 - agy, four rounds on 2026-12-26: 26 findings, 25 folded. REJECTED: "a host with a final dot escapes the `exclude`": measured,
   it matches no site, never reaches the front desk and is answered 200 and empty with the backend down, so no line is written.
+  That was measured over https only. On port 80 the same name fell into the `:80` block, whose access log held the address
+  (found by Task 2's reviewer, measured, closed by a block of its own). Stage E tries it on both ports.
