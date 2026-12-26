@@ -800,6 +800,19 @@ def test_a_database_without_permission_to_write_is_refused(tmp_path, case):
         connection.close()
 
 
+def test_a_database_in_a_folder_that_cannot_be_entered_is_not_taken_for_missing(tmp_path):
+    path = tmp_path / "shut" / "own" / "a.db"
+    open_db(path).close()
+    shut = tmp_path / "shut"
+    mode = shut.stat().st_mode
+    try:
+        shut.chmod(0o600)  # `Path.exists` says False here
+        with pytest.raises(PermissionError):
+            refuse_unwritable(path)
+    finally:
+        shut.chmod(mode)
+
+
 def test_a_writable_database_without_companion_files_is_let_through(tmp_path):
     path = tmp_path / "a.db"
     open_db(path).close()

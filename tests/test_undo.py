@@ -170,6 +170,30 @@ def test_a_kept_database_gets_no_companion_that_is_not_its_own(new, old, taken):
     assert _listing(old.parent) == sorted(["aiportal.db", f"aiportal.db{LEFT}{taken}", f"aiportal.db{LEFT}.2"])
 
 
+def test_a_broken_link_at_a_kept_name_counts_as_taken(new, old):
+    files = _old_files(old)
+    taken = old.parent / f"aiportal.db{LEFT}-wal"
+    taken.symlink_to("nowhere")
+
+    undo.move_back(new, old)
+
+    assert taken.is_symlink()
+    assert {name: (old.parent / _kept(name, f"{LEFT}.2")).read_bytes() for name in files} == files
+
+
+def test_a_link_at_the_old_name_is_kept_as_a_link(new, old, tmp_path):
+    elsewhere = tmp_path / "elsewhere.db"
+    elsewhere.write_bytes(b"another disk")
+    old.parent.mkdir(parents=True)
+    old.symlink_to(elsewhere)
+
+    undo.move_back(new, old)
+
+    assert (old.parent / f"aiportal.db{LEFT}").readlink() == elsewhere
+    assert elsewhere.read_bytes() == b"another disk"
+    assert not old.is_symlink() and _votes(old) == ["copied before the cutover"]
+
+
 def _killed_old_database(old: Path) -> list[str]:
     """An old database as a killed service leaves it: the later vote stands in its -wal only."""
     made = old.parent.parent / "made" / old.name
@@ -266,6 +290,47 @@ def test_a_companion_that_appears_again_keeps_the_copy_from_its_name(monkeypatch
     assert not old.exists()
     (partial,) = old.parent.glob("*.partial")
     assert _votes(partial) == ["copied before the cutover"]
+
+
+@pytest.mark.parametrize("mode", ["WAL", "DELETE"])
+def test_the_copy_is_checked_as_one_file_and_delivered_in_wal_mode(monkeypatch, new, old, mode):
+    with closing(sqlite3.connect(new)) as db:
+        assert db.execute(f"PRAGMA journal_mode = {mode}").fetchone()[0] == mode.lower()
+    check, seen = undo._problem, []
+
+    def look_then_check(copy, version, counts, partial):
+        seen.append((copy.execute("PRAGMA journal_mode").fetchone()[0], _listing(old.parent) == [partial.name]))
+        return check(copy, version, counts, partial)
+
+    monkeypatch.setattr(undo, "_problem", look_then_check)
+
+    undo.move_back(new, old)
+
+    assert seen == [("delete", True)]
+    with closing(sqlite3.connect(old)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_a_journal_mode_that_does_not_change_fails_the_step():
+    # A database in memory answers with the mode it keeps, as SQLite does wherever it cannot change it.
+    with pytest.raises(undo.StepFailed, match="^the copy stays in journal mode memory$"):
+        undo._journal_mode(Path(":memory:"), "WAL")
+
+
+def test_a_companion_left_beside_the_copy_fails_and_goes_with_it(monkeypatch, new, old):
+    switch = undo._journal_mode
+
+    def switch_and_leave(path, mode):
+        switch(path, mode)
+        if mode == "WAL":
+            Path(f"{path}-wal").write_bytes(b"pages")
+
+    monkeypatch.setattr(undo, "_journal_mode", switch_and_leave)
+
+    with pytest.raises(undo.StepFailed, match="SQLite left a file beside"):
+        undo.move_back(new, old)
+
+    assert _listing(old.parent) == []
 
 
 def test_a_missing_new_database_creates_nothing(tmp_path, old):
@@ -635,6 +700,21 @@ def test_a_break_after_the_copy_says_where_the_checked_copy_lies(monkeypatch, pl
     assert WARNING in lines
 
 
+def test_a_break_when_the_copy_has_its_name_speaks_of_no_other_file(monkeypatch, places, backup_file):
+    sync = undo._sync
+
+    def fail_at_the_end(path):
+        if places.old_db.exists():
+            raise OSError("disk full")
+        sync(path)
+
+    lines = _break_the_move(monkeypatch, places, backup_file, (undo, "_sync", fail_at_the_end), undo.StepFailed)
+
+    assert f"now at {places.old_db}: a database" in lines
+    assert WARNING in lines
+    assert not any("checked copy" in line for line in lines)
+
+
 def test_a_break_at_another_step_does_not_speak_of_the_old_name(places, backup_file):
     with pytest.raises(undo.StepFailed) as raised:
         undo.undo(backup_file, places, Recorder(places, fail_at=SECRET), _never_sleep)
@@ -738,6 +818,9 @@ def test_the_steps_are_shown_and_after_the_word_the_owner_is_the_account(monkeyp
     shown = captured.out[:captured.out.index("Type undo")]
     for part in ("caddy validate", "aiportal-newsroom.timer", str(places.old_db), str(places.owner_settings)):
         assert part in shown
+    done = captured.out[captured.out.index("Type undo"):]
+    assert "copied, rows per table: {'vote': 1, 'odd \" name': 0}\n" in done
+    assert done.endswith("\nundone\n")
 
 
 @pytest.mark.parametrize("typed", ["", "\n", "yes\n", "UNDO\n", " undo\n", "undo it\n"])

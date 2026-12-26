@@ -277,6 +277,25 @@ def test_the_totals_are_written_when_the_server_stops(served, tmp_path):
     assert counted == {"home": 1, "about": 2}
 
 
+@pytest.mark.parametrize("end", ["-wal", "-shm"])
+def test_a_companion_that_cannot_be_written_is_said_in_one_line(tmp_path, monkeypatch, capsys, end):
+    for name, value in environment(tmp_path, tmp_path / "s.sock").items():
+        if name.startswith("AIPORTAL_"):
+            monkeypatch.setenv(name, value)
+    companion = tmp_path / f"a.db{end}"
+    with closing(open_db(tmp_path / "a.db")):  # the companions go with the last connection
+        mode = companion.stat().st_mode
+        try:
+            companion.chmod(0o440)
+            with pytest.raises(SystemExit) as stopped:
+                wsgi.build_app()
+        finally:
+            companion.chmod(mode)
+    captured = capsys.readouterr()
+    assert stopped.value.code == 3 and captured.out == ""
+    assert captured.err.count("\n") == 1 and captured.err.endswith(f"no permission to write {companion}\n")
+
+
 @pytest.mark.parametrize("wrong", ["settings", "front desk", "roster", "system"])
 def test_what_cannot_be_used_is_said_in_one_line(tmp_path, monkeypatch, capsys, wrong):
     for name, value in environment(tmp_path, tmp_path / "s.sock").items():

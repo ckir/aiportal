@@ -357,14 +357,15 @@ def test_the_shared_folders_rules_are_exactly_the_expected_two():
     ]
 
 
-def test_the_newsrooms_unit_leaves_new_files_to_the_group():
-    path = _ROOT / "ops" / "dev" / "aiportal-newsroom.service"
-    section, found = None, []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line.startswith("["):
-            section = line
-        elif line.startswith("UMask"):
-            found.append((section, line))
-
-    assert found == [("[Service]", "UMask=0007")]
+def test_the_newsrooms_unit_holds_exactly_the_expected_lines():
+    # Its umask leaves new files to the group. No line names the database: the owner's settings file alone does.
+    assert _unit_lines(str(_ROOT / "ops" / "dev" / "aiportal-newsroom.service")) == [
+        "[Unit]",
+        "Description=aiportal newsroom (one firing)",
+        "[Service]",
+        "Type=oneshot",
+        "UMask=0007",
+        "TimeoutStartSec=70min",  # release.py and undo.py wait 75 minutes for a firing to end
+        "WorkingDirectory=%h/.local/share/aiportal-runtime/newsroom",
+        "ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal newsroom-run",
+    ]

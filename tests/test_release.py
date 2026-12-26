@@ -1,11 +1,14 @@
 """The release script, run against a recording `run`: no command here reaches git, uv or systemd."""
 
 import email.message
+import http.client
 import importlib.util
 import os
 import shlex
 import shutil
 import sqlite3
+import stat
+import subprocess
 import sys
 import tomllib
 import urllib.error
@@ -307,6 +310,28 @@ def test_backup_output_without_the_copys_path_fails_the_step(monkeypatch, places
     assert _printed_way_back(message) == _way_back(places, restore=False)
 
 
+def test_backup_output_with_an_empty_path_prints_no_restore(monkeypatch, places, capsys):
+    run = Recorder(places, answers={BACKUP: "backed up to "})
+
+    assert _main(monkeypatch, places, run) == 1
+
+    assert run.calls == _expected(places)[:BACKUP + 1]
+    message = capsys.readouterr().err
+    assert "names no backup" in message
+    assert not any(line.startswith("backup:") for line in message.split("\n"))
+    assert _printed_way_back(message) == _way_back(places, restore=False)
+
+
+def test_the_copys_path_is_found_among_other_lines_of_output(monkeypatch, places, capsys):
+    run = Recorder(places, fail_at=BACKUP + 1, answers={BACKUP: f"note: slow disk\nbacked up to {COPY}\ndone"})
+
+    assert _main(monkeypatch, places, run) == 1
+
+    message = capsys.readouterr().err
+    assert f"backup: {COPY}" in message.split("\n")
+    assert _printed_way_back(message) == _way_back(places, restore=True)
+
+
 @pytest.mark.parametrize("at", [19, 20])
 def test_checkouts_that_are_not_both_at_the_commit_fail(monkeypatch, places, capsys, at):
     run = Recorder(places, answers={at: "d" * 40})
@@ -315,6 +340,7 @@ def test_checkouts_that_are_not_both_at_the_commit_fail(monkeypatch, places, cap
 
     message = capsys.readouterr().err
     assert "d" * 40 in message and "are not both at" in message
+    assert message.split("\n")[0] == "failed: comparing the commits"
     assert _printed_way_back(message) == _way_back(places, restore=True)
 
 
@@ -435,7 +461,7 @@ def test_ctrl_c_after_the_page_still_says_how_to_go_back(monkeypatch, places, ca
     assert _main(monkeypatch, places, Recorder(places)) == 130
 
     message = capsys.readouterr().err
-    assert STARTED in message.split("\n")
+    assert message.split("\n")[:3] == ["failed: comparing the installed units", "interrupted", STARTED]
     assert _printed_way_back(message) == _way_back(places, restore=True)
 
 
@@ -477,6 +503,45 @@ def test_the_printed_command_creates_no_database(monkeypatch, places, capsys, tm
         _really_run(command)
 
     assert not paths[gone].exists()
+
+
+def _rows(path: Path) -> tuple[int, list[str]]:
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute("PRAGMA user_version").fetchone()[0], [row[0] for row in db.execute("SELECT name FROM vote")]
+
+
+def test_the_printed_restore_puts_the_backup_in_place_and_keeps_the_database(monkeypatch, places, capsys, tmp_path):
+    made, live = tmp_path / "made" / "aiportal.db", tmp_path / "a folder" / "aiportal.db"
+    copy = tmp_path / "back ups" / "copy #1?.db"
+    _database(made, 4)
+    live.parent.mkdir()
+    # As under a writer that was killed: its vote stands in the -wal only, which would be replayed into the backup.
+    with closing(sqlite3.connect(made)) as writer:
+        with writer:
+            writer.execute("CREATE TABLE vote (name TEXT)")
+            writer.execute("INSERT INTO vote VALUES ('late')")
+        for end in ("", "-wal", "-shm"):
+            shutil.copy(f"{made}{end}", f"{live}{end}")
+    copy.parent.mkdir()
+    with closing(sqlite3.connect(copy)) as db, db:  # not in WAL mode, as a backup is
+        db.execute("PRAGMA user_version = 3")
+        db.execute("CREATE TABLE vote (name TEXT)")
+        db.execute("INSERT INTO vote VALUES ('backed up')")
+    monkeypatch.setattr(release, "DATABASE", str(live))
+    run = Recorder(places, answers={BACKUP: f"backed up to {copy}"})
+    assert _main(monkeypatch, places, run, fetch=lambda url: 502) == 1
+    lines = _printed_way_back(capsys.readouterr().err)
+    restore = [line[2:] for line in lines[lines.index(""):] if line.startswith("# ")]
+    assert len(restore) == 7
+
+    # No `timeout`: subprocess would wait with the `time.sleep` that `_main` has replaced.
+    done = subprocess.run(["sh", "-c", "\n".join(restore)], check=False, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True)
+
+    assert (done.returncode, done.stdout) == (0, "wal\n")
+    assert stat.S_IMODE(live.stat().st_mode) == 0o660
+    assert _rows(live) == (3, ["backed up"])
+    assert _rows(live.with_name("aiportal.db.replaced")) == (4, ["late"])
 
 
 @pytest.mark.parametrize("argv", [[], ["-h"], ["--force"], ["one", "two"]])
@@ -622,7 +687,7 @@ def test_fetch_returns_the_status(monkeypatch, answer, status):
 
 
 @pytest.mark.parametrize("error", [TimeoutError("timed out"), urllib.error.URLError("refused"),
-                                   ConnectionResetError("reset")])
+                                   ConnectionResetError("reset"), http.client.BadStatusLine("bad")])
 def test_fetch_fails_the_step_on_a_timeout_or_a_connection_error(monkeypatch, error):
     _fetch_through(monkeypatch, error)
 
