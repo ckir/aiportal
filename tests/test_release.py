@@ -5,10 +5,12 @@ import importlib.util
 import os
 import shlex
 import shutil
+import sqlite3
 import sys
 import tomllib
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -30,6 +32,7 @@ def _load():
 
 
 release = _load()
+_really_run = release.run  # `_main` puts the recording one in its place
 
 C = "c" * 40
 FORMER_N = "a" * 40
@@ -40,6 +43,8 @@ UNIT_FILES = ["aiportal-frontdesk.socket", "aiportal-frontdesk.service"]
 STOPPED = "the newsroom and backup timers are stopped"
 LOOK = "look at the timers: systemctl --user list-timers 'aiportal*'"
 STARTED = "the newsroom and backup timers were started again"
+VERSIONS = ('import pathlib, sqlite3, sys; [print(sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True)'
+            '.execute("PRAGMA user_version").fetchone()[0]) for path in sys.argv[1:]]')
 # Positions in the list of a good run.
 STOP, BACKUP, TIMERS_START = 6, 10, 18
 
@@ -156,9 +161,13 @@ def _way_back(places, restore: bool) -> list[str]:
     if restore:
         lines += [
             "",
-            ("# Restore of the database. Run the lines behind a single hash, without it and before anything is started,"
-             " ONLY if the schema version changed. It did if this shows another SCHEMA_VERSION:"
-             f" git -C {n} diff {FORMER_N} {C} -- src/aiportal/db.py"),
+            "## The two numbers below are schema versions: first of the live database, then of the backup.",
+            shlex.join(["python3", "-c", VERSIONS, DB, COPY]),
+            ("## Restore of the database, ONLY if the two numbers differ: run the lines that begin with a single hash,"
+             " without it."),
+            ("## If the front desk and the timers were started already, first type again the lines above that stop the"
+             " timers and the front desk, and wait until both services are at rest. After the restore, type the start"
+             " lines again."),
             "## A -wal or -shm that is not there is no fault. The last line must print wal.",
             f"# mv -i {DB} {DB}.replaced",
             f"# mv -i {DB}-wal {DB}.replaced-wal",
@@ -427,6 +436,46 @@ def test_ctrl_c_after_the_page_still_says_how_to_go_back(monkeypatch, places, ca
     message = capsys.readouterr().err
     assert STARTED in message.split("\n")
     assert _printed_way_back(message) == _way_back(places, restore=True)
+
+
+def _database(path: Path, version: int) -> None:
+    path.parent.mkdir()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute(f"PRAGMA user_version = {version}")
+
+
+def _version_command(monkeypatch, places, capsys, live: Path, copy: Path) -> list[str]:
+    """The command of the printed way back that shows both versions, as a shell would read it."""
+    monkeypatch.setattr(release, "DATABASE", str(live))
+    run = Recorder(places, answers={BACKUP: f"backed up to {copy}"})
+    assert _main(monkeypatch, places, run, fetch=lambda url: 502) == 1
+    (line,) = [line for line in _printed_way_back(capsys.readouterr().err) if line.startswith("python3 -c ")]
+    return shlex.split(line)
+
+
+def test_the_printed_command_shows_the_version_of_the_live_database_and_of_the_backup(monkeypatch, places, capsys,
+                                                                                    tmp_path):
+    live, copy = tmp_path / "a folder" / "aiportal.db", tmp_path / "back ups" / "copy #1?.db"
+    _database(live, 4)
+    _database(copy, 3)
+    command = _version_command(monkeypatch, places, capsys, live, copy)
+
+    assert _really_run(command) == "4\n3"
+
+
+@pytest.mark.parametrize("gone", ["live", "copy"])
+def test_the_printed_command_creates_no_database(monkeypatch, places, capsys, tmp_path, gone):
+    paths = {"live": tmp_path / "a folder" / "aiportal.db", "copy": tmp_path / "back ups" / "copy.db"}
+    for path in paths.values():
+        _database(path, 3)
+    paths[gone].unlink()
+    command = _version_command(monkeypatch, places, capsys, paths["live"], paths["copy"])
+
+    with pytest.raises(release.StepFailed):
+        _really_run(command)
+
+    assert not paths[gone].exists()
 
 
 @pytest.mark.parametrize("argv", [[], ["-h"], ["--force"], ["one", "two"]])

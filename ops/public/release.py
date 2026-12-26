@@ -23,6 +23,9 @@ _TIMERS = ["aiportal-newsroom.timer", "aiportal-backup.timer"]
 _SERVICES = ["aiportal-newsroom.service", "aiportal-backup.service"]
 _FRONTDESK = ["aiportal-frontdesk.socket", "aiportal-frontdesk.service"]
 _BACKED_UP = "backed up to "
+# Prints the schema version of each file named after it, and can neither write to one nor create it.
+_VERSIONS = ('import pathlib, sqlite3, sys; [print(sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True)'
+             '.execute("PRAGMA user_version").fetchone()[0]) for path in sys.argv[1:]]')
 # the newsroom's longest firing is 70 minutes
 _REST_SECONDS = 75 * 60
 
@@ -97,7 +100,7 @@ def _sync(path: str) -> list[str]:
     return ["uv", "sync", "--locked", "--python", "/usr/bin/python3.14", "--project", path]
 
 
-def _way_back(checkouts: list[str], former: list[str], commit: str, backup: str | None) -> list[str]:
+def _way_back(checkouts: list[str], former: list[str], backup: str | None) -> list[str]:
     """Commands for the owner to type. The script runs none of them."""
     # Stopped first: a restart is what loads the former code, and nothing may hold a database being restored.
     # The owner's own umask could leave the files of the former commit unreadable for the front desk's account.
@@ -110,7 +113,6 @@ def _way_back(checkouts: list[str], former: list[str], commit: str, backup: str 
     lines += map(shlex.join, commands)
     if backup is not None:
         database = shlex.quote(DATABASE)
-        schema = shlex.join(["git", "-C", checkouts[0], "diff", former[0], commit, "--", "src/aiportal/db.py"])
         wal = (f'import sqlite3; print(sqlite3.connect("{DATABASE}")'
                '.execute("PRAGMA journal_mode = WAL").fetchone()[0])')
         # A -wal left beside the restored file would be replayed into it.
@@ -118,11 +120,19 @@ def _way_back(checkouts: list[str], former: list[str], commit: str, backup: str 
                    for end in ("", "-wal", "-shm")]
         # `cp` into the folder, so that the copy takes the folder's group; `mv` or `cp -p` would keep the old one.
         restore += [f"cp {shlex.quote(backup)} {database}", f"chmod 660 {database}", f"python3 -c '{wal}'"]
-        # Behind `#`, so that pasting the whole way back leaves the live database alone. The comments hold nothing
-        # that a shell which does not skip comments would act on.
-        needed = ("# Restore of the database. Run the lines behind a single hash, without it and before anything is "
-                  f"started, ONLY if the schema version changed. It did if this shows another SCHEMA_VERSION: {schema}")
-        lines += ["", needed,
+        # The files and not the commits: after a second try of a release the former commit may be the new one.
+        # A line that begins `# ` is a command of the restore, one that begins `## ` is prose: pasting the whole way
+        # back leaves the live database alone. The prose holds nothing that a shell which does not skip comments
+        # would act on.
+        differ = ("## Restore of the database, ONLY if the two numbers differ: run the lines that begin with a single "
+                  "hash, without it.")
+        started = ("## If the front desk and the timers were started already, first type again the lines above that "
+                   "stop the timers and the front desk, and wait until both services are at rest. After the restore, "
+                   "type the start lines again.")
+        numbers = "## The two numbers below are schema versions: first of the live database, then of the backup."
+        lines += ["", numbers,
+                  shlex.join(["python3", "-c", _VERSIONS, DATABASE, backup]),
+                  differ, started,
                   "## A -wal or -shm that is not there is no fault. The last line must print wal.",
                   *[f"# {line}" for line in restore],
                   "## End of the restore.", ""]
@@ -224,7 +234,7 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
                  f"former commits: newsroom {former[0]}, front desk {former[1]}"]
         if backup:
             lines.append(f"backup: {backup}")
-        message = "\n".join([*lines, *_way_back(checkouts, former, full, backup)])
+        message = "\n".join([*lines, *_way_back(checkouts, former, backup)])
         raise (Interrupted if stopped_by_hand else StepFailed)(message) from error
 
 
