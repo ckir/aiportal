@@ -21,52 +21,55 @@ class Clock:
         return self.now
 
 
+# Each problem with the query that finds a row showing it.
+INVARIANTS = {
+    "a published matchup has fewer than two entries or two of one family": (
+        "SELECT matchup.id FROM matchup LEFT JOIN entry ON entry.matchup_id = matchup.id"
+        " WHERE matchup.state = 'published' GROUP BY matchup.id"
+        " HAVING count(entry.id) < 2 OR count(DISTINCT entry.family) < count(entry.id)"
+    ),
+    "an entry was added after publication": (
+        "SELECT entry.id FROM entry JOIN matchup ON matchup.id = entry.matchup_id"
+        " WHERE matchup.state = 'published' AND entry.created_at > matchup.published_at"
+    ),
+    "a closed edition has an open matchup": (
+        "SELECT matchup.id FROM matchup JOIN edition ON edition.id = matchup.edition_id"
+        " WHERE edition.closed_at IS NOT NULL AND matchup.state = 'open'"
+    ),
+    "a closed edition has an unsettled assignment": (
+        "SELECT assignment.id FROM assignment JOIN matchup ON matchup.id = assignment.matchup_id"
+        " JOIN edition ON edition.id = matchup.edition_id"
+        " WHERE edition.closed_at IS NOT NULL AND assignment.state IN ('pending', 'waiting')"
+    ),
+    "more than one edition is open": "SELECT count(*) FROM edition WHERE closed_at IS NULL HAVING count(*) > 1",
+    "an answer attempt has no assignment": (
+        "SELECT id FROM attempt WHERE purpose = 'answer' AND assignment_id IS NULL"
+    ),
+    "a published matchup has no salt": (
+        "SELECT id FROM matchup WHERE state = 'published' AND (range_salt IS NULL OR range_v4_bits IS NULL)"
+    ),
+    "a published interview has an answer without text": (
+        "SELECT interview.id FROM interview JOIN interview_answer ON interview_answer.interview_id = interview.id"
+        " WHERE interview.state = 'published' AND interview_answer.text IS NULL"
+    ),
+    "an interview that is not published has a suggestion": (
+        "SELECT question_suggestion.id FROM question_suggestion"
+        " JOIN interview ON interview.id = question_suggestion.interview_id WHERE interview.state != 'published'"
+    ),
+    "an interview attempt has an assignment or an edition": (
+        "SELECT id FROM attempt WHERE purpose = 'interview'"
+        " AND (assignment_id IS NOT NULL OR edition_id IS NOT NULL)"
+    ),
+    "an interview has used more calls than it has attempts": (
+        "SELECT id FROM interview WHERE calls_used >"
+        " (SELECT count(*) FROM attempt WHERE attempt.interview_id = interview.id)"
+    ),
+}
+
+
 def check_invariants(db):
     """What must hold of the database whatever the newsroom was asked to do."""
-    bad = {
-        "a published matchup has fewer than two entries or two of one family": (
-            "SELECT matchup.id FROM matchup LEFT JOIN entry ON entry.matchup_id = matchup.id"
-            " WHERE matchup.state = 'published' GROUP BY matchup.id"
-            " HAVING count(entry.id) < 2 OR count(DISTINCT entry.family) < count(entry.id)"
-        ),
-        "an entry was added after publication": (
-            "SELECT entry.id FROM entry JOIN matchup ON matchup.id = entry.matchup_id"
-            " WHERE matchup.state = 'published' AND entry.created_at > matchup.published_at"
-        ),
-        "a closed edition has an open matchup": (
-            "SELECT matchup.id FROM matchup JOIN edition ON edition.id = matchup.edition_id"
-            " WHERE edition.closed_at IS NOT NULL AND matchup.state = 'open'"
-        ),
-        "a closed edition has an unsettled assignment": (
-            "SELECT assignment.id FROM assignment JOIN matchup ON matchup.id = assignment.matchup_id"
-            " JOIN edition ON edition.id = matchup.edition_id"
-            " WHERE edition.closed_at IS NOT NULL AND assignment.state IN ('pending', 'waiting')"
-        ),
-        "more than one edition is open": "SELECT count(*) FROM edition WHERE closed_at IS NULL HAVING count(*) > 1",
-        "an answer attempt has no assignment": (
-            "SELECT id FROM attempt WHERE purpose = 'answer' AND assignment_id IS NULL"
-        ),
-        "a published matchup has no salt": (
-            "SELECT id FROM matchup WHERE state = 'published' AND (range_salt IS NULL OR range_v4_bits IS NULL)"
-        ),
-        "a published interview has an answer without text": (
-            "SELECT interview.id FROM interview JOIN interview_answer ON interview_answer.interview_id = interview.id"
-            " WHERE interview.state = 'published' AND interview_answer.text IS NULL"
-        ),
-        "an interview that is not published has a suggestion": (
-            "SELECT question_suggestion.id FROM question_suggestion"
-            " JOIN interview ON interview.id = question_suggestion.interview_id WHERE interview.state != 'published'"
-        ),
-        "an interview attempt has an assignment or an edition": (
-            "SELECT id FROM attempt WHERE purpose = 'interview'"
-            " AND (assignment_id IS NOT NULL OR edition_id IS NOT NULL)"
-        ),
-        "an interview has used more calls than it has attempts": (
-            "SELECT id FROM interview WHERE calls_used >"
-            " (SELECT count(*) FROM attempt WHERE attempt.interview_id = interview.id)"
-        ),
-    }
-    broken = [problem for problem, sql in bad.items() if db.execute(sql).fetchone() is not None]
+    broken = [problem for problem, sql in INVARIANTS.items() if db.execute(sql).fetchone() is not None]
     assert not broken, broken
 
 

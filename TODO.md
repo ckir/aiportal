@@ -85,7 +85,7 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   programming error (an integrity or SQL error) shows no traceback.
 - [x] Without a usable key, `newsroom-status` leaves out its two gateway lines rather than
   printing "not asked".
-- [ ] The fixture's consistency checks in `tests/test_newsroom.py` are themselves tested for one
+- [x] The fixture's consistency checks in `tests/test_newsroom.py` are themselves tested for one
   of six checks.
 - [x] The naming check: all-capitals `GEMMA` and `MISTRAL` are not matched (they are ordinary
   words, matched only as `Gemma` and `Mistral`); `LLAMA` and `META` were added, these were not.

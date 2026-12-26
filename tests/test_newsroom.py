@@ -5,12 +5,14 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
+from types import SimpleNamespace
 
 import pytest
 from conftest import FROZEN_ENV
 from newsroom_data import (
     CHIEF,
     GOOD,
+    INVARIANTS,
     SECOND_CHIEF,
     START,
     THIRD_CHIEF,
@@ -1095,6 +1097,75 @@ def test_fixture_invariants_catch_a_bad_database(newsroom):
         check_invariants(newsroom.db)
     # Mended, so that the fixture's own check passes.
     newsroom.db.execute("UPDATE matchup SET state = 'returned'")
+
+
+def add_sound_rows(db):
+    """A published and an open edition, a published and an open interview: nothing for a check to find."""
+    holder = SimpleNamespace(db=db)  # the helpers ask a newsroom for its database only
+    add_matchup(holder, "p1", "published", START)
+    add_matchup(holder, "p2", "open")
+    at = to_db(START)
+    for week, group, state, published_at, calls in (
+        ("2026-12-13", "work", "published", at, 1),
+        ("2026-12-20", "future", "open", None, 0),
+    ):
+        db.execute(
+            "INSERT INTO interview (week, group_id, group_title, group_title_el, editor_id, display_name, maker,"
+            " family, state, started_at, deadline_at, published_at, calls_used)"
+            " VALUES (?, ?, 'T', 'T', 'glm-5.3', 'Name', 'Maker', 'family', ?, ?, ?, ?, ?)",
+            (week, group, state, at, at, published_at, calls),
+        )
+    db.execute(
+        "INSERT INTO interview_answer (interview_id, position, question_id, question, question_el,"
+        " asks_for_questions, text, accepted_at) VALUES (1, 1, 'q', 'Q?', 'Q', 0, 'An answer.', ?)",
+        (at,),
+    )
+    db.execute(
+        "INSERT INTO attempt (assignment_id, editor_id, purpose, started_at) VALUES (1, 'glm-5.3', 'answer', ?)", (at,)
+    )
+    db.execute(
+        "INSERT INTO attempt (interview_id, editor_id, purpose, started_at) VALUES (1, 'glm-5.3', 'interview', ?)",
+        (at,),
+    )
+
+
+# For each problem, one statement that changes one row of the sound database into a row that shows it.
+BREAKING = {
+    "a published matchup has fewer than two entries or two of one family": "DELETE FROM entry WHERE id = 1",
+    "an entry was added after publication": "UPDATE entry SET created_at = '2027-01-01' WHERE id = 1",
+    "a closed edition has an open matchup": "UPDATE edition SET closed_at = started_at WHERE id = 2",
+    "a closed edition has an unsettled assignment": "UPDATE assignment SET state = 'pending' WHERE id = 1",
+    "more than one edition is open": "UPDATE edition SET closed_at = NULL WHERE id = 1",
+    "an answer attempt has no assignment": "UPDATE attempt SET assignment_id = NULL WHERE purpose = 'answer'",
+    "a published matchup has no salt": "UPDATE matchup SET range_salt = NULL WHERE id = 1",
+    "a published interview has an answer without text": "UPDATE interview_answer SET text = NULL, accepted_at = NULL",
+    "an interview that is not published has a suggestion": (
+        "INSERT INTO question_suggestion (interview_id, question_id, text, created_at) VALUES (2, 'q', 'Why?', 'now')"
+    ),
+    "an interview attempt has an assignment or an edition": (
+        "UPDATE attempt SET edition_id = 1 WHERE purpose = 'interview'"
+    ),
+    "an interview has used more calls than it has attempts": "UPDATE interview SET calls_used = 2 WHERE id = 1",
+}
+# The first check's other half, two entries of one family, has no case: the unique index `entry_matchup_family`
+# refuses such a row, so there the check is a second line only.
+
+
+def test_every_invariant_has_a_case():
+    assert BREAKING.keys() == INVARIANTS.keys()
+
+
+@pytest.mark.parametrize("problem", BREAKING)
+def test_each_invariant_fails_for_a_row_that_breaks_it(tmp_path, problem):
+    with closing(open_db(tmp_path / "a.db")) as db:
+        add_sound_rows(db)
+        check_invariants(db)
+
+        assert db.execute(BREAKING[problem]).rowcount == 1
+
+        with pytest.raises(AssertionError) as failed:
+            check_invariants(db)
+        assert failed.value.args[0] == [problem]
 
 
 def test_closed_gateway_stops_the_loop_without_spending_the_cap(newsroom, g):
