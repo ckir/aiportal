@@ -160,11 +160,11 @@ _TEMPLATES = [*_UNITS, "frontdesk.toml", "settings-web.toml", "settings-owner.to
               "aiportal.tmpfiles.conf"]
 
 
-def test_the_folder_holds_the_eleven_files_and_nothing_else():
+def test_the_folder_holds_the_twelve_files_and_nothing_else():
     # A unit or a drop-in folder added here would be installed with the rest, and no other test reads it.
     found = {path.relative_to(_PUBLIC).as_posix() for path in _PUBLIC.rglob("*")
              if "__pycache__" not in path.parts}
-    assert found == {*_TEMPLATES, "gunicorn.conf.py", "README.md"}
+    assert found == {*_TEMPLATES, "gunicorn.conf.py", "README.md", "release.py"}
 
 
 @pytest.mark.parametrize("name", _TEMPLATES)

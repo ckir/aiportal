@@ -1,0 +1,229 @@
+"""Roll a release out to the public site: both running copies to one commit, or stop and say how to go back.
+
+Run as the owner, from the working repository: python3 -I ops/public/release.py COMMIT
+Standard library only, so that it needs no environment of its own.
+"""
+
+import http.client
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+# The same path as in settings-owner.toml; only the printed way back names it.
+DATABASE = "/var/lib/aiportal/aiportal.db"
+
+_TIMERS = ["aiportal-newsroom.timer", "aiportal-backup.timer"]
+_SERVICES = ["aiportal-newsroom.service", "aiportal-backup.service"]
+_FRONTDESK = ["aiportal-frontdesk.socket", "aiportal-frontdesk.service"]
+_BACKED_UP = "backed up to "
+# the newsroom's longest firing is 70 minutes
+_REST_SECONDS = 75 * 60
+
+
+class StepFailed(Exception):
+    """A step that did not do its work: nothing after it may run."""
+
+
+@dataclass(frozen=True)
+class Places:
+    newsroom: Path
+    frontdesk: Path
+    units: Path
+    page: str
+
+
+PLACES = Places(newsroom=Path("~/.local/share/aiportal-runtime/newsroom"), frontdesk=Path("/opt/aiportal"),
+                units=Path("/etc/systemd/system"), page="https://kirgoussios.com/about")
+
+
+def run(arguments: list[str]) -> str:
+    """The command's standard output, stripped. No shell reads the arguments."""
+    command = shlex.join(arguments)
+    try:
+        done = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                              check=False)
+    except OSError as error:
+        raise StepFailed(f"{command} exited with 127: {error}") from error  # as a shell would number it
+    if done.returncode != 0:
+        raise StepFailed(f"{command} exited with {done.returncode}: {done.stderr.strip()[-500:]}")
+    return done.stdout.strip()
+
+
+def wait_until_at_rest(unit: str, run, sleep) -> None:
+    """Return when the unit is doing nothing: a firing that is under way is left to finish."""
+    waited = 0
+    while True:
+        state = run(["systemctl", "--user", "show", unit, "-p", "ActiveState", "--value"])
+        if state in ("inactive", "failed"):
+            return
+        if waited >= _REST_SECONDS:
+            raise StepFailed(f"{unit} is still {state} after 75 minutes")
+        sleep(5)
+        waited += 5
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # the status of the page that was asked for is the answer
+
+
+def fetch(url: str) -> int:
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(url, timeout=15) as response:
+            return response.status
+    except urllib.error.HTTPError as error:  # an answer, so before the errors that are none
+        return error.code
+    except (OSError, http.client.HTTPException) as error:
+        raise StepFailed(f"cannot fetch {url}: {error}") from error
+
+
+def _checkout(path: str, commit: str) -> list[str]:
+    return ["git", "-C", path, "checkout", "--quiet", "--detach", commit]
+
+
+def _sync(path: str) -> list[str]:
+    return ["uv", "sync", "--locked", "--python", "/usr/bin/python3.14", "--project", path]
+
+
+def _way_back(checkouts: list[str], former: list[str], backup: str | None) -> list[str]:
+    """Commands for the owner to type. The script runs none of them."""
+    # Stopped first: a restart is what loads the former code, and nothing may hold a database being restored.
+    lines = ["To go back, type:", shlex.join(["systemctl", "--user", "stop", *_TIMERS]),
+             "# repeat the next two until each says inactive or failed"]
+    lines += [shlex.join(["systemctl", "--user", "show", unit, "-p", "ActiveState", "--value"]) for unit in _SERVICES]
+    commands = [["sudo", "systemctl", "stop", *_FRONTDESK]]
+    commands += [_checkout(path, commit) for path, commit in zip(checkouts, former)]
+    commands += [_sync(path) for path in checkouts]
+    lines += map(shlex.join, commands)
+    if backup is not None:
+        database = shlex.quote(DATABASE)
+        lines += ["", "# ONLY if the schema version changed: restore the backup now, before anything is started.",
+                  "# A -wal or -shm that is not there is no fault."]
+        # A -wal left beside the restored file would be replayed into it.
+        lines += [shlex.join(["mv", "-i", DATABASE + end, f"{DATABASE}.replaced{end}"]) for end in ("", "-wal", "-shm")]
+        # `cp` into the folder, so that the copy takes the folder's group; `mv` or `cp -p` would keep the old one.
+        wal = f'import sqlite3; sqlite3.connect("{DATABASE}").execute("PRAGMA journal_mode = WAL")'
+        lines += [f"cp {shlex.quote(backup)} {database}", f"chmod 660 {database}", f"python3 -c '{wal}'", ""]
+    commands = [["systemctl", "--user", "daemon-reload"], ["sudo", "systemctl", "start", *_FRONTDESK],
+                ["systemctl", "--user", "start", *_TIMERS]]
+    return lines + [shlex.join(command) for command in commands]
+
+
+def _warn_of_other_units(places: Places) -> None:
+    for name in _FRONTDESK:
+        installed, shipped = places.units / name, places.frontdesk / "ops" / "public" / name
+        try:
+            same = installed.read_bytes() == shipped.read_bytes()
+        except OSError:
+            same = False
+        if not same:
+            print(f"warning: {installed} differs from {shipped}; a release does not install units", file=sys.stderr)
+
+
+def release(commit: str, places: Places, run, sleep, fetch) -> None:
+    checkouts = [str(places.newsroom), str(places.frontdesk)]
+    newsroom = checkouts[0]
+    aiportal = f"{newsroom}/.venv/bin/aiportal"
+
+    print("checking both checkouts and the commit", flush=True)
+    try:
+        if shutil.which("uv") is None:
+            raise StepFailed("uv is not on the PATH")
+        for path in checkouts:
+            if run(["git", "-C", path, "status", "--porcelain"]):
+                raise StepFailed(f"{path} has changes")
+        full, other = [run(["git", "-C", path, "rev-parse", "--verify", f"{commit}^{{commit}}"]) for path in checkouts]
+        # A branch name may stand elsewhere in each checkout, and only one of the two is checked out below.
+        if full != other:
+            raise StepFailed(f"{commit} is not the same commit in both checkouts: {full} and {other}; give its id")
+        former = [run(["git", "-C", path, "rev-parse", "HEAD"]) for path in checkouts]
+    except StepFailed as error:
+        raise StepFailed(f"{error}\nnothing was stopped") from error
+
+    doing = backup = None
+    timers = "look at the timers: systemctl --user list-timers 'aiportal*'"
+
+    def step(arguments: list[str]) -> str:
+        nonlocal doing
+        doing = shlex.join(arguments)
+        return run(arguments)
+
+    def say(line: str) -> None:
+        print(line, flush=True)
+
+    try:
+        say("stopping the newsroom and backup timers")
+        step(["systemctl", "--user", "stop", *_TIMERS])
+        timers = "the newsroom and backup timers are stopped"
+        for unit in _SERVICES:
+            say(f"waiting until {unit} is at rest")
+            wait_until_at_rest(unit, step, sleep)
+        say("stopping the front desk")
+        step(["sudo", "systemctl", "stop", *_FRONTDESK])
+        say("backing up the database")
+        output = step([aiportal, "db-backup"])
+        backup = next((line.partition(_BACKED_UP)[2] for line in output.splitlines() if _BACKED_UP in line), None)
+        if not backup:
+            raise StepFailed(f"the output names no backup: {output[-500:]}")
+        for path in checkouts:
+            say(f"checking out {full} in {path}")
+            step(_checkout(path, full))
+        for path in checkouts:
+            say(f"synchronising the environment of {path}")
+            step(_sync(path))
+        say("upgrading the database")
+        step([aiportal, "db-upgrade"])
+        say("starting the front desk")
+        step(["systemctl", "--user", "daemon-reload"])
+        step(["sudo", "systemctl", "start", *_FRONTDESK])
+        say("starting the timers")
+        step(["systemctl", "--user", "start", *_TIMERS])
+        say("comparing the commits")
+        heads = [step(["git", "-C", path, "rev-parse", "HEAD"]) for path in checkouts]
+        # From here the failure is no command's: the timers run, and the message must say so.
+        doing, timers = "comparing the commits", "the newsroom and backup timers were started again"
+        if heads != [full, full]:
+            raise StepFailed(f"the checkouts are not both at {full}: {heads[0]} and {heads[1]}")
+        say(f"fetching {places.page}")
+        doing = f"fetching {places.page}"
+        status = fetch(places.page)
+        if status != 200:
+            raise StepFailed(f"{places.page} answered {status}")
+    except StepFailed as error:
+        backup = backup or None  # an empty path names nothing
+        lines = [f"failed: {doing}", str(error), timers,
+                 f"former commits: newsroom {former[0]}, front desk {former[1]}"]
+        if backup:
+            lines.append(f"backup: {backup}")
+        raise StepFailed("\n".join([*lines, *_way_back(checkouts, former, backup)])) from error
+
+    _warn_of_other_units(places)
+    say(f"released {full}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1 or argv[0].startswith("-"):
+        print("usage: python3 -I ops/public/release.py COMMIT", file=sys.stderr)
+        return 2
+    # The front desk's account must be able to read /opt/aiportal, whatever shell this was started from.
+    os.umask(0o022)
+    places = Places(newsroom=PLACES.newsroom.expanduser(), frontdesk=PLACES.frontdesk.expanduser(),
+                    units=PLACES.units, page=PLACES.page)
+    try:
+        release(argv[0], places, run, time.sleep, fetch)
+    except StepFailed as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
