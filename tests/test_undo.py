@@ -1,0 +1,611 @@
+"""The undo script, on scratch files and a recording `run`: no command here reaches sudo, caddy or systemd."""
+
+import importlib.util
+import io
+import os
+import pwd
+import shlex
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tomllib
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from aiportal.settings import USER_SETTINGS_FILE, load_settings
+
+_PUBLIC = Path(__file__).resolve().parents[1] / "ops" / "public"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("aiportal_undo", _PUBLIC / "undo.py")
+    module = importlib.util.module_from_spec(spec)
+    before, path = sys.dont_write_bytecode, list(sys.path)
+    sys.dont_write_bytecode = True  # no cache folder beside the templates
+    sys.modules[spec.name] = module  # dataclasses look their module up there
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = before
+        sys.path[:] = path  # the script puts its own folder first
+    return module
+
+
+undo = _load()
+
+STAMP = "20261226T120000Z"
+LEFT = f".left-{STAMP}"
+SHOWS = 5, 6
+# Positions in the list of a good run: from the first the database is home, from the second the settings name it.
+SECRET, RELOAD_UNITS = 8, 9
+
+
+@pytest.fixture(autouse=True)
+def no_real_command(monkeypatch):
+    def refuse(arguments):
+        raise AssertionError(f"a test would run {arguments}")
+
+    monkeypatch.setattr(undo, "run", refuse)
+    monkeypatch.setattr(undo, "_stamp", lambda: STAMP)
+    for name in [name for name in os.environ if name.startswith("AIPORTAL_")]:
+        monkeypatch.delenv(name)
+
+
+def _database(path: Path, votes: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("PRAGMA user_version = 3")
+        db.execute("CREATE TABLE IF NOT EXISTS vote (name TEXT)")
+        db.execute('CREATE TABLE IF NOT EXISTS "odd "" name" (x)')
+        db.executemany("INSERT INTO vote VALUES (?)", [(vote,) for vote in votes])
+
+
+def _votes(path: Path) -> list[str]:
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        return [row[0] for row in db.execute("SELECT name FROM vote ORDER BY rowid")]
+
+
+def _listing(folder: Path) -> list[str]:
+    return sorted(path.name for path in folder.iterdir())
+
+
+def _bytes(folder: Path) -> dict[str, bytes]:
+    """What is stored: not SQLite's shared memory, nor the empty -wal a read-only opening may leave."""
+    return {path.name: path.read_bytes() for path in folder.iterdir()
+            if not path.name.endswith("-shm") and not (path.name == "aiportal.db-wal" and not path.stat().st_size)}
+
+
+@pytest.fixture
+def new(tmp_path):
+    path = tmp_path / "var" / "aiportal.db"
+    _database(path, ["copied before the cutover"])
+    return path
+
+
+@pytest.fixture
+def old(tmp_path):
+    return tmp_path / "share" / "aiportal.db"
+
+
+@pytest.fixture
+def after_cutover(new):
+    """A vote that stands in the new database's -wal only, as under a writer that was killed."""
+    with closing(sqlite3.connect(new)) as writer:
+        with writer:
+            writer.execute("INSERT INTO vote VALUES ('after the cutover')")
+        yield ["copied before the cutover", "after the cutover"]
+
+
+def test_the_copy_holds_what_was_written_after_the_cutover(new, old, after_cutover):
+    before = _bytes(new.parent)
+    assert before["aiportal.db-wal"]
+
+    counts = undo.move_back(new, old)
+
+    assert counts == {"vote": 2, 'odd " name': 0}
+    assert _listing(old.parent) == ["aiportal.db"]
+    assert stat.S_IMODE(old.stat().st_mode) == 0o600
+    assert _bytes(new.parent) == before
+    assert _votes(old) == after_cutover
+    with closing(sqlite3.connect(old)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+
+
+def _old_files(old: Path) -> dict[str, bytes]:
+    old.parent.mkdir(parents=True)
+    files = {old.name + end: f"old{end}".encode() for end in ("", "-wal", "-shm", "-journal")}
+    for name, content in files.items():
+        (old.parent / name).write_bytes(content)
+    return files
+
+
+def test_what_stands_at_the_old_name_and_beside_it_is_kept(new, old, capsys):
+    files = _old_files(old)
+
+    undo.move_back(new, old)
+
+    assert _listing(old.parent) == sorted(["aiportal.db", *[name + LEFT for name in files]])
+    assert {name: (old.parent / (name + LEFT)).read_bytes() for name in files} == files
+    assert _votes(old) == ["copied before the cutover"]
+    out = capsys.readouterr().out
+    assert all(str(old.parent / (name + LEFT)) in out for name in files)
+
+
+@pytest.mark.parametrize("taken", ["aiportal.db", "aiportal.db-wal"])
+def test_a_kept_name_that_exists_is_not_written_over(new, old, taken):
+    files = _old_files(old)
+    (old.parent / (taken + LEFT)).write_bytes(b"from an earlier run")
+
+    undo.move_back(new, old)
+
+    assert (old.parent / (taken + LEFT)).read_bytes() == b"from an earlier run"
+    assert {name: (old.parent / f"{name}{LEFT}.2").read_bytes() for name in files} == files
+    assert len(_listing(old.parent)) == 6
+
+
+def test_a_missing_new_database_creates_nothing(tmp_path, old):
+    with pytest.raises(undo.StepFailed, match="no database"):
+        undo.move_back(tmp_path / "var" / "aiportal.db", old)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_copy_is_private_while_it_is_made(monkeypatch, new, old):
+    old.parent.mkdir(parents=True)
+    modes = []
+
+    def look(status, remaining, total):
+        modes.extend(stat.S_IMODE(path.stat().st_mode) for path in old.parent.iterdir())
+
+    monkeypatch.setattr(undo, "_copied", look)
+    before = os.umask(0)
+    try:
+        undo.move_back(new, old)
+    finally:
+        os.umask(before)
+
+    assert modes and set(modes) == {0o600}
+
+
+def _later(new: Path, statement: str):
+    """The new database changes after it was copied: the copy no longer equals it."""
+
+    def change(status, remaining, total):
+        with closing(sqlite3.connect(new)) as db, db:
+            db.execute(statement)
+
+    return change
+
+
+@pytest.mark.parametrize(("statement", "said"), [
+    ("INSERT INTO vote VALUES ('late')", "rows"),
+    ("""INSERT INTO "odd "" name" VALUES (1)""", "rows"),
+    ("PRAGMA user_version = 4", "schema version"),
+])
+def test_a_copy_that_does_not_equal_the_database_leaves_the_old_folder(monkeypatch, new, old, statement, said):
+    files = _old_files(old)
+    monkeypatch.setattr(undo, "_copied", _later(new, statement))
+
+    with pytest.raises(undo.StepFailed, match=said):
+        undo.move_back(new, old)
+
+    assert _bytes(old.parent) == {name: content for name, content in files.items() if not name.endswith("-shm")}
+    assert _listing(old.parent) == sorted(files)
+
+
+def test_a_database_that_fails_the_integrity_check_is_not_moved(new, old):
+    with closing(sqlite3.connect(new)) as db:
+        with db:
+            db.execute("CREATE TABLE t (a, b)")
+            db.execute("INSERT INTO t VALUES (1, 2)")
+            db.execute("CREATE INDEX i ON t (a)")
+        db.execute("PRAGMA writable_schema = ON")
+        with db:
+            db.execute("UPDATE sqlite_master SET sql = 'CREATE INDEX i ON t (b)' WHERE name = 'i'")
+    files = _old_files(old)
+
+    with pytest.raises(undo.StepFailed, match="index"):
+        undo.move_back(new, old)
+
+    assert _listing(old.parent) == sorted(files)
+
+
+def test_a_copy_cut_short_is_not_moved(monkeypatch, new, old):
+    with closing(sqlite3.connect(new)) as db, db:
+        db.execute("INSERT INTO vote VALUES (?)", ("a" * 9000,))
+    check = undo._problem
+
+    def cut_then_check(copy, version, counts, partial):
+        os.truncate(partial, partial.stat().st_size - 100)
+        return check(copy, version, counts, partial)
+
+    monkeypatch.setattr(undo, "_problem", cut_then_check)
+
+    with pytest.raises(undo.StepFailed, match="bytes long"):
+        undo.move_back(new, old)
+
+    assert _listing(old.parent) == []
+
+
+def test_ctrl_c_during_the_copy_removes_only_its_own_file(monkeypatch, new, old):
+    files = _old_files(old)
+    (old.parent / "aiportal.db.killed.partial").write_bytes(b"left by a killed run")
+
+    def stop(status, remaining, total):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(undo, "_copied", stop)
+
+    with pytest.raises(KeyboardInterrupt):
+        undo.move_back(new, old)
+
+    assert _listing(old.parent) == sorted([*files, "aiportal.db.killed.partial"])
+
+
+@pytest.fixture
+def places(tmp_path, new, old):
+    made = undo.UndoPlaces(caddyfile=tmp_path / "etc" / "Caddyfile", new_db=new, old_db=old,
+                           web_secret=tmp_path / "web" / "cookie.secret",
+                           owner_secret=tmp_path / "config" / "cookie.secret",
+                           owner_settings=tmp_path / "config" / "settings.toml",
+                           newsroom=tmp_path / "newsroom", owner="someone")
+    made.newsroom.mkdir()
+    made.owner_settings.parent.mkdir()
+    made.owner_settings.write_text('AIPORTAL_DB_FILE = "/var/lib/aiportal/aiportal.db"\n', encoding="utf-8")
+    return made
+
+
+@pytest.fixture
+def backup_file(tmp_path):
+    path = tmp_path / "Caddyfile.before"
+    path.write_text(":80\n", encoding="utf-8")
+    return path
+
+
+def _expected(places, backup_file) -> list[list[str]]:
+    return [
+        ["sudo", "test", "-f", str(places.web_secret)],
+        ["sudo", "-u", "caddy", "caddy", "validate", "--adapter", "caddyfile", "--config", str(backup_file)],
+        ["sudo", "install", "-o", "root", "-g", "root", "-m", "644", str(backup_file), str(places.caddyfile)],
+        ["sudo", "systemctl", "reload", "caddy"],
+        ["systemctl", "--user", "stop", "aiportal-newsroom.timer", "aiportal-backup.timer"],
+        ["systemctl", "--user", "show", "aiportal-newsroom.service", "-p", "ActiveState", "--value"],
+        ["systemctl", "--user", "show", "aiportal-backup.service", "-p", "ActiveState", "--value"],
+        ["sudo", "systemctl", "disable", "--now", "aiportal-frontdesk.socket", "aiportal-frontdesk.service"],
+        ["sudo", "install", "-o", places.owner, "-g", places.owner, "-m", "600", str(places.web_secret),
+         str(places.owner_secret)],
+        ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "enable", "--now", f"{places.newsroom}/ops/dev/aiportal-frontdesk.service"],
+        ["systemctl", "--user", "start", "aiportal-newsroom.timer", "aiportal-backup.timer"],
+    ]
+
+
+class Recorder:
+    """A `run` that records every command, and what had been moved home when it was called."""
+
+    def __init__(self, places, fail_at=None, error=None, answers=None):
+        self.places, self.fail_at, self.answers = places, fail_at, answers or {}
+        self.error = error or undo.StepFailed("it broke")
+        self.calls: list[list[str]] = []
+        self.home: list[bool] = []
+        self.named: list[bool] = []
+
+    def __call__(self, arguments: list[str]) -> str:
+        at = len(self.calls)
+        self.calls.append(arguments)
+        self.home.append(self.places.old_db.exists())
+        self.named.append(str(self.places.old_db.parent.name) in self.places.owner_settings.read_text("utf-8"))
+        if at == self.fail_at:
+            raise self.error
+        if at in self.answers:
+            return self.answers[at]
+        return "inactive" if "show" in arguments else ""
+
+
+def _never_sleep(seconds):
+    raise AssertionError("nothing here is still working")
+
+
+def test_a_good_run_is_exactly_these_commands_with_the_move_in_its_place(places, backup_file):
+    run = Recorder(places)
+
+    undo.undo(backup_file, places, run, _never_sleep)
+
+    expected = _expected(places, backup_file)
+    assert run.calls == expected
+    assert run.home == [at >= SECRET for at in range(len(expected))]
+    assert run.named == [at >= RELOAD_UNITS for at in range(len(expected))]
+    assert _votes(places.old_db) == ["copied before the cutover"]
+
+
+@pytest.mark.parametrize("show", SHOWS)
+def test_a_firing_that_is_under_way_is_waited_for(places, backup_file, show):
+    run = Recorder(places, answers={show: "activating"})
+
+    undo.undo(backup_file, places, run, lambda seconds: run.calls.append(["sleep", seconds]))
+
+    good = _expected(places, backup_file)
+    assert run.calls == good[:show + 1] + [["sleep", 5]] + good[show:]
+
+
+@pytest.mark.parametrize("missing", ["new database", "not a database", "empty file", "backup", "newsroom"])
+def test_something_missing_changes_nothing_at_all(places, backup_file, missing):
+    if missing == "new database":
+        places.new_db.unlink()
+    elif missing == "not a database":
+        places.new_db.write_bytes(b"not a database " * 100)
+    elif missing == "empty file":
+        for end in ("", "-wal", "-shm"):
+            places.new_db.with_name(places.new_db.name + end).unlink(missing_ok=True)
+        places.new_db.touch()
+    elif missing == "backup":
+        backup_file.unlink()
+    else:
+        places.newsroom.rmdir()
+    settings = places.owner_settings.read_bytes()
+    run = Recorder(places)
+
+    with pytest.raises(undo.StepFailed) as raised:
+        undo.undo(backup_file, places, run, _never_sleep)
+
+    assert run.calls == []
+    assert not places.old_db.parent.exists()
+    assert places.owner_settings.read_bytes() == settings
+    lines = str(raised.value).split("\n")
+    assert lines[lines.index("done:") + 1] == "  nothing"
+    said = "there is no database at" if missing == "new database" else "the new database is still at"
+    assert any(line.startswith(said) for line in lines)
+
+
+@pytest.mark.parametrize("at", range(12))
+@pytest.mark.parametrize("interrupted", [False, True], ids=["failure", "ctrl-c"])
+def test_a_failure_runs_nothing_more_and_says_how_far_it_came(places, backup_file, at, interrupted):
+    run = Recorder(places, fail_at=at, error=KeyboardInterrupt() if interrupted else None)
+    before = _bytes(places.new_db.parent)
+
+    with pytest.raises(undo.StepFailed) as raised:
+        undo.undo(backup_file, places, run, _never_sleep)
+
+    assert isinstance(raised.value, undo.Interrupted) == interrupted
+    assert run.calls == _expected(places, backup_file)[:at + 1]
+    assert places.old_db.exists() == (at >= SECRET)
+    assert _bytes(places.new_db.parent) == before
+    message = str(raised.value)
+    lines = message.split("\n")
+    assert lines[0].startswith("failed: ")
+    assert lines[1] == ("interrupted" if interrupted else "it broke")
+    assert lines[-1] == f"the new database is still at {places.new_db}, unchanged"
+    done = lines[lines.index("done:") + 1:lines.index("not done:")]
+    not_done = lines[lines.index("not done:") + 1:-1]
+    steps = _described(places, backup_file)
+    failed = at if at < SECRET else at + 1 if at == SECRET else at + 2  # the move and the settings are no command
+    assert lines[0] == f"failed: {steps[failed]}"
+    assert done == ([f"  {step}" for step in steps[:failed]] or ["  nothing"])
+    assert not_done == ([f"  {step}" for step in steps[failed + 1:]] or ["  nothing"])
+
+
+def _described(places, backup_file) -> list[str]:
+    """The fourteen steps: the check, the eleven other commands, the move and the settings file."""
+    commands = [shlex.join(command) for command in _expected(places, backup_file)]
+    commands[5:7] = ["wait until aiportal-newsroom.service is at rest", "wait until aiportal-backup.service is at rest"]
+    return [f"check that {places.new_db} opens and that {backup_file}, {places.newsroom} and {places.web_secret} exist",
+            *commands[1:8],
+            f"copy {places.new_db} to {places.old_db}, keeping what is there under a .left- name", commands[8],
+            f"write {places.owner_settings} naming {places.old_db}, keeping the present file under a .left- name",
+            *commands[9:]]
+
+
+@pytest.mark.parametrize("step", ["move_back", "_write_settings"])
+def test_a_failure_of_a_step_that_is_no_command_stops_there(monkeypatch, places, backup_file, step):
+    def broken(*arguments):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(undo, step, broken)
+    run = Recorder(places)
+
+    with pytest.raises(undo.StepFailed, match="disk full"):
+        undo.undo(backup_file, places, run, _never_sleep)
+
+    calls = SECRET if step == "move_back" else SECRET + 1
+    assert run.calls == _expected(places, backup_file)[:calls]
+
+
+def test_the_settings_name_the_old_place_also_with_a_space_and_a_quote(places, backup_file, tmp_path):
+    odd = replace(places, old_db=tmp_path / 'a "b" c' / "aiportal.db")
+    former = places.owner_settings.read_bytes()
+
+    undo.undo(backup_file, odd, Recorder(odd), _never_sleep)
+
+    assert load_settings({"AIPORTAL_SETTINGS_FILE": str(odd.owner_settings)}).db_file == odd.old_db
+    assert stat.S_IMODE(odd.owner_settings.stat().st_mode) == 0o600
+    assert (odd.owner_settings.parent / f"settings.toml{LEFT}").read_bytes() == former
+    assert _listing(odd.owner_settings.parent) == ["settings.toml", f"settings.toml{LEFT}"]
+
+
+def test_no_settings_file_before_is_no_fault(places, backup_file):
+    places.owner_settings.unlink()
+
+    def quiet(arguments):
+        return "inactive" if "show" in arguments else ""
+
+    undo.undo(backup_file, places, quiet, _never_sleep)
+
+    assert _listing(places.owner_settings.parent) == ["settings.toml"]
+
+
+def test_a_settings_file_that_does_not_read_back_is_not_put_in_place(monkeypatch, places, backup_file):
+    monkeypatch.setattr(undo.tomllib, "loads", lambda text: {})
+    former = places.owner_settings.read_bytes()
+
+    with pytest.raises(undo.StepFailed, match="read back"):
+        undo.undo(backup_file, places, Recorder(places), _never_sleep)
+
+    assert places.owner_settings.read_bytes() == former
+    assert _listing(places.owner_settings.parent) == ["settings.toml"]
+
+
+def test_a_second_run_keeps_what_the_old_service_wrote_in_the_meantime(places, backup_file, capsys):
+    undo.undo(backup_file, places, Recorder(places), _never_sleep)
+    _database(places.old_db, ["taken by the old service"])
+    first = places.owner_settings.read_bytes()
+    capsys.readouterr()
+
+    undo.undo(backup_file, places, Recorder(places), _never_sleep)
+
+    kept = places.old_db.parent / f"aiportal.db{LEFT}"
+    assert _votes(kept) == ["copied before the cutover", "taken by the old service"]
+    assert _votes(places.old_db) == ["copied before the cutover"]
+    assert str(kept) in capsys.readouterr().out
+    assert (places.owner_settings.parent / f"settings.toml{LEFT}.2").read_bytes() == first
+
+
+def test_a_run_broken_off_between_the_names_is_completed_by_the_next(monkeypatch, places, backup_file):
+    files = _old_files(places.old_db)
+    keep = undo._keep
+
+    def keep_then_stop(paths):
+        keep(paths)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(undo, "_keep", keep_then_stop)
+        with pytest.raises(undo.Interrupted):
+            undo.undo(backup_file, places, Recorder(places), _never_sleep)
+
+    undo.undo(backup_file, places, Recorder(places), _never_sleep)
+
+    assert _votes(places.old_db) == ["copied before the cutover"]
+    for name, content in files.items():
+        assert (places.old_db.parent / (name + LEFT)).read_bytes() == content
+
+
+def _main(monkeypatch, places, backup_file, run, typed="undo\n") -> int:
+    monkeypatch.setattr(undo, "PLACES", places)
+    monkeypatch.setattr(undo, "run", run)
+    monkeypatch.setattr(undo.time, "sleep", _never_sleep)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(typed))
+    try:
+        return undo.main([str(backup_file)])
+    except KeyboardInterrupt:  # left to pytest it would end the whole run
+        pytest.fail("Ctrl-C was not caught")
+
+
+def _account() -> str:
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+def test_the_steps_are_shown_and_after_the_word_the_owner_is_the_account(monkeypatch, places, backup_file, capsys):
+    run = Recorder(places)
+
+    assert _main(monkeypatch, places, backup_file, run) == 0
+
+    assert run.calls == _expected(replace(places, owner=_account()), backup_file)
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    shown = captured.out[:captured.out.index("Type undo")]
+    for part in ("caddy validate", "aiportal-newsroom.timer", str(places.old_db), str(places.owner_settings)):
+        assert part in shown
+
+
+@pytest.mark.parametrize("typed", ["", "\n", "yes\n", "UNDO\n", " undo\n", "undo it\n"])
+def test_anything_but_the_word_changes_nothing(monkeypatch, places, backup_file, capsys, typed):
+    run = Recorder(places)
+
+    assert _main(monkeypatch, places, backup_file, run, typed) == 1
+
+    assert run.calls == []
+    assert not places.old_db.parent.exists()
+    assert "nothing was changed" in capsys.readouterr().err
+
+
+def test_ctrl_c_at_the_question_changes_nothing(monkeypatch, places, backup_file, capsys):
+    def stop(prompt):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", stop)
+    run = Recorder(places)
+
+    assert _main(monkeypatch, places, backup_file, run) == 130
+
+    assert run.calls == []
+    assert "nothing was changed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("error", "code"), [(None, 1), (KeyboardInterrupt(), 130)])
+def test_main_reports_a_failure_without_a_traceback(monkeypatch, places, backup_file, capsys, error, code):
+    assert _main(monkeypatch, places, backup_file, Recorder(places, fail_at=3, error=error)) == code
+
+    message = capsys.readouterr().err
+    assert message.startswith("failed: sudo systemctl reload caddy\n")
+    assert "Traceback" not in message
+
+
+@pytest.mark.parametrize("name", ["AIPORTAL_DB_FILE", "AIPORTAL_ANYTHING"])
+def test_a_shell_that_sets_the_programs_variables_is_refused(monkeypatch, places, backup_file, capsys, name):
+    monkeypatch.setenv(name, "/scratch/private-value")
+    run = Recorder(places)
+
+    assert _main(monkeypatch, places, backup_file, run) == 1
+
+    assert run.calls == []
+    message = capsys.readouterr().err
+    assert name in message and "private-value" not in message
+
+
+def test_root_is_refused(monkeypatch, places, backup_file, capsys):
+    monkeypatch.setattr(undo.os, "getuid", lambda: 0)
+    run = Recorder(places)
+
+    assert _main(monkeypatch, places, backup_file, run) == 1
+
+    assert run.calls == []
+    assert "root" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [[], ["-h"], ["--force"], ["one", "two"]])
+def test_anything_but_one_file_is_refused_with_the_usage(monkeypatch, capsys, argv):
+    monkeypatch.setattr(undo, "undo", None)  # it must not be reached
+
+    assert undo.main(argv) == 2
+    assert capsys.readouterr().err.startswith("usage: ")
+
+
+def test_the_script_finds_release_beside_it_in_isolated_mode(tmp_path):
+    # A copy, so that the run can leave no cache folder in the repository unnoticed.
+    for name in ("undo.py", "release.py"):
+        shutil.copy(_PUBLIC / name, tmp_path / name)
+
+    done = subprocess.run([sys.executable, "-I", str(tmp_path / "undo.py")], cwd="/", capture_output=True, text=True,
+                          check=False)
+
+    assert (done.returncode, done.stderr.split()[0]) == (2, "usage:")
+    assert _listing(tmp_path) == ["release.py", "undo.py"]
+
+
+def test_the_real_places_are_the_applications_own(monkeypatch, tmp_path):
+    settings_file = Path("~") / USER_SETTINGS_FILE.relative_to(Path.home())
+    monkeypatch.setenv("HOME", str(tmp_path))
+    empty = tmp_path / "empty.toml"  # or the settings of this machine would be read
+    empty.write_text("", encoding="utf-8")
+    defaults = load_settings({"AIPORTAL_SETTINGS_FILE": str(empty)})
+
+    places = undo.real_places()
+
+    assert defaults.db_file.is_relative_to(tmp_path)
+    assert places.old_db == defaults.db_file
+    assert places.owner_secret == defaults.cookie_secret_file
+    assert places.owner_settings == settings_file.expanduser()
+    assert places.newsroom == tmp_path / ".local" / "share" / "aiportal-runtime" / "newsroom"
+    assert places.caddyfile == Path("/etc/caddy/Caddyfile")
+    web = tomllib.loads((_PUBLIC / "settings-web.toml").read_text(encoding="utf-8"))
+    assert places.new_db == Path(web["AIPORTAL_DB_FILE"]) == Path("/var/lib/aiportal/aiportal.db")
+    assert places.web_secret == Path(web["AIPORTAL_COOKIE_SECRET_FILE"]) == Path("/var/lib/aiportal-web/cookie.secret")
+    assert places.owner == _account()
