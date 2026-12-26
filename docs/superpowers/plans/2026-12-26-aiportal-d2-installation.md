@@ -149,7 +149,7 @@ a+ /var/lib/aiportal - - - - default:user::rwx,default:user:@OWNER@:rwx,default:
   - `class StepFailed(Exception)`
   - `run(arguments: list[str]) -> str`: runs without a shell, returns standard output stripped, raises `StepFailed`
     naming the command and its exit code
-  - `wait_until_at_rest(run, sleep) -> None`: asks `systemctl --user show aiportal-newsroom.service -p ActiveState --value`
+  - `wait_until_at_rest(unit: str, run, sleep) -> None`: asks `systemctl --user show UNIT -p ActiveState --value`
     every 5 seconds until the answer is `inactive` or `failed`; raises `StepFailed` after 75 minutes
 - `release(commit: str, places: Places, run, sleep, fetch) -> None`, with
   `@dataclass(frozen=True) class Places: newsroom: Path; frontdesk: Path; units: Path; page: str`. The real values:
@@ -168,8 +168,9 @@ git -C N rev-parse --verify COMMIT^{commit}
 git -C F rev-parse --verify COMMIT^{commit}
 git -C N rev-parse HEAD
 git -C F rev-parse HEAD
-systemctl --user stop aiportal-newsroom.timer
+systemctl --user stop aiportal-newsroom.timer aiportal-backup.timer
 systemctl --user show aiportal-newsroom.service -p ActiveState --value
+systemctl --user show aiportal-backup.service -p ActiveState --value
 sudo systemctl stop aiportal-frontdesk.socket aiportal-frontdesk.service
 N/.venv/bin/aiportal db-backup
 git -C N checkout --quiet --detach C
@@ -179,7 +180,7 @@ uv sync --locked --python /usr/bin/python3.14 --project F
 N/.venv/bin/aiportal db-upgrade
 systemctl --user daemon-reload
 sudo systemctl start aiportal-frontdesk.socket aiportal-frontdesk.service
-systemctl --user start aiportal-newsroom.timer
+systemctl --user start aiportal-newsroom.timer aiportal-backup.timer
 git -C N rev-parse HEAD
 git -C F rev-parse HEAD
 ```
@@ -187,7 +188,8 @@ git -C F rev-parse HEAD
   Then `fetch(places.page)` must return status 200. Tests: the good run; a checkout with changes, or an unknown commit,
   stops before anything is stopped; for every command from the first `stop` on, a failure there means no later command
   runs, the exit code is 1, and the message holds the failed command, both former commits, the backup's path once one
-  was made, and the words `the newsroom timer is stopped`; commits that differ at the end fail; a page answering 502
+  was made, and the words `the newsroom and backup timers are stopped`;
+  the backup's path is what follows `backed up to ` in the command's output, and output without it fails the step; commits that differ at the end fail; a page answering 502
   fails; `wait_until_at_rest` waits through `activating`. After a good run, `/etc/systemd/system/aiportal-frontdesk.socket`
   and `.service` (a `Places` field, `units: Path`) are compared with the checkout's `ops/public/`: one that differs is named
   in a warning, since a release does not install units.
@@ -195,7 +197,8 @@ git -C F rev-parse HEAD
 - [ ] **Step 2: Run; expected: FAIL**
 - [ ] **Step 3: Implement.** The socket is stopped with the service: left open, the next reader would start the old
   code. The way back is printed as commands to type, never run by the script; it names the backup only as what to use if
-  the schema version changed, and says that a restored copy must be put into WAL mode and to mode 660.
+  the schema version changed, and says how: `cp` into the folder, not `mv` or `cp -p`, so that the copy takes the folder's
+  group, then mode 660, then `PRAGMA journal_mode = WAL`.
 - [ ] **Step 4: Run the gate; expected: PASS**
 - [ ] **Step 5: Commit** `Release script: both copies to one commit, or stop and say how to go back`
 
@@ -216,29 +219,36 @@ git -C F rev-parse HEAD
 `move_back`, on real SQLite files: the copy holds rows written to the new database after the cutover; it is in WAL mode
 and at mode 600; it passes `integrity_check`; companion files of the old name left behind are renamed with the suffix
 `.left-<UTC time>`, not deleted, and so is a file already standing at the old name; the new database is unchanged and
-still there; a missing new database raises `StepFailed` and creates nothing.
+still there; a missing new database raises `StepFailed` and creates nothing. The copy is made at mode 600 from its first
+byte, as `backup._copy` does, under a temporary name in the old folder; only when its integrity and the row count of every
+table equal the new database's are the old names moved away and the copy given its name. A copy that fails the check
+leaves the old folder as it was.
 
-`undo`, with a recording `run`: this order, and a failure stops everything after it:
+`undo` first checks that the new database opens and that the Caddyfile backup and the newsroom's checkout exist, and
+(`sudo test -f WEB_SECRET`) the cookie secret: if one is missing, nothing at all has been changed. Then, with a recording
+`run`, this order, and a failure stops everything after it:
 
 ```
 sudo -u caddy caddy validate --adapter caddyfile --config BACKUP
 sudo install -o root -g root -m 644 BACKUP CADDYFILE
 sudo systemctl reload caddy
-systemctl --user stop aiportal-newsroom.timer
+systemctl --user stop aiportal-newsroom.timer aiportal-backup.timer
 systemctl --user show aiportal-newsroom.service -p ActiveState --value
+systemctl --user show aiportal-backup.service -p ActiveState --value
 sudo systemctl disable --now aiportal-frontdesk.socket aiportal-frontdesk.service
 (move_back)
 sudo install -o OWNER -g OWNER -m 600 WEB_SECRET OWNER_SECRET
 (the owner's settings file is written, naming OLD_DB outright)
+systemctl --user daemon-reload
 systemctl --user enable --now N/ops/dev/aiportal-frontdesk.service
-systemctl --user start aiportal-newsroom.timer
+systemctl --user start aiportal-newsroom.timer aiportal-backup.timer
 ```
 
   `N` is the newsroom's checkout: the old unit is enabled by its path, because disabling a linked user unit removes the
   link too.
 
-  The settings file is written to a new file beside it and renamed over it, and `load_settings` reads the old place
-  from it.
+  The settings file is written to a new file beside it, the path quoted with `json.dumps`, read back with `tomllib`, and
+  renamed over the old one; `load_settings` reads the old place from it, also for a path with a space and a quote.
 
 - [ ] **Step 2: Run; expected: FAIL**
 - [ ] **Step 3: Implement**, standard library only. `python3 -I ops/public/undo.py CADDYFILE_BACKUP` prints the list of
@@ -280,7 +290,8 @@ index brought up to date. A failed check stops the plan.
   `uv sync --locked --python /usr/bin/python3.14 --project /opt/aiportal`.
 - [ ] `/etc/aiportal/settings.toml` and `frontdesk.toml` (root, 644); the tmpfiles rule with `@OWNER@` filled in, then
   `systemd-tmpfiles --create` on that file alone; the two system units copied, `daemon-reload`, not started.
-- [ ] Newsroom checkout moved to the same commit with the timer stopped and the service at rest; timer started again.
+- [ ] Newsroom checkout moved to the same commit with the timer stopped and the service at rest;
+  `systemctl --user daemon-reload`, `show aiportal-newsroom.service -p UMask` answers `0007`; timer started again.
 - [ ] Check: `aiportal-web` can read all of `/opt/aiportal` that it needs and write none of it.
 
 ### Stage B: proof on a copy
@@ -300,18 +311,22 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
 ### Stage C: the database moves
 
 - [ ] Timer stopped, newsroom at rest, the old front desk user unit stopped and disabled.
-- [ ] Backup to `/var/lib/aiportal/aiportal.db`, WAL mode, mode 660; integrity and the row count of every table equal
+- [ ] Backup made by the owner's account to `/var/lib/aiportal/aiportal.db` (owner: the owner; group `aiportal`, taken from
+  the folder), WAL mode, then mode 660; integrity and the row count of every table equal
   the original's; the original and its companions renamed with `.before-d2`.
-- [ ] `/var/lib/aiportal-web` made for `aiportal-web` at mode 700, the cookie secret installed in it at mode 600; the owner's `settings.toml` written.
+- [ ] `install -d -o aiportal-web -g aiportal -m 700 /var/lib/aiportal-web`; the cookie secret copied into it with
+  `install -o aiportal-web -g aiportal -m 600` (the original stays for the way back, renamed with `.before-d2`); the owner's `settings.toml` written.
 - [ ] Socket and service enabled and started; pages fetched over the socket as `caddy`; a connection as the owner is
   refused (G4).
 - [ ] `aiportal newsroom-status` reads the new place; timer started; one firing watched; the front desk still writes
-  after it. Backup unit and timer installed; one backup run by hand and checked (G8).
+  after it. Backup unit and timer linked, `systemctl --user daemon-reload`, `enable --now aiportal-backup.timer`; one
+  backup run by hand and checked (G8).
 
 ### Stage D: Caddy
 
-- [ ] The exact difference shown. A dated copy beside the Caddyfile; the new file checked with
-  `sudo -u caddy caddy validate`; the `aishelter` block compared byte for byte; installed; `systemctl reload caddy`.
+- [ ] The exact difference shown. The files under `/var/log/caddy` are `caddy`'s and writable by it. A dated copy beside the
+  Caddyfile, at mode 644; the new file, also at 644 where `caddy` can read it, checked with
+  `sudo -u caddy caddy validate --adapter caddyfile --config <file>`; the `aishelter` block compared byte for byte; installed; `systemctl reload caddy`.
 - [ ] `aishelter` answers over https and redirects from http, before and after (G9).
 - [ ] If any check of this stage fails: the dated copy back and a reload, at once, then the report.
 
