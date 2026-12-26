@@ -1,0 +1,95 @@
+# Caddy configuration: aiportal (kirgoussios.com) and Agent Commons (aishelter)
+{
+	log default {
+		# Lines of Caddy's own log can hold a reader's address: in the request, and in "error" when a
+		# reader leaves during a page. "msg" cannot be filtered, so this site's failures are left out.
+		exclude http.log.error.aiportal
+		format filter {
+			wrap json
+			request>remote_ip delete
+			request>client_ip delete
+			request>remote_port delete
+			request>headers delete
+			request>uri delete
+			error delete
+		}
+	}
+}
+
+https://kirgoussios.com {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+		}
+	}
+	# no access log: the name exists so that the log above can leave this site's errors out
+	log aiportal {
+		output discard
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	request_header -Incremental
+	reverse_proxy unix//run/aiportal/frontdesk.sock {
+		request_buffers 32k
+		header_up X-Aiportal-Client-Address {remote_host}
+		transport http {
+			keepalive 3s
+		}
+	}
+}
+
+https://www.kirgoussios.com {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+		}
+	}
+	log aiportal {
+		output discard
+	}
+	redir https://kirgoussios.com{uri} permanent
+}
+
+http://kirgoussios.com, http://www.kirgoussios.com {
+	log aiportal {
+		output discard
+	}
+	redir https://{host}{uri} permanent
+}
+
+:80 {
+	@hostname host aishelter.kirgoussios.com
+	redir @hostname https://{host}{uri} permanent
+
+	respond 404
+
+	log {
+		output file /var/log/caddy/access-http.log {
+			roll_size 20MiB
+			roll_keep 10
+		}
+		format json
+	}
+}
+
+https://aishelter.kirgoussios.com {
+	encode zstd gzip
+
+	@metrics path /metrics /metrics/*
+	respond @metrics 404
+
+	reverse_proxy 127.0.0.1:3010
+
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+		}
+	}
+
+	log {
+		output file /var/log/caddy/aishelter.log {
+			roll_size 20MiB
+			roll_keep 10
+		}
+		format json
+	}
+}

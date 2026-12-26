@@ -156,10 +156,11 @@ _UNITS = {
 
 
 # What is installed and read by another program; gunicorn's settings are Python, the README is for people.
-_TEMPLATES = [*_UNITS, "frontdesk.toml", "settings-web.toml", "settings-owner.toml", "Caddyfile.site"]
+_TEMPLATES = [*_UNITS, "frontdesk.toml", "settings-web.toml", "settings-owner.toml", "Caddyfile",
+              "aiportal.tmpfiles.conf"]
 
 
-def test_the_folder_holds_the_ten_files_and_nothing_else():
+def test_the_folder_holds_the_eleven_files_and_nothing_else():
     # A unit or a drop-in folder added here would be installed with the rest, and no other test reads it.
     found = {path.relative_to(_PUBLIC).as_posix() for path in _PUBLIC.rglob("*")
              if "__pycache__" not in path.parts}
@@ -204,8 +205,30 @@ def test_the_only_placeholder_is_the_owners():
         assert placeholders <= {"@OWNER@"}, path.name
 
 
-_SITE = [
+_CADDYFILE = [
+    "{",
+    "log default {",
+    "exclude http.log.error.aiportal",
+    "format filter {",
+    "wrap json",
+    "request>remote_ip delete",
+    "request>client_ip delete",
+    "request>remote_port delete",
+    "request>headers delete",
+    "request>uri delete",
+    "error delete",
+    "}",
+    "}",
+    "}",
     "https://kirgoussios.com {",
+    "tls {",
+    "issuer acme {",
+    "dir https://acme-v02.api.letsencrypt.org/directory",
+    "}",
+    "}",
+    "log aiportal {",
+    "output discard",
+    "}",
     'header Strict-Transport-Security "max-age=31536000"',
     "request_header -Incremental",
     "reverse_proxy unix//run/aiportal/frontdesk.sock {",
@@ -217,30 +240,124 @@ _SITE = [
     "}",
     "}",
     "https://www.kirgoussios.com {",
+    "tls {",
+    "issuer acme {",
+    "dir https://acme-v02.api.letsencrypt.org/directory",
+    "}",
+    "}",
+    "log aiportal {",
+    "output discard",
+    "}",
     "redir https://kirgoussios.com{uri} permanent",
     "}",
-    "http://kirgoussios.com {",
-    "redir https://kirgoussios.com{uri} permanent",
+    "http://kirgoussios.com, http://www.kirgoussios.com {",
+    "log aiportal {",
+    "output discard",
     "}",
-    "http://www.kirgoussios.com {",
-    "redir https://www.kirgoussios.com{uri} permanent",
+    "redir https://{host}{uri} permanent",
+    "}",
+    ":80 {",
+    "@hostname host aishelter.kirgoussios.com",
+    "redir @hostname https://{host}{uri} permanent",
+    "respond 404",
+    "log {",
+    "output file /var/log/caddy/access-http.log {",
+    "roll_size 20MiB",
+    "roll_keep 10",
+    "}",
+    "format json",
+    "}",
+    "}",
+    "https://aishelter.kirgoussios.com {",
+    "encode zstd gzip",
+    "@metrics path /metrics /metrics/*",
+    "respond @metrics 404",
+    "reverse_proxy 127.0.0.1:3010",
+    "tls {",
+    "issuer acme {",
+    "dir https://acme-v02.api.letsencrypt.org/directory",
+    "}",
+    "}",
+    "log {",
+    "output file /var/log/caddy/aishelter.log {",
+    "roll_size 20MiB",
+    "roll_keep 10",
+    "}",
+    "format json",
+    "}",
     "}",
 ]
 
 
 def _site_lines() -> list[str]:
-    """The site block's lines without their comments."""
-    stripped = (re.sub(r"(^|\s)#.*", "", line).strip() for line in _lines("Caddyfile.site"))
+    """The Caddyfile's lines without their comments."""
+    stripped = (re.sub(r"(^|\s)#.*", "", line).strip() for line in _lines("Caddyfile"))
     return [line for line in stripped if line]
 
 
-def test_the_site_block_holds_exactly_the_expected_lines():
-    assert _site_lines() == _SITE
+def test_the_caddyfile_holds_exactly_the_expected_lines():
+    assert _site_lines() == _CADDYFILE
 
 
-def test_the_site_block_names_the_units_socket_and_the_front_desks_header():
+def test_the_caddyfile_names_the_units_socket_and_the_front_desks_header():
     socket = dict(line.split("=", 1) for line in _unit_lines("aiportal-frontdesk.socket") if "=" in line)
     header = _toml(_PUBLIC / "frontdesk.toml")["client_address_header"]
 
     assert f"reverse_proxy unix/{socket['ListenStream']} {{" in _site_lines()
     assert f"header_up {header} {{remote_host}}" in _site_lines()
+
+
+def _caddy_blocks() -> list[tuple[str, list[str]]]:
+    """Each top-level block of the Caddyfile: its head, and the lines inside it."""
+    blocks, depth = [], 0
+    for line in _site_lines():
+        if line == "}":
+            depth -= 1
+            if depth:
+                blocks[-1][1].append(line)
+            continue
+        if depth:
+            blocks[-1][1].append(line)
+        else:
+            blocks.append((line.removesuffix("{").strip(), []))
+        if line.endswith("{"):  # braces inside a line are placeholders such as {uri}
+            depth += 1
+    assert depth == 0
+    return blocks
+
+
+def test_no_block_of_this_site_writes_an_access_log():
+    names = {"kirgoussios.com", "www.kirgoussios.com"}
+    ours = [(head, body) for head, body in _caddy_blocks()
+            if names & {host.strip().split("://")[-1] for host in head.split(",")}]
+
+    # Named, so that a block this test no longer finds is not passed over.
+    assert [head for head, _ in ours] == [
+        "https://kirgoussios.com",
+        "https://www.kirgoussios.com",
+        "http://kirgoussios.com, http://www.kirgoussios.com",
+    ]
+    for head, body in ours:
+        logs = [at for at, line in enumerate(body) if line.split()[0] == "log"]
+        assert [body[at:at + 3] for at in logs] == [["log aiportal {", "output discard", "}"]], head
+
+
+def test_the_shared_folders_rules_are_exactly_the_expected_two():
+    assert _unit_lines("aiportal.tmpfiles.conf") == [
+        "d /var/lib/aiportal 2770 @OWNER@ aiportal -",
+        ("a+ /var/lib/aiportal - - - - "
+         "default:user::rwx,default:user:@OWNER@:rwx,default:group::rwx,default:mask::rwx,default:other::---"),
+    ]
+
+
+def test_the_newsrooms_unit_leaves_new_files_to_the_group():
+    path = _ROOT / "ops" / "dev" / "aiportal-newsroom.service"
+    section, found = None, []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+        elif line.startswith("UMask"):
+            found.append((section, line))
+
+    assert found == [("[Service]", "UMask=0007")]
