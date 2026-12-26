@@ -5,18 +5,18 @@ from datetime import timedelta
 from email.utils import format_datetime
 
 import pytest
-from frontdesk_data import QUESTIONS, T0, add_interview, add_matchup
-from test_frontdesk_matchup import (
+from frontdesk_app import (
     BANNER,
     NOT_FOUND,
-    app,
+    SITE,
     browser,
-    clock,
-    db,
+    feed,
+    items,
+    page,
     remove_database,
     text_of,
 )
-from test_frontdesk_pages import SITE, feed, items, page
+from frontdesk_data import QUESTIONS, T0, add_interview, add_matchup
 
 
 def test_the_list_with_nothing_published(app, db):

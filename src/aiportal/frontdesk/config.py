@@ -74,8 +74,16 @@ def _is_origin(url: object) -> bool:
     try:
         # A browser rewrites an address to one spelling; a name ending in a number is an IPv4 address.
         if host.startswith("["):
-            return ipaddress.IPv6Address(host[1:-1]).compressed == host[1:-1]
-        if host.rstrip(".").rsplit(".", 1)[-1].isdigit():
+            address = ipaddress.IPv6Address(host[1:-1])
+            if address.ipv4_mapped is None:
+                return address.compressed == host[1:-1]
+            # A browser writes the IPv4 part in hex; `compressed` may write it dotted.
+            high, low = divmod(int(address.ipv4_mapped), 0x10000)
+            return host[1:-1] == f"::ffff:{high:x}:{low:x}"
+        last = host.rstrip(".").rsplit(".", 1)[-1]
+        if re.fullmatch(r"0x[0-9a-f]*", last):
+            return False  # a number in hex to a browser, which rewrites the host as an IPv4 address
+        if last.isdigit():
             return str(ipaddress.IPv4Address(host)) == host
     except ValueError:
         return False

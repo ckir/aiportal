@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 from contextlib import closing
 from datetime import timedelta
@@ -50,7 +51,7 @@ def at_once(tmp_path, readers):
             with closing(open_db_frontdesk(tmp_path / "a.db")) as connection:
                 barrier.wait()
                 outcomes.append(vote(connection, matchup, reader, entry, "one-range"))
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001 - a thread's failure is asserted below
             raised.append(error)
 
     threads = [threading.Thread(target=react, args=(reader,)) for reader in readers]
@@ -91,6 +92,35 @@ def test_a_vote_at_the_closing_instant_is_refused(db):
     m = add_matchup(db); e = entry_ids(db, m); closes = T0 + timedelta(hours=24)
     assert vote(db, m, "r1", e["alpha-1"], "a", now=closes) == "closed"
     assert vote(db, m, "r1", e["alpha-1"], "a", now=closes - timedelta(microseconds=1)) == "counted"
+
+
+def test_a_matchup_is_closed_from_its_closing_instant(db):
+    view = load_matchup(db, add_matchup(db), None)
+    closes = view.voting_closes_at
+    assert not view.closed(closes - timedelta(microseconds=1))
+    assert view.closed(closes) and view.closed(closes + timedelta(microseconds=1))
+
+
+@pytest.mark.parametrize("state", ["open", "returned"])
+def test_a_vote_on_an_unpublished_matchup_is_not_saved_even_before_a_closing_time(db, state):
+    m = add_matchup(db, state=state)
+    # The newsroom writes no closing time here; the statement must not rest on that.
+    db.execute("UPDATE matchup SET voting_closes_at = ? WHERE id = ?", (to_db(T0 + timedelta(hours=24)), m))
+    assert vote(db, m, "r1", entry_ids(db, m)["alpha-1"], "range-a") == "unknown"
+    assert reactions(db) == []
+
+
+def test_a_reader_who_reacted_is_told_so_after_closing_too(db):
+    m = add_matchup(db); e = entry_ids(db, m)
+    assert vote(db, m, "r1", e["alpha-1"], "range-a") == "counted"
+    assert vote(db, m, "r1", e["beta-2"], "range-b", now=T0 + timedelta(hours=24)) == "already"
+
+
+def test_a_database_error_that_is_no_integrity_error_reaches_the_caller(db):
+    m = add_matchup(db); e = entry_ids(db, m)
+    db.execute("PRAGMA query_only = ON")
+    with pytest.raises(sqlite3.OperationalError):
+        vote(db, m, "r1", e["alpha-1"], "range-a")
 
 
 def test_unknown_or_unpublished_matchup(db):
@@ -162,6 +192,26 @@ def test_list_matchups_is_newest_first_and_leaves_out_unpublished(db):
     assert all(x.reaction is None for x in listed)
     assert [entry.text for x in listed for entry in x.entries] == [""] * 6
     assert {x.editor_id: x.votes for x in listed[1].entries} == {"alpha-1": 3, "beta-2": 1, "gamma-3": 0}
+
+
+def test_list_matchups_asks_for_no_entry_s_text(db):
+    add_matchup(db)
+
+    def refuse_entry_text(action, table, column, *_):
+        refused = action == sqlite3.SQLITE_READ and (table, column) == ("entry", "text")
+        return sqlite3.SQLITE_DENY if refused else sqlite3.SQLITE_OK
+
+    db.set_authorizer(refuse_entry_text)
+    assert len(list_matchups(db)) == 1
+
+
+def test_list_matchups_reads_no_entry_of_an_unpublished_matchup(db):
+    m = add_matchup(db)
+    unpublished = add_matchup(db, state="open")
+    # An entry that cannot be decoded: reading its row at all raises.
+    db.execute("UPDATE entry SET editor_id = CAST(x'ff' AS TEXT) WHERE matchup_id = ? AND editor_id = 'alpha-1'",
+               (unpublished,))
+    assert [x.id for x in list_matchups(db)] == [m]
 
 
 def test_closed_entries_of_one_model(db):

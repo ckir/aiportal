@@ -3,21 +3,18 @@
 from dataclasses import replace
 
 import pytest
-from frontdesk_data import add_matchup
-from test_frontdesk_matchup import (
+from frontdesk_app import (
     ADDRESS,
     CONFIG,
     SECRET,
     UNAVAILABLE,
-    app,
     browser,
-    clock,
-    db,
     form,
     react,
     reactions,
     text_of,
 )
+from frontdesk_data import add_matchup
 
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.identity import range_digest

@@ -1,13 +1,16 @@
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from frontdesk_app import APPS, CONFIG, SECRET, Clock
 
+from aiportal.db import open_db
+from aiportal.frontdesk.app import create_app
 from aiportal.gateway import GatewayClient
-from aiportal.roster import load_roster
+from aiportal.roster import Editor, Roster, load_roster
 from aiportal.settings import load_settings
 from aiportal.testing.standin import StandInGateway
-
 
 # Frozen copies of the three shipped files, so that their owner may edit those freely.
 _DATA = Path(__file__).parent / "data"
@@ -59,3 +62,32 @@ def client(g, tmp_path):
         clock=lambda: datetime(2026, 12, 23, 12, 0, tzinfo=UTC),
     ) as gateway_client:
         yield gateway_client
+
+
+@pytest.fixture
+def db(tmp_path):
+    with closing(open_db(tmp_path / "a.db")) as connection:
+        yield connection
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def app(db, tmp_path, clock, roster, monkeypatch):
+    added = tuple(
+        Editor(editor_id, name, name.split()[0], "A maker", ())
+        for editor_id, name in (("alpha-1", "Alpha One"), ("beta-2", "Beta Two"), ("gamma-3", "Gamma Three"))
+    )
+    application = create_app(
+        db_file=tmp_path / "a.db",
+        config=CONFIG,
+        roster=Roster(roster.editors + added),
+        secret=SECRET,
+        clock=clock,
+        shuffle=list.reverse,
+    )
+    monkeypatch.setitem(APPS, "app", application)
+    return application

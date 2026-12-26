@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from aiportal.frontdesk.config import FrontDeskConfig, load_frontdesk_config
+from aiportal.frontdesk.config import load_frontdesk_config
 from aiportal.newsroom_config import ConfigError
 from aiportal.settings import load_settings
 
@@ -21,18 +21,6 @@ client_address_header = ""
 """
 KEYS = tuple(line.split(" = ")[0] for line in GOOD.splitlines())
 COUNTS = ("port", "min_votes_per_matchup", "min_matchups_for_rating", "reactions_per_minute", "form_token_hours")
-SHIPPED = FrontDeskConfig(
-    host="127.0.0.1",
-    port=31420,
-    site_url="http://127.0.0.1:31420",
-    min_votes_per_matchup=5,
-    min_matchups_for_rating=3,
-    rating_prior=1.0,
-    reactions_per_minute=10,
-    form_token_hours=12,
-    cookie_secure=False,
-    client_address_header="",
-)
 
 
 def _set(key, value):
@@ -59,7 +47,8 @@ def _assert_refused(tmp_path, key, value, problem):
 
 
 def test_the_shipped_file_loads():
-    assert load_frontdesk_config(load_settings({}).frontdesk_file) == SHIPPED
+    # Its owner may change the rest; the host is what keeps the server on this machine.
+    assert load_frontdesk_config(load_settings({}).frontdesk_file).host == "127.0.0.1"
 
 
 @pytest.mark.parametrize("key", KEYS)
@@ -138,6 +127,11 @@ def test_a_cookie_secure_that_is_not_a_bool_is_refused(tmp_path, value):
         '"http://exa mple.org"',
         '"http://bücher.example"',
         '"http://127.1"',
+        '"http://[::ffff:1.2.3.4]"',
+        '"http://0x7f000001"',
+        '"http://0x7f000001."',
+        '"http://0x"',
+        '"http://example.0x1f"',
         '"http://[0:0:0:0:0:0:0:1]"',
         '"http://[nonsense]"',
         '""',
@@ -161,6 +155,9 @@ def test_a_bad_site_url_is_refused(tmp_path, value):
         "http://example.org:443",
         "https://example.org:80",
         "http://[::1]:31420",
+        "http://[::ffff:102:304]",
+        "http://0xg",
+        "http://0x1.example",
     ],
 )
 def test_an_origin_is_accepted_as_site_url(tmp_path, url):

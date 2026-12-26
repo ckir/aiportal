@@ -13,7 +13,13 @@ import pytest
 from itsdangerous import URLSafeSerializer
 
 from aiportal.db import to_db
-from aiportal.frontdesk.identity import FormToken, Signer, load_or_create_secret, new_reader_id, range_digest
+from aiportal.frontdesk.identity import (
+    FormToken,
+    Signer,
+    load_or_create_secret,
+    new_reader_id,
+    range_digest,
+)
 from aiportal.settings import SettingsError
 
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
@@ -28,7 +34,10 @@ TOKEN = FormToken(matchup_id=7, order=(12, 10, 11), digest="d" * 64, reader="b" 
 ENTRIES = (10, 11, 12)  # the matchup's entry ids, as the caller reads them
 
 
-def tag(entry_id, secret=b"secret-one", matchup=7, reader="b" * 32, issued=to_db(NOW)):
+ISSUED = to_db(NOW)
+
+
+def tag(entry_id, secret=b"secret-one", matchup=7, reader="b" * 32, issued=ISSUED):
     message = f"order:{matchup}:{reader}:{issued}:{entry_id}".encode()
     return hmac.new(secret, message, "sha256").hexdigest()[:16]
 

@@ -824,6 +824,7 @@ def test_a_returned_matchup_has_no_salt(newsroom, g):
     past_deadline(newsroom)
     assert run_once(newsroom)["matchup"] == "returned"
     assert matchup(newsroom)["range_salt"] is None
+    assert matchup(newsroom)["range_v4_bits"] is None
 
 
 def test_entries_are_never_added_after_publication(newsroom, g):

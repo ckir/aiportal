@@ -1,24 +1,27 @@
+import html
 import re
 import xml.etree.ElementTree as ET
 from datetime import timedelta
 from email.utils import format_datetime
+from pathlib import Path
 
 import pytest
-from frontdesk_data import T0, add_interview, add_matchup, add_votes
-from test_frontdesk_matchup import (
+from frontdesk_app import (
     BANNER,
     CONFIG,
     COOKIE,
     NOT_FOUND,
     SECRET,
-    app,
+    SITE,
     browser,
-    clock,
-    db,
+    feed,
+    items,
+    page,
     remove_database,
     text_of,
     view_and_react,
 )
+from frontdesk_data import T0, add_interview, add_matchup, add_votes
 
 from aiportal.db import to_db, transaction
 from aiportal.frontdesk.identity import Signer
@@ -27,33 +30,15 @@ LATER = T0 + timedelta(hours=25)
 TWO_DAYS_AGO = T0 - timedelta(days=2)
 NAMES = ("Alpha One", "Beta Two", "Gamma Three")
 PAGES = ("/", "/arena", "/models", "/models/alpha-1", "/about")
-SITE = "http://127.0.0.1:31420"
-
-
-def page(path, client=None):
-    response = (client or browser()).get(path)
-    assert response.status_code == 200
-    return text_of(response)
 
 
 def rows(text):
     """The cells of each row of the page's table, tags removed."""
     return [
-        [re.sub(r"<[^>]+>", "", cell).strip() for cell in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
-        for row in re.findall(r"<tr>(.*?)</tr>", text, re.S)
+        [re.sub(r"<[^>]+>", "", cell).strip() for cell in re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)]
+        for row in re.findall(r"<tr>(.*?)</tr>", text, re.DOTALL)
         if "<td" in row
     ]
-
-
-def feed():
-    response = browser().get("/feed.xml")
-    assert response.status_code == 200
-    assert response.headers["Content-Type"] == "application/rss+xml; charset=utf-8"
-    return ET.fromstring(response.data).find("channel")
-
-
-def items():
-    return {item.findtext("guid"): item for item in feed().findall("item")}
 
 
 def test_home_with_nothing_published(app):
@@ -116,6 +101,7 @@ def test_the_pages_turn_at_the_closing_instant(app, db, clock):
     assert "· open</span>" in page("/arena")
     assert "No matchup has closed yet." in page("/models")
     assert list(items()) == [f"{SITE}/matchup/{m}#open"]
+    assert "Which one?" not in page("/models/alpha-1")
 
     clock.now = closes
     before, after = page("/").split("Recent results")
@@ -123,6 +109,7 @@ def test_the_pages_turn_at_the_closing_instant(app, db, clock):
     assert "Alpha One, Beta Two, Gamma Three" in after
     assert "· closed</span>" in page("/arena")
     assert list(items()) == [f"{SITE}/matchup/{m}#results", f"{SITE}/matchup/{m}#open"]
+    assert "Which one?" in page("/models/alpha-1")
 
 
 def test_models_before_any_matchup_closes(app, db):
@@ -211,6 +198,20 @@ def test_about_states_the_rules(app):
                      f"at least {CONFIG.min_matchups_for_rating} such matchups",
                      "To report a problem, write to the site&#39;s operator."):
         assert expected in text
+
+
+def text_lines(page_text):
+    """The text of the page's own part, tags removed: one paragraph or heading per line."""
+    main = re.search(r"<main>(.*)</main>", page_text, re.DOTALL).group(1)
+    ended = re.sub(r"</(h[1-6]|p)>", "\n", " ".join(main.split()))
+    lines = (" ".join(html.unescape(re.sub(r"<[^>]+>", "", line)).split()) for line in ended.split("\n"))
+    return "".join(f"{line}\n" for line in lines if line)
+
+
+def test_about_is_the_approved_text(app):
+    # The owner approved the whole page: any change of it is a change of this file.
+    approved = (Path(__file__).parent / "data" / "about.txt").read_text(encoding="utf-8")
+    assert text_lines(page("/about")) == approved
 
 
 def test_about_says_what_is_kept_about_a_voter(app):

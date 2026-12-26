@@ -158,7 +158,7 @@ def _paragraphs(text: str) -> list[str]:
 
 def _visible(view: MatchupView, now: datetime) -> tuple[bool, bool]:
     """(authors shown, shares shown): the reveal rule."""
-    closed = now >= view.voting_closes_at
+    closed = view.closed(now)
     return closed or view.reaction is not None, closed
 
 
@@ -167,7 +167,7 @@ def _in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], N
     if view.reaction is not None:
         return [entries[entry_id] for entry_id in view.reaction.order]
     order = list(entries)
-    if now < view.voting_closes_at:
+    if not view.closed(now):
         shuffle(order)
     return [entries[entry_id] for entry_id in order]
 
@@ -461,7 +461,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if view is None:
             abort(404)
         entries = _in_order(view, now, shuffle)
-        open_to_reader = now < view.voting_closes_at and view.reaction is None
+        open_to_reader = not view.closed(now) and view.reaction is None
         token = None
         if open_to_reader:
             digest = range_digest(_address(), view.range_salt, view.range_v4_bits)

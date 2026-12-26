@@ -41,7 +41,7 @@ class SilentRequestHandler(WSGIRequestHandler):
     def handle(self) -> None:
         try:
             super().handle()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - the server must not print it
             # Not let through: the server would print it under the reader's address. No traceback and
             # no text, for either may quote what the reader sent.
             logging.getLogger("aiportal.frontdesk").error(

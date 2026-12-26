@@ -59,6 +59,10 @@ class MatchupView:
     entries: tuple[EntryView, ...]  # by entry id
     reaction: ReactionView | None  # this reader's, when a reader id was given
 
+    def closed(self, now: datetime) -> bool:
+        """The closing instant itself is closed, as in the SQL."""
+        return now >= self.voting_closes_at
+
 
 def record_reaction(db: sqlite3.Connection, *, matchup_id: int, reader_id: str, kind: Literal["vote", "skip"],
                     entry_id: int | None, range_digest: str, entry_order: tuple[int, ...],
@@ -115,7 +119,8 @@ def list_matchups(db: sqlite3.Connection) -> list[MatchupView]:
     ).fetchall()
     entries = defaultdict(list)
     for row in db.execute(
-        f"SELECT matchup_id, id, editor_id, family, {_ENTRY_VOTES} AS votes FROM entry ORDER BY id"
+        f"SELECT matchup_id, id, editor_id, family, {_ENTRY_VOTES} AS votes FROM entry"
+        " WHERE matchup_id IN (SELECT id FROM matchup WHERE state = 'published') ORDER BY id"
     ):
         entries[row["matchup_id"]].append(
             EntryView(row["id"], row["editor_id"], row["family"], "", row["votes"])

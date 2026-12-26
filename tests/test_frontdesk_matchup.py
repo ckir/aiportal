@@ -7,120 +7,36 @@ import sqlite3
 import threading
 import zlib
 from collections import OrderedDict
-from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from flask import render_template
+from frontdesk_app import (
+    ADDRESS,
+    BANNER,
+    CONFIG,
+    COOKIE,
+    NOT_FOUND,
+    NOT_SAVED,
+    OUT_OF_DATE,
+    SECRET,
+    UNAVAILABLE,
+    Clock,
+    browser,
+    form,
+    react,
+    reactions,
+    remove_database,
+    text_of,
+    view_and_react,
+)
 from frontdesk_data import T0, add_matchup, add_votes, entry_ids
 from test_db import stored_text_not_utf_8
 
-from aiportal.db import open_db
 from aiportal.frontdesk.app import RateLimiter, create_app
-from aiportal.frontdesk.config import FrontDeskConfig
 from aiportal.frontdesk.identity import FormToken, Signer, range_digest
-from aiportal.roster import Editor, Roster
-
-SECRET = "test-secret"
-COOKIE = "aiportal_reader"
-ADDRESS = "203.0.113.7"
-OUT_OF_DATE = "This page is out of date. Reload it and try again."
-UNAVAILABLE = "Voting is unavailable on your connection."
-NOT_SAVED = "Your vote could not be saved. Please try again later."
-NOT_FOUND = "There is no such page."
-BANNER = "Everything on this site is written by AI models."
-CONFIG = FrontDeskConfig(
-    host="127.0.0.1",
-    port=31420,
-    site_url="http://127.0.0.1:31420",
-    min_votes_per_matchup=5,
-    min_matchups_for_rating=3,
-    rating_prior=1.0,
-    reactions_per_minute=10,
-    form_token_hours=12,
-    cookie_secure=False,
-    client_address_header="",
-)
-
-
-class Clock:
-    def __init__(self):
-        self.now = T0 + timedelta(hours=1)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, **delta):
-        self.now += timedelta(**delta)
-
-
-@pytest.fixture
-def db(tmp_path):
-    with closing(open_db(tmp_path / "a.db")) as connection:
-        yield connection
-
-
-@pytest.fixture
-def clock():
-    return Clock()
-
-
-_APPS = {}  # the current test's application, for `browser`
-
-
-@pytest.fixture
-def app(db, tmp_path, clock, roster, monkeypatch):
-    added = tuple(
-        Editor(editor_id, name, name.split()[0], "A maker", ())
-        for editor_id, name in (("alpha-1", "Alpha One"), ("beta-2", "Beta Two"), ("gamma-3", "Gamma Three"))
-    )
-    application = create_app(
-        db_file=tmp_path / "a.db",
-        config=CONFIG,
-        roster=Roster(roster.editors + added),
-        secret=SECRET,
-        clock=clock,
-        shuffle=list.reverse,
-    )
-    monkeypatch.setitem(_APPS, "app", application)
-    return application
-
-
-def browser(address=ADDRESS):
-    client = _APPS["app"].test_client()
-    client.environ_base["REMOTE_ADDR"] = address
-    return client
-
-
-def remove_database(db):
-    Path(db.execute("PRAGMA database_list").fetchone()["file"]).unlink()
-
-
-def text_of(response):
-    return response.get_data(as_text=True)
-
-
-def form(page):
-    """The token and the positions of the page's voting form."""
-    text = text_of(page)
-    token = re.search(r'name="token" value="([^"]+)"', text).group(1)
-    positions = re.findall(r'name="choice" value="([0-9]+)"', text)
-    return token, positions
-
-
-def react(client, matchup, token, choice, **kwargs):
-    return client.post(f"/matchup/{matchup}/react", data={"token": token, "choice": choice}, **kwargs)
-
-
-def view_and_react(client, matchup, choice="1", **kwargs):
-    token, _ = form(client.get(f"/matchup/{matchup}"))
-    return react(client, matchup, token, choice, **kwargs)
-
-
-def reactions(db):
-    return db.execute("SELECT * FROM reaction ORDER BY id").fetchall()
 
 
 def flip(text):
@@ -275,7 +191,7 @@ def test_votes_arriving_together_through_the_route_give_one_counted_vote(app, db
         try:
             barrier.wait()
             responses[index] = react(reader, m, token, "1")
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001 - a thread's failure is asserted below
             raised.append(error)
 
     threads = [threading.Thread(target=send, args=(i, *pair)) for i, pair in enumerate(forms)]

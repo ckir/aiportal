@@ -74,7 +74,7 @@ def build(matchups: Sequence[MatchupView], *, config: FrontDeskConfig, roster: R
     for view in matchups[:_MATCHUPS]:
         link = f"{config.site_url}/matchup/{view.id}"
         items.append((link, "open", f"New matchup: {view.prompt_text}", view.published_at, _INVITATION))
-        if now >= view.voting_closes_at:
+        if view.closed(now):
             items.append((link, "results", f"Results: {view.prompt_text}", view.voting_closes_at,
                           _results(view, config, roster, stored)))
     for line in interviews[:INTERVIEWS]:
