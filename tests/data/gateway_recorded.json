@@ -1,0 +1,14 @@
+{
+  "about": "What the real gateway sent on 2026-12-26: every key as it came, every value replaced by one of its type. A refusal (429) could not be had that day.",
+  "model_ready": {"id": "m", "object": "model", "created": 1, "owned_by": "o", "name": "M", "context_window": 1000, "context_length": 1000, "available": true, "unavailable_reason": null, "execution_status": "ready", "supported_parameters": ["max_tokens"]},
+  "model_alias": {"id": "auto", "object": "model", "created": 1, "owned_by": "o", "name": "Auto", "context_window": 1000, "context_length": 1000, "max_context_window": 1000, "available": true, "unavailable_reason": null},
+  "model_without_key": {"id": "n", "object": "model", "created": 1, "owned_by": "o", "name": "N", "context_window": null, "context_length": null, "available": false, "unavailable_reason": "r", "execution_status": "needsKey", "supported_parameters": ["max_tokens"]},
+  "answer_headers": {"Content-Type": "application/json; charset=utf-8", "X-Routed-Via": "groq/openai/gpt-oss-120b"},
+  "answer": {
+    "execution_id": "e", "id": "i", "object": "chat.completion", "created": 1, "model": "m",
+    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ready", "reasoning": "thinking"}, "logprobs": null, "finish_reason": "stop"}],
+    "usage": {"queue_time": 0.1, "prompt_tokens": 10, "prompt_time": 0.1, "completion_tokens": 5, "completion_time": 0.1, "total_tokens": 15, "total_time": 0.2, "completion_tokens_details": {"reasoning_tokens": 3}},
+    "usage_breakdown": null, "system_fingerprint": "f", "x_groq": {"id": "x", "seed": 1}, "service_tier": "t",
+    "_routed_via": {"platform": "groq", "model": "openai/gpt-oss-120b"}
+  }
+}

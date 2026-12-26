@@ -11,10 +11,11 @@ Small things found while doing other work. Each stays here until fixed or ruled 
   `uv run pytest --collect-only -q` as "No tests collected" when tests are collected; the filter
   hides most `grep -n` matches. Use `rtk bypass` for collect-only and grep whenever a count
   matters. Report upstream to rtk.
-- [ ] No test ties the stand-in gateway (`src/aiportal/testing/standin.py`) to what the real gateway
+- [x] No test ties the stand-in gateway (`src/aiportal/testing/standin.py`) to what the real gateway
   sends. If the real shapes change (the 429 body, `X-Routed-Via`, `/v1/models`), every test stays
   green. Keep a few real responses, with the key and any text removed, and test the stand-in
   against them. Raised by the S0 test audit, 2026-12-24; decide in plan N1.
+  Done 2026-12-26 (`tests/test_standin.py`) for the model list and an answer; a real 429 body is still to be recorded.
 - [x] Untested, rated minor by the S0 test audit (2026-12-24): `GatewayClient._retry_at` ignoring a
   retry time too large to be a date (`src/aiportal/gateway.py`); `_read_line` dropping a poll log
   line whose `on_duty` is not a list of strings (`src/aiportal/poll.py`).
@@ -39,9 +40,11 @@ Gateway client and commands
 - [x] `test_client_ignores_proxy_environment` reads the private `client._http.trust_env`.
 - [ ] No test covers `main` exiting 1 on `RosterError` or `GatewayUnreachable`.
 - [ ] No test covers `_gateway_version`, or that `models`, `poll-once` and `poll-report` output is free of the key.
-- [ ] `_send` does not enforce the overall time limit while waiting for headers; the worst case (about twice the limit) is unmeasured.
+- [x] `_send` does not enforce the overall time limit while waiting for headers; the worst case (about twice the limit) is unmeasured.
+  Closed 2026-12-26, accepted: it can only make one call last about twice its limit, and the edition's deadline is hours.
 - [x] No test covers the time-limit check made after the body is read in `_send`.
-- [ ] `_send` replaces `response.stream`, which leans on httpx behaviour; `pyproject.toml` does not pin httpx (the lock file does).
+- [x] `_send` replaces `response.stream`, which leans on httpx behaviour; `pyproject.toml` does not pin httpx (the lock file does).
+  Done 2026-12-26: `pyproject.toml` allows only httpx 0.29.
 
 Page fetcher
 - [ ] Name resolution in `_connect` is not bounded by the fetch's time limit.
@@ -49,7 +52,8 @@ Page fetcher
 - [ ] A space or non-ASCII character in a path makes the fetch fail as `network` (the path is not percent-encoded).
 - [ ] No test completes a successful HTTPS fetch.
 - [ ] `extract_text` merges the text of following elements into an unclosed `<p>`.*
-- [ ] `extract_text` keeps paragraph text only; headings and lists are dropped. Decide in plan N2.
+- [x] `extract_text` keeps paragraph text only; headings and lists are dropped. Decide in plan N2.
+  Closed 2026-12-26, accepted: part of plan N2, which is parked.
 
 Trial and poll. The six ticked points about the trial are closed without a change (owner, 2026-12-26): the trial is over.
 - [x] The trial summary's "caught" counts include any unsupported verdict, whether or not it cites the planted sentence.
@@ -58,7 +62,8 @@ Trial and poll. The six ticked points about the trial are closed without a chang
 - [x] `src/aiportal/trial.py` mixes running the trial and rendering its report.
 - [x] `_Article.attempt` is typed `Attempt` but a re-check sets it to `None`.
 - [x] The trial record writes the same value under `routed_via` and `routed_via_raw` (`_attempt_fields`).*
-- [ ] `poll_once` has no minimum interval, so a suspend and resume can give two ticks under 30 minutes apart.
+- [x] `poll_once` has no minimum interval, so a suspend and resume can give two ticks under 30 minutes apart.
+  Closed 2026-12-26, accepted: the poll ends on 2026-12-30.
 
 ## From building plan N1 (the newsroom for prompt matchups), 2026-12-24
 
@@ -71,8 +76,9 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   `src/aiportal/roster.py` rejects only the empty string).
 - [ ] An editor-in-chief call that crosses local midnight dates the edition the next day
   (`start_edition` reads the day after the call; `run_once` checks it before).
-- [ ] `complete()` failing to open its call log after the attempt row is committed leaves one
+- [x] `complete()` failing to open its call log after the attempt row is committed leaves one
   counted call and an attempt the next firing closes as interrupted.
+  Closed 2026-12-26, accepted: rare, nothing is lost but one counted call.
 - [ ] `tests/test_db.py::test_second_note_of_a_kind_on_a_day_updates_the_first` runs its own copy
   of an older upsert; the real writer is tested in `tests/test_newsroom.py`.
 - [ ] `main` turns every `sqlite3.DatabaseError` from the newsroom commands into one line, so a
@@ -81,10 +87,12 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   printing "not asked".
 - [ ] The fixture's consistency checks in `tests/test_newsroom.py` are themselves tested for one
   of six checks.
-- [ ] The naming check: all-capitals `GEMMA` and `MISTRAL` are not matched (they are ordinary
+- [x] The naming check: all-capitals `GEMMA` and `MISTRAL` are not matched (they are ordinary
   words, matched only as `Gemma` and `Mistral`); `LLAMA` and `META` were added, these were not.
-- [ ] The naming check: superscripts straight after a name, a name directly after CJK text, and
+  Done 2026-12-26 in `config/roster.toml`.
+- [x] The naming check: superscripts straight after a name, a name directly after CJK text, and
   deliberately odd spellings are not caught (accepted limits, plan N1 "Known limits").
+  Closed 2026-12-26, accepted: the limits plan N1 states.
 - [ ] A warning on how many models can write was deferred (owner, 2026-12-24): feed it from the
   availability poll's records once the roster is re-picked. The poll's timer stops itself on
   2026-12-30T04:00Z and its frozen checkout knows the old roster; both must change first.
@@ -121,9 +129,11 @@ Small behaviour gaps:
 - [ ] `list_matchups` counts votes for unpublished matchups and discards them; `load_matchup`
   reads counts and the reader's reaction in separate statements.
 - [ ] `site_url` misjudges contrived IP spellings (`http://[::ffff:1.2.3.4]`, `http://0x7f000001`).
-- [ ] `fit` depends on the order of its input by about a millionth of a rating point, and its
+- [x] `fit` depends on the order of its input by about a millionth of a rating point, and its
   stated bound at a million votes on one pair has less than a factor of two to spare.
-- [ ] `vote_range_v4_bits` below 1 gets the generic wording, not "between 8 and 32".
+  Closed 2026-12-26, accepted: far below what a reader can see.
+- [x] `vote_range_v4_bits` below 1 gets the generic wording, not "between 8 and 32".
+  Closed 2026-12-26, accepted: it is refused either way.
 
 Tests that could be tighter:
 
@@ -133,12 +143,14 @@ Tests that could be tighter:
 - [ ] The closing-instant page test does not fetch `/models/<id>`; the returned-matchup test does
   not assert `range_v4_bits IS NULL`.
 - [ ] `test_the_shipped_file_loads` pins all nine shipped front desk values.
-- [ ] The matchup tests share a module-level `_APPS` dictionary.
+- [x] The matchup tests share a module-level `_APPS` dictionary.
+  Closed 2026-12-26, accepted: `monkeypatch` puts it back after each test.
 
 Tools:
 
-- [ ] The `rtk` output filter prints `Pytest: No tests collected` for
+- [x] The `rtk` output filter prints `Pytest: No tests collected` for
   `uv run pytest -q --collect-only`; `rtk bypass` of the same command lists the tests.
+  The same as the first `rtk` item above.
 
 Stale statements found while preparing plan N2:
 
@@ -157,9 +169,10 @@ Stale statements found while preparing plan N2:
   `tests/test_frontdesk_pages.py`; ruff 0.17.8 from `PATH`, no ruff section in `pyproject.toml`).
   The gate in use is "no new finding in the files a task touches"; "All checks passed!" is not
   reachable until these are cleared or a ruff configuration is added.
-- [ ] The `rtk` output filter condenses `uv run ruff check` to rule counts per file, without line
+- [x] The `rtk` output filter condenses `uv run ruff check` to rule counts per file, without line
   numbers; with `--output-format concise` it still drops findings (1 of 4 shown for `tests/test_db.py`, 2026-12-26,
   the exit code unchanged). Only `rtk bypass uv run ruff check` can be trusted.
+  The same as the first `rtk` item above.
 - [ ] The refusal wait is tested only with the default of 60 minutes, so a hardcoded 60 in place of
   `interview_refusal_wait_minutes` would pass (`src/aiportal/interview.py`, `_ask`).
 - [ ] `printable()` in `src/aiportal/interview_admin.py` is tested on answer and suggestion text
@@ -190,10 +203,12 @@ Rare faults; none blocks the merge.
 
 Tools:
 
-- [ ] The `rtk` command hook breaks `B=<file>; grep -n "a\|b" $B` in one command ("No such file or directory"): give the
+- [x] The `rtk` command hook breaks `B=<file>; grep -n "a\|b" $B` in one command ("No such file or directory"): give the
   path literally.
-- [ ] `rtk git show <rev>:<file>` into a pipe or a file gives only the first part, and plain `cat` folds identical lines
+  The same as the first `rtk` item above.
+- [x] `rtk git show <rev>:<file>` into a pipe or a file gives only the first part, and plain `cat` folds identical lines
   into "[x3]": use `rtk bypass` whenever the output is searched or stored.
+  The same as the first `rtk` item above.
 - [ ] Each `agy_ask` leaves about 50 files in `.clavity/scratch/agy-replies` and deletes the oldest, tracked ones too; the
   consult guard then reports a change by agy. Restore them by name with `git checkout`, or stop tracking that folder.
 

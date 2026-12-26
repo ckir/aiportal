@@ -43,7 +43,8 @@ id = "mistral-small-3.2-24b"
 display_name = "Mistral Small 3.2 24B"
 family = "Mistral"
 maker = "Mistral AI"
-ordinary_words = ["Mistral"]
+other_names = ["MISTRAL"]
+ordinary_words = ["Mistral", "MISTRAL"]
 upstream_ids = ["Mistral-Small-3.2-24B-Instruct-2506"]
 
 [[editor]]
@@ -51,8 +52,8 @@ id = "gemma-4-26b-a4b"
 display_name = "Gemma 4 26B A4B"
 family = "Gemma"
 maker = "Google"
-other_names = ["Gemini"]
-ordinary_words = ["Gemma"]
+other_names = ["Gemini", "GEMMA"]
+ordinary_words = ["Gemma", "GEMMA"]
 # the second id was seen only in a refusal's fallback trail (openrouter)
 upstream_ids = ["gemma-4-26b-a4b", "google/gemma-4-26b-a4b-it:free"]
 
