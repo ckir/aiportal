@@ -181,7 +181,7 @@ names a setting the program does not know, or that gives a relative path, stops 
 | `config/` | the roster, the prompt bank, the newsroom's settings, the interview questions and settings |
 | `config/frontdesk.toml` | the front desk's settings |
 | `ops/dev/` | development unit files: the timers and the front desk |
-| `ops/public/` | gunicorn's settings, and templates for the public installation |
+| `ops/public/` | gunicorn's settings, templates for the public installation, the release and undo scripts |
 | `docs/superpowers/specs/` | the design |
 | `docs/superpowers/plans/` | the build plans |
 | `docs/measurements/` | what was measured on the real gateway |

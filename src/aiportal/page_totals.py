@@ -13,7 +13,7 @@ from pathlib import Path
 Totals = dict[str, dict[str, int]]
 
 KINDS = ("home", "arena", "matchup", "interviews", "interview", "question", "models", "model", "about", "feed")
-_MODE = 0o640  # the command runs under another account, of the server's group
+_MODE = 0o640  # the command runs under the owner's account: it reads by the folder's access rule
 
 _LOG = logging.getLogger("aiportal.frontdesk")
 

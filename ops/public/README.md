@@ -11,7 +11,7 @@ every step that needs root is shown to the owner before it is applied.
 | `aiportal-frontdesk.service` | system unit: gunicorn as the account `aiportal-web`, group `aiportal` | system units, `/etc/systemd/system` |
 | `aiportal-backup.service` | user unit of the owner: one `aiportal db-backup` from the newsroom's checkout | linked into the owner's user units |
 | `aiportal-backup.timer` | user unit of the owner: runs it daily | linked into the owner's user units |
-| `aiportal.tmpfiles.conf` | the database's folder and its access rules; `@OWNER@` is filled in | applied with `systemd-tmpfiles --create` on that file alone |
+| `aiportal.tmpfiles.conf` | the database's folder and its access rules; `@OWNER@` is filled in | `/etc/tmpfiles.d/aiportal.conf`, so it is applied again at every start of the machine |
 | `frontdesk.toml` | the front desk's settings in public | `/etc/aiportal/frontdesk.toml` |
 | `settings-web.toml` | the front desk's settings file | `/etc/aiportal/settings.toml` |
 | `settings-owner.toml` | the owner's settings file | `~/.config/aiportal/settings.toml` of the owner |
@@ -34,6 +34,8 @@ every step that needs root is shown to the owner before it is applied.
   `/home` the service's `ProtectHome` would hide it, and a settings file that cannot be looked at
   stops the program.
 - The two files under `/etc/aiportal` readable by `aiportal-web`.
+- The owner's own `~/.config/aiportal/settings.toml` must exist whenever `/etc/aiportal/settings.toml`
+  does: without it, the owner's programs read the file in `/etc`.
 - The newsroom's checkout at a commit that has the `db-backup` command, and the newsroom's unit with
   `UMask=0007` (`ops/dev/aiportal-newsroom.service`).
 
@@ -45,8 +47,11 @@ installation. `aiportal.tmpfiles.conf` uses it.
 Not done yet. The plan's Part 2 holds the steps and checks in full. Each stage will first show the
 owner its root commands and file texts and wait for a yes. A failed check stops the plan.
 
-- **Stage A, preparation:** the account and group, `/opt/aiportal`, the two files in `/etc/aiportal`,
-  the tmpfiles rule, the system units (not started), and the newsroom's checkout at the same commit.
+- **Stage A, preparation:** first the owner's own `~/.config/aiportal/settings.toml`, naming the
+  present database, before anything is put in `/etc/aiportal`; otherwise the newsroom and the
+  private front desk would read `/etc/aiportal/settings.toml` and work on the new, empty place.
+  Then the account and group, `/opt/aiportal`, the tmpfiles rule, the two files in `/etc/aiportal`,
+  the system units (not started), and the newsroom's checkout at the same commit.
 - **Stage B, proof on a copy:** two real accounts writing a copy of the database, the service's
   restrictions, slow visitors through a private Caddy, and one run of `undo.py`, all on scratch places.
 - **Stage C, the database moves:** the old front desk is stopped and disabled, the database and the
@@ -74,27 +79,41 @@ environments, runs `db-upgrade`, and starts the front desk and the timers. It th
 commits and fetches a page. It does not install units or the Caddyfile; it warns when an installed
 system unit differs from the checkout's.
 
-If a step fails, nothing after it runs, and the script prints the way back as commands to type. When
-a backup was made, they include the commands that restore it, commented out, and the test that says
-whether to use them.
+A shell that sets an `AIPORTAL_*` variable is refused, and a failure in the opening checks ends the
+run: both say only that nothing was stopped. If a later step fails, nothing after it runs, and the
+script prints the way back as commands to type. When a backup was made, they include the commands
+that restore it, commented out, and the test that says whether to use them.
 
 ## Going back
 
-To take the whole installation back, the owner runs, with the Caddyfile copy of Stage D:
+To take the site back to the old arrangement, the owner runs:
 
 ```sh
 python3 -I ops/public/undo.py CADDYFILE_BACKUP
 ```
 
-It presumes that Stage C is complete. It lists its steps and waits for the word `undo`. It puts the
-old Caddyfile back, stops and disables the front desk's system units, copies the current database
-to its old place, copies the cookie secret back, points the owner's settings file there, and starts
-the timers and the private front desk on `127.0.0.1:31420` again. The old Caddyfile serves the old
-site, so this is for the time before that site's files are deleted.
+`CADDYFILE_BACKUP` is the Caddyfile copy of Stage D. After a complete Stage C and before Stage D, a
+copy of the present Caddyfile serves; the account `caddy` must be able to read it. The script presumes
+that Stage C is complete. For a Stage C that stopped before its end there is a separate way back
+among the plan's written-out commands.
+
+It lists its steps and waits for the word `undo`. It puts the old Caddyfile back, stops and disables
+the front desk's system units, copies the current database to its old place, copies the cookie secret
+back, points the owner's settings file there, and starts the timers and the private front desk on
+`127.0.0.1:31420` again. The old Caddyfile serves the old site, so this is for the time before that
+site's files are deleted.
+
+It does not remove the account, `/opt/aiportal`, `/etc/aiportal`, the tmpfiles rule, the disabled
+units or the database in `/var/lib/aiportal`. The backup timer keeps running, on the old place.
 
 What stood at the old database place (the database and its companion files) and the owner's earlier
-settings file are kept under `.left-` names, so the script may be run again. The owner's earlier
-cookie secret is not kept.
+settings file are kept under `.left-` names. The cookie secret is written to its original name, over
+what stands there; Stage C keeps the original as `cookie.secret.before-d2`, which the script does not
+touch.
+
+A run that broke off may be run again. But once the private front desk has been started again, a
+further run puts the older copy from `/var/lib/aiportal` over the live database, and votes given since
+are then only in the `.left-` file. The script says so before it asks for the word.
 
 ## Not settled
 

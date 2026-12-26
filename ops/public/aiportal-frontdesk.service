@@ -8,7 +8,7 @@ Requires=aiportal-frontdesk.socket
 Type=notify
 User=aiportal-web
 Group=aiportal
-# the newsroom, under another account of this group, writes the same database
+# the newsroom, run by the owner, writes the same database; the owner reaches it through access rules
 UMask=0007
 WorkingDirectory=/opt/aiportal
 ExecStart=/opt/aiportal/.venv/bin/gunicorn -c /opt/aiportal/ops/public/gunicorn.conf.py

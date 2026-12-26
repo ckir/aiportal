@@ -108,9 +108,10 @@ For plan D2 (the installation), and before the site is public:
 - [ ] The two accounts must both be able to write the database's companion files, and the owner to read
   `page-totals.json` (mode 640).
 - [ ] The upgrade lock belongs to the data directory, not the database file.
-- [ ] Bring the design (`docs/superpowers/specs/2026-12-25-aiportal-serving-design.md`) in line with what plan D1
+- [x] Bring the design (`docs/superpowers/specs/2026-12-25-aiportal-serving-design.md`) in line with what plan D1
   settled: 6.1 says the account has no home (its home is `/var/lib/aiportal-web`, without a login), and 6.2 gives the
-  backup umask 007 (it is 0077; the database's companion files take the database's own mode).
+  backup umask 007 (it is 0077; the database's companion files take the database's own mode). Done in the commit
+  `Installation notes and design: the sentences the review found untrue`.
 
 Small behaviour gaps:
 
@@ -206,4 +207,5 @@ Tools:
 - [ ] The way back that `release.py` prints has an earlier line that begins with a single hash too
   (`# repeat the next two`): say "the single-hash lines below, up to End of the restore".
 - [ ] A closed terminal ends `release.py` or `undo.py` without the report of how far it came.
-- [ ] `undo.py` replaces the owner's cookie secret and does not keep the old one.
+- [ ] `undo.py` writes over the owner's cookie secret at its original name and does not keep what stood there (Stage C
+  keeps the original as `cookie.secret.before-d2`).

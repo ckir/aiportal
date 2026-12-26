@@ -271,16 +271,17 @@ the rating's sensitivity to input order; the About test's partial pin.
 ### 5.7 Two accounts, one database
 
 - The front desk and the newsroom must both write the database, its two companion files and
-  their folder, from two accounts. Every file either creates there must be writable by both:
-  `aiportal-web` reaches it through the group `aiportal`, the owner through access rules that name
-  the owner (section 6.2). The front desk refuses to start on a database, folder or companion file
-  it may not write, and names it, because a read-only file would otherwise fail only at a write.
+  their folder, from two accounts. The database and its companion files, whichever account creates
+  them, must be writable by both: `aiportal-web` reaches them through the group `aiportal`, the
+  owner through access rules that name the owner (section 6.2). The front desk refuses to start on
+  a database, folder or companion file it may not write, and names it, because a read-only file
+  would otherwise fail only at a write.
 - SQLite gives the companion files the database file's permissions whatever the umask
   **[measured, 2026-12-25: database at mode 660, umask 077, SQLite 3.46.1: both companion files
   came out 660]**. So the mechanism is the database file's own mode: 660, in a folder whose new
-  files inherit the group `aiportal`. D1 pins this with a test under umask 077. The units'
-  `UMask` is a second guard. Two real accounts cannot be tested without root; that is D2's check
-  (sections 6.2 and 8).
+  files inherit the group `aiportal`. D1 pins this with a test under umask 077. The `UMask` of the
+  front desk's and the newsroom's units (007) is a second guard; the backup unit's (0077) is not
+  one. Two real accounts cannot be tested without root; that is D2's check (sections 6.2 and 8).
 - The front desk's settings let the database, the page-totals file and the cookie secret live
   outside any home directory. The existing environment variables already allow it
   (`src/aiportal/settings.py`); D1 adds none unless the page-totals file needs one.
@@ -304,15 +305,18 @@ the rating's sensitivity to input order; the About test's partial pin.
   kept under another name (section 6.3), so that anything still pointing at the old place
   fails loudly instead of reading stale records. And the only files in the database's folder
   are the database, its two companions, which take its mode (above), and the page-totals file,
-  which only the front desk writes and which it creates readable by the group. Nothing else is
-  created there. `db-upgrade` makes no copy of its own (no code under `src/aiportal` writes
-  one); the release procedure of section 6.2 takes a backup first.
+  which only the front desk writes, at mode 640: the owner only reads it, through the access rule
+  of section 6.2. Apart from the page-totals file's temporary and moved-aside copies (section 5.5),
+  the programs create nothing else there, though a restore by hand can leave the replaced files
+  there under `.replaced` names, and the way back from a Stage C that stopped leaves the new
+  database under `.stopped-` names. `db-upgrade` makes no copy of its own (no code under
+  `src/aiportal` writes one); the release procedure of section 6.2 takes a backup first.
 
 ### 5.8 Files D1 ships for D2
 
 Kept in the repository under one folder, as templates with nothing machine-specific filled in
-except what this document fixes: the gunicorn configuration; the system units for the front
-desk (socket and service); the backup service and timer; the production front desk settings
+except what this document fixes and the other site's block in the Caddyfile: the gunicorn
+configuration; the system units for the front desk (socket and service); the backup service and timer; the production front desk settings
 (`site_url = "https://kirgoussios.com"`, `cookie_secure = true`, the address header); the
 Caddy site block, which D2 replaced with the whole Caddyfile because the log filter of section 6.4
 is a global option. D2 adds the folder's tmpfiles rule and the release and undo scripts. Fixed in
@@ -340,14 +344,19 @@ command or file text, before it is applied.
   virtual environment. The interpreter is the system's, `/usr/bin/python3.14`, because the one `uv`
   installed is under the owner's home, which this account cannot read.
   **[to measure, D2]** that the service starts with the home directories hidden.
-- `/var/lib/aiportal`: the database and the page-totals file, and nothing else. Owned by the
+- `/var/lib/aiportal`: the database, its companion files and the page-totals file (a restore can
+  leave `.replaced` files beside them; an undo's `.left-` files are at the old place). Owned by the
   owner, group `aiportal`, group-writable, with new files inheriting the group, and with default
   access rules that name the owner (section 6.2). Backups are not here (section 5.6).
 - `/etc/aiportal/settings.toml`: the front desk's paths (section 5.7), readable by
-  `aiportal-web`. The owner's own `~/.config/aiportal/settings.toml` names the same database.
+  `aiportal-web`. The owner's own `~/.config/aiportal/settings.toml` names the same database after
+  the move. It is written first, naming the present database, before anything is put in
+  `/etc/aiportal`, because otherwise the newsroom and the private front desk would read the file
+  there and work on the new, empty place.
 - `/etc/aiportal/frontdesk.toml`: the production settings, readable by `aiportal-web`.
 - The cookie secret: in a state folder only `aiportal-web` can read. The existing secret is
-  moved there, so a cookie issued before the cutover stays valid.
+  copied there and the original renamed with `.before-d2`, so a cookie issued before the cutover
+  stays valid.
 - The gateway key stays where it is. `aiportal-web` cannot read it.
 
 ### 6.2 Services
@@ -447,18 +456,23 @@ old site and are left alone.
 
 ### 6.6 Undoing it
 
-Until the old site's files are deleted, everything is undone by, in this order: validating the
-Caddyfile backup, restoring it and reloading; stopping the newsroom and backup timers; waiting for
-their services to be at rest; stopping and disabling the system units; copying the new
-database to the old place with SQLite's backup facility, always, since it began as a copy of the
-old one and holds everything written since (the renamed old file is kept beside it, and whatever
-stands at the old place, companion files included, is kept under `.left-` names, so that the undo
-may be run again); copying the cookie secret back to the
-owner's configuration folder; changing the owner's settings file so that it names the old place
-outright, because removing the file would let the program fall through to the one in `/etc`;
-enabling and starting the old user unit and the timers. The old user unit listens on
-`127.0.0.1:31420` again. D2 writes this as a script (`ops/public/undo.py`), which presumes that the
-database has moved (section 6.3), and runs it once, on a scratch copy, before the cutover.
+Until the old site's files are deleted, the site is taken back to the old arrangement by, in this
+order: validating the Caddyfile backup, restoring it and reloading; stopping the newsroom and backup
+timers; waiting for their services to be at rest; stopping and disabling the system units; copying
+the new database to the old place with SQLite's backup facility, always, since it began as a copy of
+the old one and, at the first undo, holds everything written since (the renamed old file is kept
+beside it, and whatever stands at the old place, companion files included, is kept under `.left-`
+names); copying the cookie secret back to the owner's configuration folder; changing the owner's
+settings file so that it names the old place outright, because removing the file would let the
+program fall through to the one in `/etc`; enabling and starting the old user unit and the timers.
+The old user unit listens on `127.0.0.1:31420` again. D2 writes this as a script
+(`ops/public/undo.py`), which presumes that the database has moved (section 6.3), and runs it once,
+on a scratch copy, before the cutover.
+
+The account, `/opt/aiportal`, `/etc/aiportal`, the disabled units and the database in
+`/var/lib/aiportal` stay, and the backup timer keeps running, on the old place. An undo that broke
+off may be run again. Once the old user unit has been started again, a further run puts the older
+copy over the live database; votes given since are then only in the `.left-` file.
 
 Not undoable: feed identifiers. They contain `site_url`, so every item's identifier changes
 once when the site takes its real address. No one has subscribed yet. They must not change
@@ -509,7 +523,7 @@ below the floor, on a guard that makes each unreachable or harmless:
 
 - A request repeating the address header in different letter case: header names are
   case-insensitive in HTTP and Caddy keeps them in one canonical form, so "replace" covers every
-  spelling; section 6.4 still has it read in the source and proved live.
+  spelling; section 6.4 records that the rule replaced two forged copies, still to be proved live.
 - gunicorn on Python 3.14 and the interpreter outside the home directory were raised as
   unverified: they are already marked to measure, in 5.1 and 6.1.
 - Two server processes overlapping on a restart and losing one's page totals: there is one
