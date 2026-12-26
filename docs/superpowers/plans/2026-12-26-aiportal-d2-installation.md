@@ -322,7 +322,8 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
 
 ### Stage C: the database moves
 
-- [ ] Timer stopped, newsroom at rest, the old front desk user unit stopped and disabled.
+- [ ] Timer stopped, newsroom at rest, the old front desk user unit stopped and disabled;
+  nothing listens on `127.0.0.1:31420` any more.
 - [ ] Backup made by the owner's account to `/var/lib/aiportal/aiportal.db` (owner: the owner; group `aiportal`, taken from
   the folder), then mode 660, and only then WAL mode (the companion files take the database's mode); integrity and the row count of every table equal
   the original's; the original and its companions renamed with `.before-d2`.
@@ -351,6 +352,7 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
   reader who leaves during a page, and a 502 with the front desk stopped: the marker and this machine's own address in
   none of the places the design names. `access-http.log` holds only requests that name neither aiportal name.
 - [ ] The slow visitors once more at the public address, `aishelter` answering meanwhile (G6).
+- [ ] Nothing listens on `127.0.0.1:31420` and the old user unit is still disabled (owner, 2026-12-26).
 - [ ] The next day: `aiportal readers` (G7) and the backup timer's first own run (G8).
 
 ### Stage F: the old site
