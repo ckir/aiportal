@@ -152,8 +152,9 @@ a+ /var/lib/aiportal - - - - default:user::rwx,default:user:@OWNER@:rwx,default:
   - `wait_until_at_rest(run, sleep) -> None`: asks `systemctl --user show aiportal-newsroom.service -p ActiveState --value`
     every 5 seconds until the answer is `inactive` or `failed`; raises `StepFailed` after 75 minutes
 - `release(commit: str, places: Places, run, sleep, fetch) -> None`, with
-  `@dataclass(frozen=True) class Places: newsroom: Path; frontdesk: Path; page: str`. The real values:
-  `~/.local/share/aiportal-runtime/newsroom`, `/opt/aiportal`, `https://kirgoussios.com/about`.
+  `@dataclass(frozen=True) class Places: newsroom: Path; frontdesk: Path; units: Path; page: str`. The real values:
+  `~/.local/share/aiportal-runtime/newsroom`, `/opt/aiportal`, `/etc/systemd/system`,
+  `https://kirgoussios.com/about`.
 
 Standard library only: it runs as `python3 -I ops/public/release.py COMMIT`, as the owner, from the working repository.
 
@@ -187,7 +188,9 @@ git -C F rev-parse HEAD
   stops before anything is stopped; for every command from the first `stop` on, a failure there means no later command
   runs, the exit code is 1, and the message holds the failed command, both former commits, the backup's path once one
   was made, and the words `the newsroom timer is stopped`; commits that differ at the end fail; a page answering 502
-  fails; `wait_until_at_rest` waits through `activating`.
+  fails; `wait_until_at_rest` waits through `activating`. After a good run, `/etc/systemd/system/aiportal-frontdesk.socket`
+  and `.service` (a `Places` field, `units: Path`) are compared with the checkout's `ops/public/`: one that differs is named
+  in a warning, since a release does not install units.
 
 - [ ] **Step 2: Run; expected: FAIL**
 - [ ] **Step 3: Implement.** The socket is stopped with the service: left open, the next reader would start the old
@@ -206,7 +209,7 @@ git -C F rev-parse HEAD
 - Consumes: `StepFailed`, `run`, `wait_until_at_rest` from `release.py` (same folder, loaded by path in the tests).
 - Produces: `move_back(new: Path, old: Path) -> dict[str, int]` (rows per table) and
   `undo(caddy_backup: Path, places: UndoPlaces, run, sleep) -> None`, with `UndoPlaces` holding `caddyfile`, `new_db`,
-  `old_db`, `web_secret`, `owner_secret`, `owner_settings`, `owner` (all but the last a `Path`).
+  `old_db`, `web_secret`, `owner_secret`, `owner_settings`, `newsroom`, `owner` (all but the last a `Path`).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -227,9 +230,12 @@ sudo systemctl disable --now aiportal-frontdesk.socket aiportal-frontdesk.servic
 (move_back)
 sudo install -o OWNER -g OWNER -m 600 WEB_SECRET OWNER_SECRET
 (the owner's settings file is written, naming OLD_DB outright)
-systemctl --user enable --now aiportal-frontdesk.service
+systemctl --user enable --now N/ops/dev/aiportal-frontdesk.service
 systemctl --user start aiportal-newsroom.timer
 ```
+
+  `N` is the newsroom's checkout: the old unit is enabled by its path, because disabling a linked user unit removes the
+  link too.
 
   The settings file is written to a new file beside it and renamed over it, and `load_settings` reads the old place
   from it.
@@ -296,7 +302,7 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
 - [ ] Timer stopped, newsroom at rest, the old front desk user unit stopped and disabled.
 - [ ] Backup to `/var/lib/aiportal/aiportal.db`, WAL mode, mode 660; integrity and the row count of every table equal
   the original's; the original and its companions renamed with `.before-d2`.
-- [ ] Cookie secret installed for `aiportal-web` at mode 600; the owner's `settings.toml` written.
+- [ ] `/var/lib/aiportal-web` made for `aiportal-web` at mode 700, the cookie secret installed in it at mode 600; the owner's `settings.toml` written.
 - [ ] Socket and service enabled and started; pages fetched over the socket as `caddy`; a connection as the owner is
   refused (G4).
 - [ ] `aiportal newsroom-status` reads the new place; timer started; one firing watched; the front desk still writes
