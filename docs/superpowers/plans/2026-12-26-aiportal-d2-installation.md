@@ -296,6 +296,9 @@ index brought up to date. A failed check stops the plan.
 
 ### Stage A: preparation, nothing public
 
+- [ ] First of all the owner's own `~/.config/aiportal/settings.toml`, naming the present database. Without it, the newsroom
+  and the private front desk would read `/etc/aiportal/settings.toml` as soon as that is there, and work on the new, empty
+  place (measured on scratch files, 2026-12-26). Stage C replaces it.
 - [ ] The front desk's account and group: `groupadd --system aiportal`; `useradd --system --gid aiportal
   --home-dir /var/lib/aiportal-web --no-create-home --shell /usr/sbin/nologin aiportal-web`.
 - [ ] `/opt/aiportal` made for the owner; `git worktree add --detach /opt/aiportal <commit>`;
