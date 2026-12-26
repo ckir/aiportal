@@ -825,6 +825,13 @@ def test_a_report_that_cannot_be_printed_is_written_all_the_same(monkeypatch, tm
     assert written.read_text(encoding="utf-8") == "the way back\n"
 
 
+def test_a_report_that_names_a_file_whose_name_is_not_utf_8_is_written(tmp_path):
+    release.report(f"kept {os.fsdecode(b'cookie-\xff')}", tmp_path / "reports", "release")
+
+    (written,) = (tmp_path / "reports").iterdir()
+    assert written.read_text(encoding="utf-8") == "kept cookie-\\udcff\n"
+
+
 @pytest.mark.parametrize("number", [signal.SIGHUP, signal.SIGTERM], ids=["hang-up", "terminate"])
 def test_a_hang_up_is_one_interruption_and_a_second_one_is_ignored(number):
     release.stop_on_hangup()

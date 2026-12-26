@@ -770,9 +770,16 @@ def test_the_owners_secret_is_kept_before_the_public_one_is_written_over_it(monk
     places.owner_secret.chmod(0o644)
     earlier = places.owner_secret.parent / f"cookie.secret{LEFT}"
     earlier.write_bytes(b"from an earlier run")
-    synced, fsync = [], os.fsync
-    monkeypatch.setattr(os, "fsync", lambda descriptor: (synced.append(os.fstat(descriptor).st_ino), fsync(descriptor)))
-    seen = []
+    # What was on the disk, and how much of it, when the public secret was written over the old one.
+    synced, fsync, seen = [], os.fsync, []
+
+    def sync(descriptor):
+        if not seen:
+            now = os.fstat(descriptor)
+            synced.append((now.st_ino, now.st_size))
+        fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", sync)
     before = os.umask(0)
     try:
         undo.undo(backup_file, places, _installing(places, seen), _never_sleep)
@@ -783,7 +790,10 @@ def test_the_owners_secret_is_kept_before_the_public_one_is_written_over_it(monk
     assert kept.name in seen
     assert kept.read_bytes() == b"the owner's own"
     assert stat.S_IMODE(kept.stat().st_mode) == 0o600
-    assert kept.stat().st_ino in synced
+    content = (kept.stat().st_ino, len(b"the owner's own"))
+    assert content in synced
+    folder = places.owner_secret.parent.stat().st_ino
+    assert folder in [inode for inode, _ in synced[synced.index(content) + 1:]]
     assert earlier.read_bytes() == b"from an earlier run"
     assert f"kept {kept}\n" in capsys.readouterr().out
 
