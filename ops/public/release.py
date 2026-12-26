@@ -115,9 +115,9 @@ def _way_back(checkouts: list[str], former: list[str], backup: str | None) -> li
         database = shlex.quote(DATABASE)
         wal = (f'import sqlite3; print(sqlite3.connect("{DATABASE}")'
                '.execute("PRAGMA journal_mode = WAL").fetchone()[0])')
-        # A -wal left beside the restored file would be replayed into it.
+        # A -journal or -wal left beside the restored file would be replayed into it.
         restore = [shlex.join(["mv", "-i", DATABASE + end, f"{DATABASE}.replaced{end}"])
-                   for end in ("", "-wal", "-shm")]
+                   for end in ("-journal", "-wal", "-shm", "")]
         # `cp` into the folder, so that the copy takes the folder's group; `mv` or `cp -p` would keep the old one.
         restore += [f"cp {shlex.quote(backup)} {database}", f"chmod 660 {database}", f"python3 -c '{wal}'"]
         # The files and not the commits: after a second try of a release the former commit may be the new one.
@@ -133,7 +133,7 @@ def _way_back(checkouts: list[str], former: list[str], backup: str | None) -> li
         lines += ["", numbers,
                   shlex.join(["python3", "-c", _VERSIONS, DATABASE, backup]),
                   differ, started,
-                  "## A -wal or -shm that is not there is no fault. The last line must print wal.",
+                  "## A -journal, -wal or -shm that is not there is no fault. The last line must print wal.",
                   *[f"# {line}" for line in restore],
                   "## End of the restore.", ""]
     commands = [["systemctl", "--user", "daemon-reload"], ["sudo", "systemctl", "start", *_FRONTDESK],

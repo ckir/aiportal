@@ -168,10 +168,11 @@ def _way_back(places, restore: bool) -> list[str]:
             ("## If the front desk and the timers were started already, first type again the lines above that stop the"
              " timers and the front desk, and wait until both services are at rest. After the restore, type the start"
              " lines again."),
-            "## A -wal or -shm that is not there is no fault. The last line must print wal.",
-            f"# mv -i {DB} {DB}.replaced",
+            "## A -journal, -wal or -shm that is not there is no fault. The last line must print wal.",
+            f"# mv -i {DB}-journal {DB}.replaced-journal",
             f"# mv -i {DB}-wal {DB}.replaced-wal",
             f"# mv -i {DB}-shm {DB}.replaced-shm",
+            f"# mv -i {DB} {DB}.replaced",
             f"# cp {COPY} {DB}",
             f"# chmod 660 {DB}",
             (f"""# python3 -c 'import sqlite3; print(sqlite3.connect("{DB}")"""
