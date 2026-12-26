@@ -1,7 +1,9 @@
+import re
+
 import pytest
 
 from aiportal.gateway import ModelEntry, RoutedVia, parse_routed_via
-from aiportal.roster import RosterError, authorship_ok, load_roster
+from aiportal.roster import Editor, RosterError, authorship_ok, load_roster
 
 NINE_IDS = [
     "glm-5.3",
@@ -29,6 +31,15 @@ def test_authorship_ignores_case(roster):
 def test_authorship_needs_the_whole_id(roster, upstream):
     assert not authorship_ok(roster.get("gpt-oss-120b"), RoutedVia("groq", upstream))
 
+@pytest.mark.parametrize(
+    ("upstream", "same"),
+    [("KILO/STRASSE-K", True), ("\u212ailo/strasse-k", False), ("kilo/stra\u00dfe-k", False),
+     ("kilo/strasse-\u212a", False)],
+)
+def test_authorship_ignores_the_case_of_ascii_letters_only(upstream, same):
+    editor = Editor("e", "E", "F", "M", ("Kilo/Strasse-K",))
+    assert authorship_ok(editor, RoutedVia("p", upstream)) is same
+
 def test_authorship_fails_closed(roster):
     assert not authorship_ok(roster.get("gpt-oss-120b"), None)
     assert not authorship_ok(roster.get("minimax-m3.1-flash"), RoutedVia("groq", "anything"))  # no upstream ids yet
@@ -46,16 +57,25 @@ def test_shipped_roster_can_staff_a_matchup(shipped_roster):
     assert len({e.family for e in editors}) == len(editors) >= 2
     assert all(e.upstream_ids for e in editors)  # an editor with none can never be given a byline
 
-@pytest.mark.parametrize("fault", ["duplicate_id", "duplicate_family", "missing_field"])
-def test_bad_roster_file_is_refused(tmp_path, fault):
-    # a two-editor file with that fault -> RosterError
+def _refused(path, message):
+    """The whole message: a part of it could match another one, or the test's name in the path."""
+    return pytest.raises(RosterError, match=re.escape(f"roster {path}: {message}") + "$")
+
+
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [(None, None), ("duplicate_id", "duplicate id a"), ("duplicate_family", "duplicate family FA"),
+     ("missing_field", "an editor lacks the field 'maker'")],
+)
+def test_bad_roster_file_is_refused(tmp_path, fault, message):
+    # a two-editor file with that fault -> RosterError; without one it loads
     first = {"id": "a", "display_name": "A", "family": "FA", "maker": "MA", "upstream_ids": []}
     second = {"id": "b", "display_name": "B", "family": "FB", "maker": "MB", "upstream_ids": []}
     if fault == "duplicate_id":
         second["id"] = first["id"]
     elif fault == "duplicate_family":
         second["family"] = first["family"]
-    else:
+    elif fault == "missing_field":
         del second["maker"]
     path = tmp_path / "roster.toml"
     # repr() of these strings and empty lists is valid TOML
@@ -66,7 +86,10 @@ def test_bad_roster_file_is_refused(tmp_path, fault):
         ),
         encoding="utf-8",
     )
-    with pytest.raises(RosterError):
+    if fault is None:
+        assert [editor.id for editor in load_roster(path).editors] == ["a", "b"]
+        return
+    with _refused(path, message):
         load_roster(path)
 
 
@@ -74,10 +97,19 @@ _GOOD_EDITOR = {"id": '"a"', "display_name": '"A"', "family": '"FA"', "maker": '
 
 
 @pytest.mark.parametrize(
-    ("key", "toml_value"),
-    [("upstream_ids", '"abc"'), ("upstream_ids", "[1]"), ("upstream_ids", '[""]'), ("id", '""'), ("family", "3"), (None, None)],
+    ("key", "toml_value", "message"),
+    [("upstream_ids", '"abc"', "upstream_ids must be a list of non-empty strings"),
+     ("upstream_ids", "[1]", "upstream_ids must be a list of non-empty strings"),
+     ("upstream_ids", '[""]', "upstream_ids must be a list of non-empty strings"),
+     ("upstream_ids", '["x", " "]', "upstream_ids must be a list of names, none blank"),
+     ("id", '""', "id must be a non-empty string"),
+     ("id", '" \\t"', "id must be a non-empty string, not blank"),
+     ("family", "3", "family must be a non-empty string"),
+     ("display_name", "3", "display_name must be a non-empty string"),
+     ("maker", '["MA"]', "maker must be a non-empty string"),
+     (None, None, "title is not a known key")],
 )
-def test_malformed_roster_values_are_refused(tmp_path, key, toml_value):
+def test_malformed_roster_values_are_refused(tmp_path, key, toml_value, message):
     path = tmp_path / "roster.toml"
     if key is None:  # no [[editor]] at all
         text = 'title = "no editors"\n'
@@ -85,16 +117,34 @@ def test_malformed_roster_values_are_refused(tmp_path, key, toml_value):
         editor = _GOOD_EDITOR | {key: toml_value}
         text = "[[editor]]\n" + "".join(f"{name} = {value}\n" for name, value in editor.items())
     path.write_text(text, encoding="utf-8")
-    with pytest.raises(RosterError):
+    with _refused(path, message):
+        load_roster(path)
+
+
+def test_the_good_editor_without_a_fault_loads(tmp_path):
+    path = tmp_path / "roster.toml"
+    _write_editor(path)
+    assert load_roster(path).get("a") == Editor("a", "A", "FA", "MA", ("x",))
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [("editor = [1]\n", "an editor is not a table"), ('title = "no editors"\n', "title is not a known key"),
+     ("", "no [[editor]] list"), ("editor = 1\n", "no [[editor]] list")],
+    ids=["not-a-table", "unknown-key", "no-list", "not-a-list"],
+)
+def test_a_file_without_editor_tables_is_refused(tmp_path, text, message):
+    path = tmp_path / "roster.toml"
+    path.write_text(text, encoding="utf-8")
+    with _refused(path, message):
         load_roster(path)
 
 
 def test_empty_editor_list_is_refused(tmp_path):
     path = tmp_path / "roster.toml"
     path.write_text("editor = []\n", encoding="utf-8")
-    with pytest.raises(RosterError) as raised:
+    with _refused(path, "the [[editor]] list is empty"):
         load_roster(path)
-    assert str(path) in str(raised.value)
 
 
 @pytest.mark.parametrize("content", [None, "not = [valid toml"], ids=["missing", "invalid_toml"])
@@ -102,9 +152,8 @@ def test_missing_or_invalid_roster_file_is_roster_error(tmp_path, content):
     path = tmp_path / "roster.toml"
     if content is not None:
         path.write_text(content, encoding="utf-8")
-    with pytest.raises(RosterError) as raised:
+    with pytest.raises(RosterError, match=re.escape(f"cannot load roster {path}: ")):
         load_roster(path)
-    assert str(path) in str(raised.value)
 
 
 def test_roster_names_are_longest_first_and_distinct(roster):
@@ -127,7 +176,7 @@ def _write_editor(path, **extra):
 def test_ordinary_word_must_be_one_of_the_editors_names(tmp_path, toml_value):
     path = tmp_path / "roster.toml"
     _write_editor(path, ordinary_words=toml_value)
-    with pytest.raises(RosterError):
+    with _refused(path, "an ordinary word of a is not one of its names"):
         load_roster(path)
 
 
@@ -139,7 +188,7 @@ def test_ordinary_word_must_be_one_of_the_editors_names(tmp_path, toml_value):
 def test_malformed_name_lists_are_refused(tmp_path, key, toml_value):
     path = tmp_path / "roster.toml"
     _write_editor(path, **{key: toml_value})
-    with pytest.raises(RosterError):
+    with _refused(path, f"{key} must be a list of non-empty strings"):
         load_roster(path)
 
 
@@ -154,10 +203,8 @@ def test_existing_roster_file_without_the_new_fields_still_loads(tmp_path):
 def test_unknown_editor_key_is_refused(tmp_path, key):
     path = tmp_path / "roster.toml"
     _write_editor(path, **{key: '["A"]'})
-    with pytest.raises(RosterError) as raised:
+    with _refused(path, f"{key} is not a known key of an editor"):
         load_roster(path)
-    # the whole phrase: tmp_path holds the test's name, so the bare key would match the path
-    assert f"{key} is not a known key" in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -169,22 +216,21 @@ def test_unknown_top_level_key_is_refused(tmp_path, key, toml):
     path = tmp_path / "roster.toml"
     editor = "".join(f"{name} = {value}\n" for name, value in _GOOD_EDITOR.items())
     path.write_text(toml.format(editor=editor), encoding="utf-8")
-    with pytest.raises(RosterError) as raised:
+    with _refused(path, f"{key} is not a known key"):
         load_roster(path)
-    assert f"{key} is not a known key" in str(raised.value)
 
 
 @pytest.mark.parametrize(
-    ("key", "toml_value"),
-    [("display_name", '" "'), ("family", '"\\t"'), ("maker", '"  "'),
-     ("other_names", '[" "]'), ("ordinary_words", '[" "]')],
+    ("key", "toml_value", "rest"),
+    [("display_name", '" "', "a non-empty string, not blank"), ("family", '"\\t"', "a non-empty string, not blank"),
+     ("maker", '"  "', "a non-empty string, not blank"), ("other_names", '[" "]', "a list of names, none blank"),
+     ("ordinary_words", '[" "]', "a list of names, none blank")],
 )
-def test_blank_name_is_refused(tmp_path, key, toml_value):
+def test_blank_name_is_refused(tmp_path, key, toml_value, rest):
     path = tmp_path / "roster.toml"
     _write_editor(path, **{key: toml_value})
-    with pytest.raises(RosterError) as raised:
+    with _refused(path, f"{key} must be {rest}"):
         load_roster(path)
-    assert f"{key} must be" in str(raised.value)
 
 
 def test_interviews_defaults_to_true(tmp_path):

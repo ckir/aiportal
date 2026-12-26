@@ -1,6 +1,7 @@
 """The only code that talks to the gateway."""
 
 import json
+import logging
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -12,6 +13,7 @@ from typing import Literal, Self, TextIO
 
 import httpx
 
+_LOGGER = logging.getLogger(__name__)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # ValueError covers a header that cannot be encoded; its text quotes the key.
 _TRANSPORT_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValueError)
@@ -249,50 +251,58 @@ class GatewayClient:
         max_tokens: int,
         timeout_s: float,
     ) -> Attempt:
-        # Opened before the request: an unwritable log must cost no call.
-        with self._open_log() as log:
-            body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, "stream": False}
-            status_code = text = finish_reason = routed_via_raw = fallback_trail = retry_at = None
-            token_use: dict[str, int | None] = {}
-            started_at = self._clock()
-            start = _monotonic()
-            try:
-                response = self._send("POST", "/v1/chat/completions", timeout_s=timeout_s, body=body)
-            except httpx.TimeoutException:
-                outcome = "timeout"
-            except httpx.ConnectError:
-                outcome = "unreachable"
-            except _TRANSPORT_ERRORS:
-                outcome = "error"
-            else:
-                status_code = response.status_code
-                routed_via_raw = response.headers.get("X-Routed-Via")
-                fallback_trail = response.headers.get("X-Fallback-Trail")
-                outcome = "error"
-                if status_code == 429:
-                    outcome = "refused"
-                    retry_at = self._retry_at(response)
-                elif status_code == 200 and (answer := _read_answer(response)) is not None:
-                    outcome = "answered"
-                    text, finish_reason = answer
-                    token_use = _read_token_use(response)
-            attempt = Attempt(
-                model_id=model_id,
-                purpose=purpose,
-                outcome=outcome,
-                status_code=status_code,
-                text=text,
-                finish_reason=finish_reason,
-                routed_via=parse_routed_via(routed_via_raw),
-                routed_via_raw=routed_via_raw,
-                fallback_trail=fallback_trail,
-                retry_at=retry_at,
-                started_at=started_at,
-                duration_s=_monotonic() - start,
-                **token_use,
-            )
-            if log is not None:
-                self._log(log, attempt)
+        attempt = None
+        try:
+            # Opened before the request: an unwritable log must cost no call.
+            with self._open_log() as log:
+                body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, "stream": False}
+                status_code = text = finish_reason = routed_via_raw = fallback_trail = retry_at = None
+                token_use: dict[str, int | None] = {}
+                started_at = self._clock()
+                start = _monotonic()
+                try:
+                    response = self._send("POST", "/v1/chat/completions", timeout_s=timeout_s, body=body)
+                # A connect timeout never reached the gateway, so it goes before the other timeouts.
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    outcome = "unreachable"
+                except httpx.TimeoutException:
+                    outcome = "timeout"
+                except _TRANSPORT_ERRORS:
+                    outcome = "error"
+                else:
+                    status_code = response.status_code
+                    routed_via_raw = response.headers.get("X-Routed-Via")
+                    fallback_trail = response.headers.get("X-Fallback-Trail")
+                    outcome = "error"
+                    if status_code == 429:
+                        outcome = "refused"
+                        retry_at = self._retry_at(response)
+                    elif status_code == 200 and (answer := _read_answer(response)) is not None:
+                        outcome = "answered"
+                        text, finish_reason = answer
+                        token_use = _read_token_use(response)
+                attempt = Attempt(
+                    model_id=model_id,
+                    purpose=purpose,
+                    outcome=outcome,
+                    status_code=status_code,
+                    text=text,
+                    finish_reason=finish_reason,
+                    routed_via=parse_routed_via(routed_via_raw),
+                    routed_via_raw=routed_via_raw,
+                    fallback_trail=fallback_trail,
+                    retry_at=retry_at,
+                    started_at=started_at,
+                    duration_s=_monotonic() - start,
+                    **token_use,
+                )
+                if log is not None:
+                    self._log(log, attempt)
+        except OSError as error:
+            if attempt is None:
+                raise
+            # The call is made and paid for: a log that fails now must not lose its answer.
+            _LOGGER.warning("the call log could not be written: %s", error.strerror)
         return attempt
 
     def _open_log(self):

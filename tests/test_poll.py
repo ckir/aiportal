@@ -517,3 +517,11 @@ def test_report_command_names_every_roster_id(roster, tmp_path, capsys):
 
 def test_report_with_a_roster_and_no_file(roster, tmp_path):
     assert poll_report(tmp_path / "availability.jsonl", roster) == "no poll data yet"
+
+
+@pytest.mark.parametrize("on_duty", ["ab", [1], {"a": 1}, ["a", None]], ids=["text", "number", "table", "null-in-list"])
+def test_report_drops_a_line_whose_on_duty_is_not_a_list_of_ids(tmp_path, on_duty):
+    out = tmp_path / "availability.jsonl"
+    out.write_text(json.dumps(dict.fromkeys(KEYS) | {"gateway": "ok", "on_duty": on_duty}) + "\n")
+
+    assert poll_report(out).splitlines() == ["gateway-not-ok=0", "unreadable-lines=1"]

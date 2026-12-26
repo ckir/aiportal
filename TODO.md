@@ -15,7 +15,7 @@ Small things found while doing other work. Each stays here until fixed or ruled 
   sends. If the real shapes change (the 429 body, `X-Routed-Via`, `/v1/models`), every test stays
   green. Keep a few real responses, with the key and any text removed, and test the stand-in
   against them. Raised by the S0 test audit, 2026-12-24; decide in plan N1.
-- [ ] Untested, rated minor by the S0 test audit (2026-12-24): `GatewayClient._retry_at` ignoring a
+- [x] Untested, rated minor by the S0 test audit (2026-12-24): `GatewayClient._retry_at` ignoring a
   retry time too large to be a date (`src/aiportal/gateway.py`); `_read_line` dropping a poll log
   line whose `on_duty` is not a list of strings (`src/aiportal/poll.py`).
 
@@ -27,20 +27,20 @@ by the S0 code review.
 
 Settings and roster
 - [ ] `tests/test_settings.py::test_defaults` does not pin the exact default roster path.*
-- [ ] `authorship_ok` (`src/aiportal/roster.py`) compares with `casefold()`, not an ASCII-only comparison.
-- [ ] The roster refusal tests use no `match=`, and have no fault-free control case.
-- [ ] `load_roster` has untested refusals: an editor entry that is not a table; a non-text `display_name` or `maker`.
-- [ ] `load_roster` builds the `Editor` before validating its fields.
+- [x] `authorship_ok` (`src/aiportal/roster.py`) compares with `casefold()`, not an ASCII-only comparison.
+- [x] The roster refusal tests use no `match=`, and have no fault-free control case.
+- [x] `load_roster` has untested refusals: an editor entry that is not a table; a non-text `display_name` or `maker`.
+- [x] `load_roster` builds the `Editor` before validating its fields.
 
 Gateway client and commands
-- [ ] `GatewayClient.complete`: a call-log write that fails after the request discards the result.*
-- [ ] No test asserts directly that `complete` sends `messages` unchanged.
+- [x] `GatewayClient.complete`: a call-log write that fails after the request discards the result.*
+- [x] No test asserts directly that `complete` sends `messages` unchanged.
 - [ ] No test pins the prompt, `max_tokens=512` or purpose of the `probe` command's request.
-- [ ] `test_client_ignores_proxy_environment` reads the private `client._http.trust_env`.
+- [x] `test_client_ignores_proxy_environment` reads the private `client._http.trust_env`.
 - [ ] No test covers `main` exiting 1 on `RosterError` or `GatewayUnreachable`.
 - [ ] No test covers `_gateway_version`, or that `models`, `poll-once` and `poll-report` output is free of the key.
 - [ ] `_send` does not enforce the overall time limit while waiting for headers; the worst case (about twice the limit) is unmeasured.
-- [ ] No test covers the time-limit check made after the body is read in `_send`.
+- [x] No test covers the time-limit check made after the body is read in `_send`.
 - [ ] `_send` replaces `response.stream`, which leans on httpx behaviour; `pyproject.toml` does not pin httpx (the lock file does).
 
 Page fetcher
@@ -64,10 +64,10 @@ Trial and poll. The six ticked points about the trial are closed without a chang
 
 Found by the task reviews, the whole-branch review and the capstone; none blocks the merge.
 
-- [ ] `GatewayClient.complete` reports `httpx.ConnectTimeout` as `timeout`, not `unreachable`
+- [x] `GatewayClient.complete` reports `httpx.ConnectTimeout` as `timeout`, not `unreachable`
   (`src/aiportal/gateway.py`), so a gateway slow to accept a connection is charged to the editor
   as a call that reached it.
-- [ ] `load_roster` accepts a whitespace-only `id` or `upstream_ids` entry (`_is_text` in
+- [x] `load_roster` accepts a whitespace-only `id` or `upstream_ids` entry (`_is_text` in
   `src/aiportal/roster.py` rejects only the empty string).
 - [ ] An editor-in-chief call that crosses local midnight dates the edition the next day
   (`start_edition` reads the day after the call; `run_once` checks it before).

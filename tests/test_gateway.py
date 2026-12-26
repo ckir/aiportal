@@ -1,7 +1,14 @@
+import errno
 import gzip
+import io
 import json
+import logging
+import socket
+import threading
 import traceback
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import httpx
 import pytest
@@ -140,11 +147,35 @@ def test_call_log_has_no_secrets(g, client, tmp_path):
         assert secret not in log
 
 
+class _LocalStandIn(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b'{"data": [{"id": "local"}]}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
 def test_client_ignores_proxy_environment(monkeypatch):
-    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
-        monkeypatch.setenv(name, "http://proxy.invalid:9")
-    with GatewayClient("http://standin", KEY) as client:
-        assert client._http.trust_env is False
+    # A real socket: with a transport passed in, httpx would not read the proxy variables at all.
+    with socket.socket() as closed, HTTPServer(("127.0.0.1", 0), _LocalStandIn) as server:
+        closed.bind(("127.0.0.1", 0))  # bound and never listening: it refuses every connection
+        for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+            for variable in (name, name.lower()):
+                monkeypatch.setenv(variable, f"http://127.0.0.1:{closed.getsockname()[1]}")
+        for variable in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(variable, raising=False)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with GatewayClient(f"http://127.0.0.1:{server.server_port}", KEY) as client:
+                assert [model.id for model in client.list_models(timeout_s=5)] == ["local"]
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def test_unwritable_call_log_costs_no_call(g, client, tmp_path):
@@ -383,3 +414,110 @@ def test_an_empty_content_encoding_is_no_encoding(tmp_path, encoding):
     with client:
         assert [model.id for model in client.list_models()] == ["m"]
         assert client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5).text == "hi"
+
+
+@pytest.mark.parametrize(
+    "failure, outcome",
+    [
+        (httpx.ConnectTimeout, "unreachable"),
+        (httpx.ReadTimeout, "timeout"),
+        (httpx.WriteTimeout, "timeout"),
+        (httpx.PoolTimeout, "timeout"),
+    ],
+)
+def test_only_a_connect_timeout_is_unreachable(failure, outcome):
+    def handle(request):
+        raise failure("too slow", request=request)
+
+    with GatewayClient("http://standin", KEY, transport=httpx.MockTransport(handle)) as client:
+        assert client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5).outcome == outcome
+        with pytest.raises(GatewayUnreachable) as raised:
+            client.list_models()
+    assert raised.value.reason == "timeout"
+
+
+_DISK_FULL = "the call log could not be written: No space left on device"
+
+
+def _answered_despite_the_log(g, client, caplog):
+    g.answer("m", "private-answer-9b2e", routed_via="standin/m")
+    with caplog.at_level(logging.WARNING, logger="aiportal.gateway"):
+        attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert (attempt.outcome, attempt.text) == ("answered", "private-answer-9b2e")
+    assert len(g.requests) == 1
+    assert caplog.record_tuples == [("aiportal.gateway", logging.WARNING, _DISK_FULL)]
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="no /dev/full here")
+def test_a_full_disk_under_the_call_log_keeps_the_answer(g, caplog):
+    with GatewayClient("http://standin", KEY, transport=g.transport, call_log=Path("/dev/full")) as client:
+        _answered_despite_the_log(g, client, caplog)
+
+
+@pytest.mark.parametrize("failing", ["write", "flush", "close"])
+def test_a_call_log_that_fails_keeps_the_answer(g, client, caplog, monkeypatch, failing):
+    def full():
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    class Log(io.StringIO):
+        def write(self, text):
+            if failing == "write":
+                full()
+            return super().write(text)
+
+        def close(self):
+            if self.closed:
+                return
+            super().close()
+            if failing in ("flush", "close"):  # a buffered file flushes as it closes
+                full()
+
+    monkeypatch.setattr(client, "_open_log", Log)
+    _answered_despite_the_log(g, client, caplog)
+
+
+def test_messages_are_sent_unchanged(g, client):
+    messages = [
+        {"role": "system", "content": "  Be brief.\n"},
+        {"role": "user", "content": "K\u00f6ln?"},
+        {"role": "assistant", "content": ""},
+        {"role": "user", "content": "again"},
+    ]
+    g.answer("m", "hello", routed_via="standin/m")
+    client.complete("m", messages, purpose="t", max_tokens=17, timeout_s=5)
+    assert json.loads(g.requests[-1].content) == {"model": "m", "messages": messages, "max_tokens": 17, "stream": False}
+
+
+def test_the_limit_is_checked_after_the_body_is_read(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(gateway, "_monotonic", lambda: now[0])
+    ended = []
+
+    class LateEnd(httpx.SyncByteStream):
+        def __iter__(self):
+            yield ANSWER  # the only chunk, in time
+            now[0] += 100.0
+            ended.append(True)
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=LateEnd()))
+    with GatewayClient("http://standin", KEY, transport=transport) as client:
+        attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert ended == [True]
+    assert (attempt.outcome, attempt.text) == ("timeout", None)
+
+
+@pytest.mark.parametrize(
+    "ms, after, expected",
+    [
+        (10**20, None, None),
+        (10**20, 600, NOW + timedelta(seconds=600)),
+        (None, "9" * 30, None),
+        (None, "9" * 5000, None),
+        (10**20, "9" * 30, None),
+    ],
+    ids=["ms", "ms-then-header", "seconds", "digits", "both"],
+)
+def test_a_retry_time_too_large_to_be_a_date(g, client, ms, after, expected):
+    g.refuse("m", retry_at_ms=ms, retry_after_s=after)
+    attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert (attempt.outcome, attempt.retry_at) == ("refused", expected)

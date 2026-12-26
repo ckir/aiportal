@@ -1,8 +1,9 @@
 """Who may write, and the authorship test."""
 
+import string
 import tomllib
 from collections.abc import Iterable
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from aiportal.gateway import ModelEntry, RoutedVia
@@ -48,6 +49,10 @@ def _is_text(value: object) -> bool:
     return isinstance(value, str) and value != ""
 
 
+# Not casefold(): under it a Kelvin sign equals "k" and a sharp s equals "ss", which are other ids.
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
 def load_roster(path: Path) -> Roster:
     try:
         with path.open("rb") as file:
@@ -71,39 +76,27 @@ def load_roster(path: Path) -> Roster:
             if key not in known:
                 raise RosterError(f"roster {path}: {key} is not a known key of an editor")
         try:
-            editor = Editor(
-                id=table["id"],
-                display_name=table["display_name"],
-                family=table["family"],
-                maker=table["maker"],
-                upstream_ids=table["upstream_ids"],
-                other_names=table.get("other_names", []),
-                ordinary_words=table.get("ordinary_words", []),
-                interviews=table.get("interviews", True),
-            )
+            values = {key: table[key] for key in ("id", "display_name", "family", "maker", "upstream_ids")}
         except KeyError as error:
             raise RosterError(f"roster {path}: an editor lacks the field {error}") from None
+        values |= {key: table.get(key, []) for key in ("other_names", "ordinary_words")}
+        values["interviews"] = table.get("interviews", True)
         for field in ("id", "display_name", "family", "maker"):
-            if not _is_text(getattr(editor, field)):
+            if not _is_text(values[field]):
                 raise RosterError(f"roster {path}: {field} must be a non-empty string")
-        for field in ("display_name", "family", "maker"):
-            if not getattr(editor, field).strip():
+        for field in ("id", "display_name", "family", "maker"):
+            if not values[field].strip():
                 raise RosterError(f"roster {path}: {field} must be a non-empty string, not blank")
         for field in ("upstream_ids", "other_names", "ordinary_words"):
-            values = getattr(editor, field)
-            if not isinstance(values, list) or not all(map(_is_text, values)):
+            if not isinstance(values[field], list) or not all(map(_is_text, values[field])):
                 raise RosterError(f"roster {path}: {field} must be a list of non-empty strings")
-        for field in ("other_names", "ordinary_words"):
-            if not all(name.strip() for name in getattr(editor, field)):
+        for field in ("upstream_ids", "other_names", "ordinary_words"):
+            if not all(name.strip() for name in values[field]):
                 raise RosterError(f"roster {path}: {field} must be a list of names, none blank")
-        if type(editor.interviews) is not bool:
+            values[field] = tuple(values[field])
+        if type(values["interviews"]) is not bool:
             raise RosterError(f"roster {path}: interviews must be true or false")
-        editor = replace(
-            editor,
-            upstream_ids=tuple(editor.upstream_ids),
-            other_names=tuple(editor.other_names),
-            ordinary_words=tuple(editor.ordinary_words),
-        )
+        editor = Editor(**values)
         own = {editor.display_name, editor.family, editor.maker, *editor.other_names}
         if not own.issuperset(editor.ordinary_words):
             raise RosterError(f"roster {path}: an ordinary word of {editor.id} is not one of its names")
@@ -116,8 +109,8 @@ def load_roster(path: Path) -> Roster:
 
 
 def authorship_ok(editor: Editor, routed_via: RoutedVia | None) -> bool:
-    """True only when the upstream id equals one of the editor's, ignoring case."""
+    """True only when the upstream id equals one of the editor's, ignoring the case of ASCII letters only."""
     if routed_via is None:
         return False
-    upstream_id = routed_via.upstream_id.casefold()
-    return any(upstream_id == known.casefold() for known in editor.upstream_ids)
+    upstream_id = routed_via.upstream_id.translate(_ASCII_LOWER)
+    return any(upstream_id == known.translate(_ASCII_LOWER) for known in editor.upstream_ids)
