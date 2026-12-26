@@ -18,6 +18,8 @@ owner, so nothing of the owner's session restarts.
 - Access rules on the database folder; no restart of the owner's user manager, no group membership for the owner.
 - Caddy's default log loses the reader's data for the whole server, and this site's failed requests are left out of it.
 - The old database, the old Caddyfile and the archive of the old site are kept 30 days.
+- AGY-CAPSTONE runs before any actual change (owner, 2026-12-26): over every file this plan touched, and over the exact
+  commands and filled-in files of Part 2. Nothing on the server is changed before the owner has confirmed it GREEN.
 - Every root step, and the deletion of the old site, still needs its own yes at that moment.
 
 ## Global Constraints
@@ -279,7 +281,9 @@ D2), `docs/superpowers/specs/2026-12-25-aiportal-serving-design.md`
 - [ ] **Step 3:** `TODO.md`: tick what Tasks 1 to 4 settle; the rest is ticked by the stage that proves it.
 - [ ] **Step 4: Run the gate; commit** `Design, notes and to-do list in line with plan D2`
 
-**After Task 5:** whole-branch review, AGY-CAPSTONE until the owner confirms GREEN, AGY-TEST-AUDIT, then the owner's
+**After Task 5:** the exact commands and filled-in files of Stages A to F written out in the plan's workspace (not run),
+whole-branch review, AGY-CAPSTONE over all files changed since `49a8c65` and those commands until the owner confirms
+GREEN, AGY-TEST-AUDIT, then the owner's
 word to merge and push. Part 2 uses the merged commit.
 
 ---
