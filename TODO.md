@@ -95,17 +95,18 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
 
 For plan D2 (the installation), and before the site is public:
 
-- [ ] Sixteen slow or silent clients hold up every page when nothing stands before gunicorn's socket
+- [x] Sixteen slow or silent clients hold up every page when nothing stands before gunicorn's socket
   (`docs/measurements/2026-12-25-d1-gunicorn-on-a-socket.md`). Prove through Caddy that an ordinary page is
-  answered within five seconds, with a body declared longer than 32 kB among the cases.
-- [ ] Caddy writes a request that ends in a status of 500 or more to its own log, address included. Keep
+  answered within five seconds, with a body declared longer than 32 kB among the cases. Done on 2026-12-26: under a
+  tenth of a second at the public address (`docs/measurements/2026-12-26-d2-cutover.md`, as for the next three).
+- [x] Caddy writes a request that ends in a status of 500 or more to its own log, address included. Keep
   addresses out of it, and look for every way a reader can cause such an answer.
-- [ ] Try under systemd what a start that is refused does (exit code 3, for example a missing database): it is
+- [x] Try under systemd what a start that is refused does (exit code 3, for example a missing database): it is
   tried again every 60 seconds, so that the site comes back by itself once the cause is gone, and gunicorn says
   READY before the application is loaded. Look at what the socket unit does meanwhile.
 - [x] The restore steps must put the database back into WAL mode: a backup is in `delete` mode, and the front
   desk does not change it. Done in `df52f01`: the restore that `ops/public/release.py` prints ends by setting WAL.
-- [ ] The two accounts must both be able to write the database's companion files, and the owner to read
+- [x] The two accounts must both be able to write the database's companion files, and the owner to read
   `page-totals.json` (mode 640).
 - [ ] The upgrade lock belongs to the data directory, not the database file.
 - [x] Bring the design (`docs/superpowers/specs/2026-12-25-aiportal-serving-design.md`) in line with what plan D1
@@ -209,9 +210,13 @@ Tools:
 - [ ] A closed terminal ends `release.py` or `undo.py` without the report of how far it came.
 - [ ] `undo.py` writes over the owner's cookie secret at its original name and does not keep what stood there (Stage C
   keeps the original as `cookie.secret.before-d2`).
-- [ ] When the installation is finished, bring the texts in line: `ops/public/README.md` ("Nothing here is installed yet", "Not
-  done yet", "Not settled") and `README.md` (the row of D2, "not public yet").
+- [ ] On 2026-12-27, after 03:20: the first backup that the timer made by itself, and `aiportal readers` (plan D2, the last
+  step of Stage E).
+- [ ] On 2027-01-25 ask the owner whether what was kept for the way back may go: the old database and cookie secret (names
+  ending in `.before-d2`), `/etc/caddy/Caddyfile.before-d2`, and the archive of the old site in the owner's home.
 - [ ] `src/aiportal/backup.py` checks its copy's length, not the database's: a database cut short inside its last page gives a
   backup that passes, with zeros in place of the missing bytes. `undo.py` looks at the database's length first.
 - [ ] `move_back` in `ops/public/undo.py`, called alone, accepts a database cut short inside its last page; `undo` itself looks
   first (`_check`). Put the look at the length into `_copy`, so that every caller has it.
+- [ ] The `agy_ask` tool (clavity-ls 0.21.1) reports a stall after 600 seconds in all, although agy was still working (measured
+  twice, 78 to 110 new steps). Wait for its reply file; do not send the question again.

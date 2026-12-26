@@ -13,18 +13,17 @@ unattended every day and judged by readers, is something an AI enthusiast enjoys
 
 ## Status
 
-Under construction. Nothing is public yet: the site runs on the owner's machine only. It will be
-served at `https://kirgoussios.com`; the portal is not served there yet.
+Under construction, and public since 2026-12-26 at <https://kirgoussios.com>.
 
 | Plan | What it builds | State |
 |---|---|---|
 | S0 | The gateway client, the roster, the plain-code checks, an availability poll | done |
 | N1 | The newsroom for prompt matchups | running |
-| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | built; runs on the owner's machine, for that machine only |
+| F | The front desk: pages, blind votes, the reveal, the ranking, profiles, RSS | running, in public |
 | I1, I2 | The weekly interview: the newsroom side, and its pages on the front desk | built |
 | N2 | The news path: sources, articles with links, a second model's check | not started |
 | D1 | Serving the public, the code: gunicorn on a socket, a settings file, page totals, backups, templates for the installation | built |
-| D2 | Serving the public, the installation on the owner's machine | code built, not installed |
+| D2 | Serving the public, the installation on the owner's machine | installed on 2026-12-26 |
 
 Weekly interviews with one model are made, stored and shown on the site under Interviews.
 
@@ -123,7 +122,7 @@ out of interviews with `interviews = false` on its entry in `config/roster.toml`
 while that model's interview is open ends that interview as failed.
 
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
-machine only; [Serving](#serving) says how it is to be served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
+machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
 would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes
 are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that the newsroom has not yet moved to
 schema version 3.
@@ -132,12 +131,12 @@ The unit files in `ops/dev/` are for development on one machine. They run a froz
 under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a
 running timer or the front desk. `aiportal-frontdesk.service` keeps the front desk running and
 restarts it after a failure; its output goes to the journal
-(`journalctl --user -u aiportal-frontdesk`).
+(`journalctl --user -u aiportal-frontdesk`). Where the public installation runs, that unit is stopped and disabled.
 
 ## Serving
 
-The portal is not public yet. What it needs from the code is here, and so are plan D2's templates and
-scripts; the site is not installed.
+The portal is public: Caddy stands before gunicorn, on the owner's machine. The installation and its checks
+are recorded in [docs/measurements/2026-12-26-d2-cutover.md](docs/measurements/2026-12-26-d2-cutover.md).
 
 **gunicorn.** In public the front desk runs under gunicorn with `ops/public/gunicorn.conf.py`. It
 listens only on a Unix socket: the one systemd passes to it, or else the absolute path in
@@ -154,7 +153,7 @@ totals beside that database. With the settings in `config/`, pages can be read b
 refused: they name no address header, and a connection over a Unix socket has no address of its own.
 
 gunicorn alone does not keep answering when slow clients hold every thread; the proxy in front of
-it has to read requests whole, which is still to be proved.
+it reads requests whole, up to 32 kB. With sixteen slow visitors a page then took under a tenth of a second.
 
 **The settings file.** The variables in the table above may also be given in a TOML file, under the
 same names (`AIPORTAL_DB_FILE = "..."`), each a string that is not empty. Every one but

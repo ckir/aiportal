@@ -1,8 +1,8 @@
 # Files for the public installation
 
-Templates and scripts for serving the site at `https://kirgoussios.com`. **Nothing here is installed
-yet.** Plan D2 (`docs/superpowers/plans/2026-12-26-aiportal-d2-installation.md`) installs it, and
-every step that needs root is shown to the owner before it is applied.
+Templates and scripts for serving the site at `https://kirgoussios.com`. They were installed on 2026-12-26
+by plan D2 (`docs/superpowers/plans/2026-12-26-aiportal-d2-installation.md`); what was measured is in
+`docs/measurements/2026-12-26-d2-cutover.md`. A change to an installed file is shown to the owner before it is applied.
 
 | File | What it is | Where it goes |
 |---|---|---|
@@ -44,8 +44,8 @@ installation. `aiportal.tmpfiles.conf` uses it.
 
 ## Installing
 
-Not done yet. The plan's Part 2 holds the steps and checks in full. Each stage will first show the
-owner its root commands and file texts and wait for a yes. A failed check stops the plan.
+Done on 2026-12-26. The plan's Part 2 holds the steps and checks in full. Each stage first showed the
+owner its root commands and waited for a yes. This is the order, for another time:
 
 - **Stage A, preparation:** first the owner's own `~/.config/aiportal/settings.toml`, naming the
   present database, before anything is put in `/etc/aiportal`; otherwise the newsroom and the
@@ -61,11 +61,11 @@ owner its root commands and file texts and wait for a yes. A failed check stops 
 - **Stage E, checks at the public address:** the pages, the reader's address in no log, slow visitors.
 - **Stage F, the old site:** archived, and deleted only after the owner has seen the new one.
 
-The installation ends with nothing listening on `127.0.0.1:31420`.
+After the installation nothing listens on `127.0.0.1:31420`.
 
 ## Releasing
 
-After the installation a release goes this way and no other. The owner runs, from the working
+A release goes this way and no other. The owner runs, from the working
 repository, in a shell that sets no `AIPORTAL_*` variable:
 
 ```sh
@@ -95,13 +95,13 @@ python3 -I ops/public/undo.py CADDYFILE_BACKUP
 `CADDYFILE_BACKUP` is the Caddyfile copy of Stage D, `/etc/caddy/Caddyfile.before-d2`. After a complete Stage C and before Stage D, a
 copy of the present Caddyfile serves; the account `caddy` must be able to read it. The script presumes
 that Stage C is complete. For a Stage C that stopped before its end there is a separate way back,
-`c-back.sh`, kept with the plan's written-out commands while the installation runs.
+`c-back.sh`, which was kept with the plan's written-out commands during the installation.
 
 It lists its steps and waits for the word `undo`. It puts the old Caddyfile back, stops and disables
 the front desk's system units, copies the current database to its old place, copies the cookie secret
 back, points the owner's settings file there, and starts the timers and the private front desk on
-`127.0.0.1:31420` again. The old Caddyfile serves the old site, so this is for the time before that
-site's files are deleted. Once Stage F has deleted them, unpack their archive first:
+`127.0.0.1:31420` again. The old Caddyfile serves the old site, whose files Stage F
+deleted, so unpack their archive first:
 `sudo tar -C /var/www/html -xzf ~/old-site-2026-12-26.tar.gz`.
 
 It does not remove the account, `/opt/aiportal`, `/etc/aiportal`, the tmpfiles rule, the disabled
@@ -118,7 +118,5 @@ are then only in the `.left-` file. The script says so before it asks for the wo
 
 ## Not settled
 
-- The Caddyfile has been tried on private sockets only. Stage E checks at the public address that a
-  reader's address reaches no log.
-- The service's restrictions are those `aiportal-frontdesk.service` sets. They have not been tried
-  under systemd yet (Stage B), and whether to add more is to be measured.
+- The service's restrictions are those `aiportal-frontdesk.service` sets, tried under systemd in Stage B.
+  Whether to add more is to be measured.
