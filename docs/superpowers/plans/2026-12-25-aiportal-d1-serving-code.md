@@ -67,6 +67,8 @@ the templates of Task 9.
   (`gunicorn/http/wsgi.py:248-249`; measured on Python 3.14.4).
 - A name in the configuration file that gunicorn does not know is ignored without a word
   (`gunicorn/app/base.py`, "Ignore unknown names"), so a misspelt setting looks like a set one.
+- `GUNICORN_CMD_ARGS` is applied after the configuration file (`gunicorn/app/base.py:171`) and wins over
+  every line of it: measured, it moves the bind to a network port and puts gunicorn's own logger back.
 - gunicorn uses passed sockets only when `LISTEN_PID` is its own process id, and then removes both
   variables from its environment (`gunicorn/systemd.py:35-43`). So the configuration file must make
   the same check, and a reload (SIGHUP), which runs the file again without them, ends the server
@@ -310,8 +312,9 @@ def test_a_command_reads_the_settings_file(monkeypatch, tmp_path, capsys):
   `""`.
 
 Rules (design 5.2, decisions 6 and 7). With the setting empty: `request.remote_addr or ""`, as
-today. With it set: the header's value, unchanged, must be accepted by `ipaddress.ip_address`;
-otherwise `""`. No stripping. A header sent twice reaches the application as one value joined with
+today. With it set: the header's value, unchanged, must hold no `%` and be accepted by
+`ipaddress.ip_address`; otherwise `""`. (Python takes anything after `%` in an IPv6 address as its scope, commas
+included, so without the first rule `::ffff:203.0.113.7%x, 198.51.100.1` is an address.) No stripping. A header sent twice reaches the application as one value joined with
 a comma (measured, under gunicorn and in Flask's test client), so it is refused by the same rule. The connection's address and every other header are never
 consulted. In `react`, after the Origin check and before `limiter.allow`: an empty address
 answers 403 with the existing `_UNAVAILABLE` text. In `matchup`, an empty address already gives
@@ -328,7 +331,8 @@ client_address_header = ""
 `load_frontdesk_config` refuses a value that is not a string, or is non-empty and does not match
 `[A-Za-z][A-Za-z0-9-]*`, with the reason `must be empty or a header name of letters, digits and
 hyphens`. It also refuses a `host` other than `127.0.0.1` or `::1`, with the reason `must be
-127.0.0.1 or ::1: this command is for this machine only` (design 5.1).
+127.0.0.1 or ::1: this command is for this machine only` (design 5.1); one that is not a string or is empty keeps today's
+`must be a string`.
 
 - [ ] **Step 1: Write the failing tests.** In `tests/test_frontdesk_config.py`, following that
   file's existing way of writing a settings file and expecting `ConfigError`: the header accepts
@@ -366,6 +370,7 @@ def test_the_header_is_the_address_and_the_connection_is_ignored(header_app, db)
     [], [(HEADER, "")], [(HEADER, "203.0.113.7, 198.51.100.1")], [(HEADER, " 203.0.113.7 x")],
     [(HEADER, "not-an-address")], [(HEADER, "203.0.113.7:443")],
     [(HEADER, "203.0.113.7"), (HEADER, "203.0.113.7")],
+    [(HEADER, "::ffff:203.0.113.7%x"), (HEADER, "198.51.100.1")],
     [("X-Forwarded-For", "203.0.113.7")], [("X-Real-Ip", "203.0.113.7")],
 ])
 def test_without_one_good_value_there_is_no_form_and_no_vote(header_app, db, headers):
@@ -442,14 +447,15 @@ def test_with_no_header_named_the_connection_is_the_address(app, db):
 `ops/public/gunicorn.conf.py`, complete:
 
 ```python
-"""gunicorn's settings for the front desk. Before changing a line read "What gunicorn 27.0.1 does" in
-docs/superpowers/plans/2026-12-25-aiportal-d1-serving-code.md: each closes something found in its
-source, and gunicorn ignores a misspelt name without a word."""
+"""gunicorn's settings for the front desk. Each line closes something found in the source of gunicorn
+27.0.1: read there what a setting does before changing it. A misspelt name is ignored without a word."""
 
 import os
 
 if "PORT" in os.environ:
     raise SystemExit("PORT is set: the front desk listens on a Unix socket only")
+if "GUNICORN_CMD_ARGS" in os.environ:  # read after this file, so it would win over every line of it
+    raise SystemExit("GUNICORN_CMD_ARGS is set: it would override this file")
 # gunicorn's own test (gunicorn/systemd.py): it uses a passed socket only under this process id, and
 # would otherwise listen on 127.0.0.1:8000.
 if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
@@ -593,6 +599,7 @@ def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
     ({"AIPORTAL_SOCKET": "relative.sock"}, "no socket passed by systemd"),
     ({"AIPORTAL_SOCKET": "", "LISTEN_FDS": "1", "LISTEN_PID": "1"}, "no socket passed by systemd"),
     ({"PORT": "8765"}, "PORT is set"),
+    ({"GUNICORN_CMD_ARGS": "--log-level info"}, "GUNICORN_CMD_ARGS is set"),
 ])
 def test_it_refuses_to_start_without_a_socket_of_its_own(tmp_path, env, said): ...
     # the process ends by itself within 10 s with code 1, its output has `said` and no "Listening at"
@@ -613,7 +620,7 @@ def test_every_name_in_the_configuration_is_gunicorn_s(monkeypatch): ...
 
   A comment in place of a body fixes what the test does and asserts; write exactly that. The marker
   test needs the application's own log lines to change (Task 4): here it is marked
-  `xfail(strict=True, reason="Task 4")`.
+  `xfail(strict=True, reason="the application's own log lines still quote the path")`.
 
   `tests/test_gunicorn_log.py` drives `QuietLogger(gunicorn.config.Config())` directly with a handler
   that collects records on `gunicorn.error`: one case per rule above, each with `MARK` in the
@@ -632,7 +639,7 @@ def test_every_name_in_the_configuration_is_gunicorn_s(monkeypatch): ...
 ### Task 4: The application's own log lines
 
 **Files:**
-- Modify: `src/aiportal/frontdesk/app.py` (`log_failure`, `failed`, a `log_exception` override),
+- Modify: `src/aiportal/frontdesk/app.py` (`log_failure`, `failed`, a filter on its logger),
   `src/aiportal/frontdesk/server.py` (the length limit)
 - Test: `tests/test_frontdesk_matchup.py`, `tests/test_cli.py`, `tests/test_frontdesk_served.py`
 
@@ -641,9 +648,11 @@ Rules (design 5.3, decision 8). A line is `<METHOD> <endpoint> : ...` with `-` w
 - `DatabaseError`, `sqlite3.Error`, `OSError` at the database: `GET matchup: DatabaseError: <text>`,
   the text through `printable` and cut at 300 characters.
 - Any other exception: `GET matchup: RuntimeError (at <file name>:<line>)`, without its text.
-- Flask's `Exception on <path>` line, written when something fails outside the error handlers (in
-  `add_headers` or in an error handler itself), is replaced by overriding `Flask.log_exception` in a
-  small subclass in `app.py`; it writes the second form.
+- Flask writes two lines of its own with a traceback: `Exception on <path>` (`flask/app.py:875`), when
+  something fails outside the error handlers, and `Request finalizing failed ...` (`:948`), when an
+  `after_request` function fails on the error page too. One `logging.Filter`, a single module-level
+  instance on `app.logger`, turns every record that carries `exc_info` into the second form and clears
+  `exc_info`, so any other such line is covered as well.
 - `METHOD` is written only when it is GET, HEAD, POST, PUT, DELETE, PATCH or OPTIONS, else `OTHER`: a
   client chooses that word too.
 - `server.py`: `request failed outside the application: <ErrorType>`, without the error's text, which
@@ -663,7 +672,11 @@ Rules (design 5.3, decision 8). A line is `<METHOD> <endpoint> : ...` with `-` w
   `app.config["PROPAGATE_EXCEPTIONS"] = False`; `GET /matchup/1?q=zq9marker`: status 500, two records, neither
   with `zq9marker` in its message or with `exc_info`. Prototyped: today the second is `Exception on
   /matchup/1 [GET]` with a traceback), `test_an_unknown_method_is_not_logged_as_sent` (the test registers a
-  `before_request` that raises; method `ZQ9MARKER` on `/matchup/1`: the line starts `OTHER -: `). Remove the `xfail`
+  `before_request` that raises; method `ZQ9MARKER` on `/matchup/1`: the line starts `OTHER -: `), `test_a_failure_outside_the_handlers_names_the_route` (`render_template` fails once, `GET
+  /models/zq9marker`: one record, it starts `GET profile: `, no `zq9marker`), `test_a_failure_after_every_request_is_not_quoted`
+  (the test registers an `after_request` that always raises `RuntimeError("zq9marker")`: no record has `zq9marker` or
+  `exc_info`), `test_a_database_error_s_text_stays_on_one_line` (`sqlite3.OperationalError("a\nb\x1b")`: `ab` in the
+  line, neither character). Remove the `xfail`
   of Task 3.
 - [ ] **Step 2: Run them, see them fail. Step 3: implement. Step 4: the whole suite passes, none xfailed.**
 - [ ] **Step 5: Commit** `Front desk: log lines name the route, never the path`.
@@ -684,6 +697,9 @@ Rules (design 5.3, decision 8). A line is `<METHOD> <endpoint> : ...` with `-` w
 Rules (design 5.4, decisions 9 and 11).
 - A profile answers 404 unless the model is on the roster, `closed_entries_of` gives an entry, or it
   has a visible interview.
+- A matchup page links an author's name only when that profile answers 200; else the name stands without
+  a link. Tested by `test_a_departed_model_is_not_linked_before_it_has_a_profile`: a reader who has voted on an
+  open matchup with `old-1` sees `old-1` and no `/models/old-1`, and sees the link once the matchup has closed.
 - All five uses of `display_name` in `app.py` and `feed.py` (`_columns`, `home`, `models`, `profile`,
   `_results`) pass the stored names, read once per request. In `profile` this replaces the special
   case that reads `newest.display_name`.
@@ -704,7 +720,7 @@ def test_a_departed_model_has_a_profile_once_a_matchup_has_closed(app, db, clock
 
 @pytest.mark.parametrize("path", ["/", "/models", "/models/old-1", "/matchup/1", "/feed.xml"])
 def test_a_departed_model_goes_by_its_stored_name(app, db, clock, path):
-    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
+    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"), texts=["One.", "Two.", "Three."])
     add_votes(db, m, {"old-1": 5})
     add_interview(db, editor_id="old-1", display_name="Older Name")
     add_interview(db, editor_id="old-1", display_name="Old One", group_id="g2", published_at=T0 + timedelta(days=1))
@@ -733,7 +749,7 @@ def test_control_characters_are_not_sent(app, db, clock, path):
 def test_only_the_digits_0_to_9_make_a_number(app, db, path):
     add_matchup(db); add_interview(db)
     assert browser().get(path).status_code == 404
-    assert browser().post("/matchup/١/react").status_code in (404, 411)
+    assert browser().post("/matchup/١/react", data={"choice": "1"}).status_code == 404   # with a body: without one 411 comes first
 ```
 
   `add_votes` needs the matchup's editors only; the interview helper stores each `display_name` as
@@ -757,7 +773,9 @@ def test_only_the_digits_0_to_9_make_a_number(app, db, path):
 Rules (design 5.4, decision 10).
 - `allow`: from the front of `_calls`, drop keys whose newest call is older than the window, stopping
   at the first that is not. An allowed call moves its key to the end. Above `max_keys`, the front key
-  is dropped; it starts afresh if it returns, which is accepted.
+  is dropped; it starts afresh if it returns, which is accepted. `_calls` is a `collections.OrderedDict`:
+  finding the first key of a plain `dict` steps over every entry removed before it (measured with 10,000
+  keys: 11 to 21 microseconds a call against 3, and 93 to 100 ms against 7 to 10 for the call that expires all).
 - `load_or_create_secret`: a missing file is written under a temporary name in the same folder,
   created with mode 600, and given its name by `os.link`, which fails when another process was first
   (that one's secret is then read). So a crash can no longer leave an empty file. A file that is
@@ -783,6 +801,11 @@ Rules (design 5.4, decision 10).
     `dict` subclass holding the same items whose `items`, `values`, `keys` and `copy` raise and whose
     iterator counts what it gives: one `allow("new")` takes at most 2.
   - `test_a_refused_call_does_not_keep_a_key_alive`: a key refused at 59 s is dropped at 61 s.
+  - `test_an_allowed_call_puts_its_key_last`: `allow` for `a`, `b`, `a` leaves the keys in the order `b`, `a`,
+    and `_calls` is an `OrderedDict`.
+  - `test_a_secret_file_that_cannot_be_read_is_not_replaced`: a secret in a file of mode 0: `SettingsError`
+    with `cookie secret file`; after chmod the file holds the same bytes, and the folder nothing else.
+  - in `tests/test_settings.py`, the gateway key's messages begin with `key file` or `cannot read key file`.
   - `test_an_empty_secret_file_is_replaced` (`""` and `" \n"`; modes 600 and 640 before): a secret of 64
     characters comes back, the file holds it, its mode is 600, the folder holds nothing else, one
     warning names the path, and the secret is in no record.
@@ -830,7 +853,7 @@ Rules (design 5.5, decision 12).
   `os.replace`. A failed write logs one warning, removes the temporary file, keeps the counts, and the
   next attempt is an interval later. `count` never raises, and the application also guards the call:
   an exception from it is logged by type and the page is sent.
-- Shape: an object; keys that `date.fromisoformat` accepts and that are ten characters long; values
+- Shape: an object; keys that are a day as `date.isoformat` writes it (so not `2026-W52-5`); values
   objects with keys in `KINDS` and whole numbers of zero or more (`true` is not a number).
 - `aiportal readers` opens the database with `open_db_readonly` and prints, newest day first, a line
   for each day found in either source, then the returning readers:
@@ -853,11 +876,15 @@ Rules (design 5.5, decision 12).
   - `test_it_adds_to_the_file_it_finds`; `test_writes_are_an_interval_apart`: at 59 s no file, at 60 s
     a file; `test_flush_writes_only_what_is_new`: a second `flush` leaves the file's `st_ino` alone.
   - `test_a_file_of_the_wrong_shape_is_moved_aside`, for `[`, `[]`, `{"2026-13-01": {}}`,
-    `{"20261225": {}}`, `{"2026-12-25": []}`, `{"2026-12-25": {"nope": 1}}`, and `{"home": -1}`,
+    `{"20261225": {}}`, `{"2026-W52-5": {}}`, `{"2026-12-25": []}`, `{"2026-12-25": {"nope": 1}}`, and `{"home": -1}`,
     `{"home": true}`, `{"home": 1.5}` under a good day: the bytes are kept under the new name, and
     counting starts from empty and is written.
   - `test_a_file_that_cannot_be_opened_is_left_alone`: mode 0; counts are in `snapshot`, `flush` changes
     neither its bytes (read after chmod) nor the folder's list of names.
+  - `test_a_bad_file_that_cannot_be_moved_is_left_alone`: the rename raises `PermissionError`, and, as a second
+    case, the name it would get exists already: counts are in `snapshot`, and `flush` changes no file's bytes.
+  - `test_counts_from_several_threads_add_up`: four threads, each 500 times `count` under a
+    `sys.setswitchinterval(1e-6)` that is restored: the total is 2,000. It must fail without the lock.
   - `test_a_failed_write_is_tried_again`: `os.replace` fails once: one warning, no temporary file, no
     exception; an interval later the file holds every count.
   - `test_a_reader_never_sees_half_a_file`: one thread calls `count` 2,000 times with
@@ -871,9 +898,12 @@ Rules (design 5.5, decision 12).
 
   In `tests/test_readers.py`: a database with two matchups and three reactions inserted by
   `record_reaction` (reader A on 24 and 25 December, reader B on the 25th) and a totals file, giving
-  exactly the block above; the no-file and wrong-shape cases; that the command leaves the folder's list
+  exactly the block above, but for reader B acting twice on the 25th, once in each matchup, still one reader;
+  a day with one page (`1 page`); the no-file and wrong-shape cases; that the command leaves the folder's list
   of names as it was, the two companion files aside. In `tests/test_frontdesk_served.py`:
-  `test_the_totals_are_written_when_the_server_stops`: three pages, `stop()`, the file holds three.
+  `test_the_totals_are_written_when_the_server_stops`: three pages, `stop()`, the file holds three. In
+  `tests/test_page_totals.py`, `test_the_frontdesk_command_counts_nothing`: `make_app` without `count_page`
+  serves a page: no `page-totals*` in the database's folder.
 - [ ] **Step 2: Run them, see them fail. Step 3: implement. Step 4: the whole suite passes.**
 - [ ] **Step 5: Commit** `Front desk: page totals, and a command for readers who came back`.
 
@@ -900,23 +930,41 @@ Rules (design 5.6, decision 13), in this order:
    (`fcntl.flock` on its descriptor, without waiting) until the run ends; a second run is refused:
    `a backup is in progress`. Only then is a `.partial` left by a killed run removed.
 3. The final name is `aiportal-<20261225T183000Z>.db`; if it exists, refused, nothing changed.
-4. The copy is made by `source.backup(copy, pages=16, progress=_copied)` into the final name plus `.partial`, created with mode
-   600, and set to `PRAGMA journal_mode = DELETE`, so that it is one file.
-5. The check: `PRAGMA integrity_check` gives the one row `ok`, and `user_version` is the source's.
-6. `os.rename` to the final name; then all but the newest `keep` files matching
-   `aiportal-????????T??????Z.db` are deleted, by name. No other file is touched.
+4. The copy is made by `source.backup(copy, pages=-1, progress=_copied)` into the final name plus `.partial`, created with mode
+   600, and set to `PRAGMA journal_mode = DELETE`, so that it is one file. In one step: between steps a write to
+   the source starts the copy again, so under steady votes a copy in steps never ends. In WAL mode the one step
+   holds up no writer. The connection that wrote the copy is then closed.
+5. The check, on a new connection to the `.partial` opened with `mode=ro` (the one that wrote it answers from its
+   memory, and passes a file whose first page is damaged): `PRAGMA integrity_check` gives the one row `ok`, `user_version` is the source's, and the
+   file is `page_count` times `page_size` bytes long (`integrity_check` can pass a file cut short in its last page).
+6. `os.rename` to the final name and `os.fsync` of the folder; then all but the newest `keep` files matching
+   `aiportal-????????T??????Z.db` are deleted, by name, but never the copy just made (after a clock set back its
+   name can be the oldest, and fifteen stay). No other file is touched.
 
 A failure at 4 or 5 removes the `.partial` file and its companions, deletes nothing else and raises
-`BackupError`. Both connections are closed before a rename or a removal. `aiportal
-db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr and returns 1.
+`BackupError`, in one line; damage found by the check is said of the copy, not of the database. Both connections are closed before a rename or a removal. `aiportal
+db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr and returns 1. A missing database's
+message names its path: the command runs from a timer, where a wrong path must be seen.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_backup.py`:
   - `test_a_backup_is_a_whole_database`: its rows equal the source's; file mode 600, folder 700; the
     folder holds that one file.
-  - `test_a_vote_cast_during_the_copy`: five matchups of 9,000-character texts (over 60 pages), and
-    `_copied` replaced by one that, on its first call, records a reaction through a second connection
-    and notes how many pages remained: some did. The copy passes `PRAGMA integrity_check`; the
-    reaction is in it or in the next one. (Prototyped 2026-12-25: SQLite takes the change in.)
+  - `test_votes_during_the_copy_do_not_hold_it_up`: five matchups of 9,000-character texts (over 60 pages), and
+    `_copied` replaced by one that records a reaction of a new reader through a second connection at each call and
+    raises after twenty calls. The run ends; the copy passes `PRAGMA integrity_check`; every reaction is in it or
+    in the next one. (Tried 2026-12-25: with `pages=16` the copy starts again at every call.)
+  - `test_a_damaged_copy_is_refused`: with fourteen copies present, `_problem` replaced by one that first writes
+    zeros over bytes 100 to 3999 of the `.partial` and then calls the real one: `BackupError`, the same fourteen
+    names. It must fail when the check uses the connection that wrote the copy, and when `integrity_check` is skipped.
+  - `test_what_the_check_reports_is_believed`: damage for which `integrity_check` returns rows and does not raise
+    (the test asserts that it does so): refused, in one line. It must fail when the rows are ignored.
+  - `test_a_copy_cut_short_is_refused`: 100 bytes cut off the end before the check: `BackupError`.
+  - `test_a_copy_of_another_version_is_refused`: the real `_problem` on a good copy gives `None` for its version and
+    a text naming both versions for another.
+  - `test_the_copy_has_no_final_name_until_it_is_checked`: seen from a `_problem` that calls the real one, the
+    folder holds only `<final name>.partial`, mode 600.
+  - `test_the_name_is_utc`: `now` at UTC+5 gives the UTC name; a naive `now` raises `ValueError`, no folder made.
+  - `test_after_a_clock_set_back_the_new_copy_stays`: fourteen later names present: the new copy is there too.
   - `test_fourteen_are_kept`: fifteen runs a day apart leave the newest fourteen, and leave
     `notes.txt`, `aiportal-v2-backup-20261225T110118Z.db` and a folder named
     `aiportal-20200101T000000Z.db.d` alone.
@@ -929,7 +977,7 @@ db-backup` prints `backed up to <path>` and returns 0; an error goes to stderr a
     and the `.partial` is still there.
 
   In `tests/test_cli.py`: `test_db_backup_prints_where` and `test_db_backup_reports_a_missing_database`
-  (the message on stderr, 1, no database created).
+  (the message on stderr with the path in it, 1, no database created).
 - [ ] **Step 2: Run them, see them fail. Step 3: implement. Step 4: the whole suite passes.**
 - [ ] **Step 5: Commit** `A backup command that checks its copy and keeps fourteen`.
 
@@ -969,7 +1017,10 @@ What each file fixes (design 5.8, 6.1, 6.2, 6.4). Paths: `/opt/aiportal` (checko
   `AIPORTAL_FRONTDESK_FILE`, `AIPORTAL_COOKIE_SECRET_FILE`. `settings-owner.toml`:
   `AIPORTAL_DB_FILE` only.
 - `Caddyfile.site`: the three site blocks of design 6.4 as a proposal D2 measures and may
-  change, each line that is unmeasured carrying a `# to measure in D2` comment: the https block
+  change; the head of the file says that nothing in it is measured yet, and no line repeats it: the https block
+  with `request_header -Incremental` (with `request_buffers` set, Caddy v2.11.9 refuses a request that has a body
+  and `Incremental: ?1` with 501, `modules/caddyhttp/reverseproxy/reverseproxy.go:828` and `:1937`, and logs it
+  with the reader's address, `modules/caddyhttp/server.go:780`: any reader could cause that),
   with `reverse_proxy unix//run/aiportal/frontdesk.sock`, `request_buffers 32k`, `header_up
   X-Aiportal-Client-Address {remote_host}`, a keep-alive to the socket shorter than gunicorn's 5
   seconds (so that Caddy does not reuse a connection gunicorn is closing), the `Strict-Transport-Security` header
@@ -984,10 +1035,13 @@ What each file fixes (design 5.8, 6.1, 6.2, 6.4). Paths: `/opt/aiportal` (checko
   differs from `config/frontdesk.toml` in exactly the three keys above; both settings files load
   through `load_settings({"AIPORTAL_SETTINGS_FILE": ...})`; `gunicorn.conf.py` compiles and,
   executed with `LISTEN_FDS=1` and `LISTEN_PID` set to the test's own process id, defines no
-  `bind` and the values of decision 4; the unit files, read as text, contain each directive listed above exactly once and
-  the fixed paths; no file under `ops/public/` contains `@` followed by capitals and `@` other
+  `bind` and the values of decision 4; the unit files, read as text, hold in each section exactly the expected
+  directives, in order, and nothing else; every template but the README holds only printable ASCII,
+  tabs and line feeds, and no backslash, comments included (in a Caddyfile one inside a comment joins the next line
+  to it, `caddyconfig/caddyfile/lexer.go:231`); the folder's tracked files are exactly the ten; no file under `ops/public/` contains `@` followed by capitals and `@` other
   than `@OWNER@`; no unit has a line starting `ExecReload` or `Environment`; in `Caddyfile.site`, comments
-  removed, no line's first word is `log` and `trusted_proxies` does not occur. And in
+  removed, the lines equal the expected ones; its socket is the socket unit's, and its header the one
+  `frontdesk.toml` names. And in
   `tests/test_db.py`: `test_companion_files_take_the_database_files_mode`: under `os.umask(0o077)`
   (restored in a `finally`), a database made by `open_db`, chmod 660, companions removed, opened
   again and written: the `-wal` and `-shm` files are mode 660.
@@ -1024,10 +1078,13 @@ runtime checkout moves to the new commit with `uv sync` (which now installs guni
 timer is stopped and waited for first, the old front desk unit is restarted (it still runs
 `aiportal frontdesk`, the development server, until D2), and `/`, `/about` and a matchup page
 are fetched. `config/frontdesk.toml` gains one key with a default that changes nothing. No
-database change, no backup needed. Four things change on the live machine at once: every command looks
+database change, no backup needed. These things change on the live machine at once: every command looks
 for a settings file (there is none in either place, checked 2026-12-25); the front desk refuses a
 `host` other than this machine (the shipped value is allowed); its log names the error's type and place
-where it used to carry the error's text; `db-upgrade` no longer creates a database. The backup timer and everything under `ops/public/` wait for
+where it used to carry the error's text; `db-upgrade` no longer creates a database; the About page has its new
+sentences on privacy; an address with digits of another script, or of a departed model whose only entry is in an open
+matchup, answers 404; departed models appear under their stored names, and control characters are left out of
+pages; a blank cookie secret is replaced, where the start used to be refused. The backup timer and everything under `ops/public/` wait for
 D2. Each step needs the owner's yes.
 
 ## Self-review notes

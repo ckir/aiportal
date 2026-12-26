@@ -17,6 +17,7 @@ rating_prior = 1.0
 reactions_per_minute = 10
 form_token_hours = 12
 cookie_secure = false
+client_address_header = ""
 """
 KEYS = tuple(line.split(" = ")[0] for line in GOOD.splitlines())
 COUNTS = ("port", "min_votes_per_matchup", "min_matchups_for_rating", "reactions_per_minute", "form_token_hours")
@@ -30,6 +31,7 @@ SHIPPED = FrontDeskConfig(
     reactions_per_minute=10,
     form_token_hours=12,
     cookie_secure=False,
+    client_address_header="",
 )
 
 
@@ -168,6 +170,29 @@ def test_an_origin_is_accepted_as_site_url(tmp_path, url):
 @pytest.mark.parametrize("value", ['""', "5"])
 def test_a_host_that_is_no_string_is_refused(tmp_path, value):
     _assert_refused(tmp_path, "host", value, "must be a string")
+
+
+@pytest.mark.parametrize("value", ["", "X-Aiportal-Client-Address"])
+def test_an_address_header_or_none_is_accepted(tmp_path, value):
+    assert _load(tmp_path, _set("client_address_header", f'"{value}"')).client_address_header == value
+
+
+@pytest.mark.parametrize("value", ["3", "true", '"X_Under"', '"Bad Name"', '"-x"'])
+def test_an_address_header_that_is_no_header_name_is_refused(tmp_path, value):
+    _assert_refused(
+        tmp_path, "client_address_header", value,
+        "must be empty or a header name of letters, digits and hyphens",
+    )
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
+def test_a_loopback_host_is_accepted(tmp_path, host):
+    assert _load(tmp_path, _set("host", f'"{host}"')).host == host
+
+
+@pytest.mark.parametrize("value", ['"0.0.0.0"', '"localhost"', '"192.168.1.5"'])
+def test_a_host_that_is_not_this_machine_is_refused(tmp_path, value):
+    _assert_refused(tmp_path, "host", value, "must be 127.0.0.1 or ::1: this command is for this machine only")
 
 
 @pytest.mark.parametrize("content", [None, "port ="], ids=["missing-file", "bad-toml"])

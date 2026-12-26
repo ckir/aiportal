@@ -363,7 +363,8 @@ def open_db(path: Path) -> sqlite3.Connection:
 
 
 def open_db_readonly(path: Path) -> sqlite3.Connection:
-    """For reading only: nothing is created or written. An empty file is let through."""
+    """For reading only: the database is not written, though SQLite may create the `-wal` and `-shm` files
+    beside one in WAL mode. An empty file is let through."""
     connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)
     try:
         _version_of(connection, path, SCHEMA_VERSION)

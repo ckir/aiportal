@@ -1,6 +1,6 @@
 # Development unit for this machine. It runs the front desk from the same frozen checkout as the
 # newsroom, so edits in the working repository do not affect it. It listens on this machine only
-# (config/frontdesk.toml); serving the public is plan D's work.
+# (config/frontdesk.toml); the units for the public site are in ops/public/.
 [Unit]
 Description=aiportal front desk (development server on this machine)
 

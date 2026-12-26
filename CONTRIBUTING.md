@@ -27,7 +27,7 @@ The tests use a stand-in gateway: they call no model and need no access key.
 
 - Add a test that fails without your change, and run the whole suite before you open the pull request.
 - Keep a pull request to one subject, and say in it what changes and why.
-- Tests call no real gateway or site and listen on no network port.
+- Tests call no real gateway or site, and listen only on a Unix socket or on a free port of 127.0.0.1.
 - Never commit an access key, a database or a cookie secret.
 - What a reader's request carries (address, path, header, cookie, form value) is never logged or
   stored. The one exception is the salted digest of the address range a vote came from.

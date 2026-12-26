@@ -13,6 +13,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from aiportal import backup
 from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_frontdesk, open_db_readonly, to_db
 from aiportal.gateway import GatewayClient, GatewayUnreachable
 from aiportal.interview import _eligible, _longest_ago, current_group, owing, week_of
@@ -27,9 +28,22 @@ from aiportal.interview_admin import (
 from aiportal.interview_config import InterviewConfig, load_interview_config
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
+from aiportal.page_totals import KINDS, Totals, TotalsError, read_totals, totals_file
 from aiportal.poll import authorship_or_none, poll_once, poll_report
+from aiportal.readers import by_day, returning
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
+
+
+# The database of the settings last loaded: SQLite's errors do not say which file they are about.
+_database: Path | None = None
+
+
+def _settings() -> Settings:
+    global _database
+    settings = load_settings()
+    _database = settings.db_file
+    return settings
 
 
 def make_client(settings: Settings) -> GatewayClient:
@@ -119,7 +133,7 @@ def _poll_once() -> int:
     if until is not None and datetime.now(UTC) >= until:
         print("poll expired: nothing done")
         return 0
-    settings = load_settings()
+    settings = _settings()
     roster = load_roster(settings.roster_file)
     try:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -149,7 +163,7 @@ def _poll_once() -> int:
 
 
 def _poll_report() -> int:
-    settings = load_settings()
+    settings = _settings()
     roster = load_roster(settings.roster_file)
     out_path = settings.data_dir / "availability.jsonl"
     try:
@@ -181,7 +195,7 @@ def _load_interview(settings: Settings) -> tuple[InterviewConfig | None, ConfigE
 
 
 def _newsroom_run() -> int:
-    settings = load_settings()
+    settings = _settings()
     roster = load_roster(settings.roster_file)
     config = load_newsroom_config(settings.newsroom_file, roster)
     prompts = load_prompts(settings.prompts_file)
@@ -202,7 +216,15 @@ def _newsroom_run() -> int:
 
 
 def _db_upgrade() -> int:
-    settings = load_settings()
+    settings = _settings()
+    try:
+        # `open_db` would create it: after a wrong path that is an empty database nobody asked for.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print(f"there is no database at {settings.db_file}; the newsroom's first run creates it", file=sys.stderr)
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
     try:
         # A run of older code that is still going would write rows without what the new version needs.
         with _newsroom_lock(settings.data_dir) as locked:
@@ -216,28 +238,39 @@ def _db_upgrade() -> int:
     return 0
 
 
-def _frontdesk() -> int:
-    # Here, not at the top: the other commands must run where Flask is not installed.
-    from aiportal.frontdesk.app import create_app
-    from aiportal.frontdesk.config import load_frontdesk_config
-    from aiportal.frontdesk.identity import load_or_create_secret
-    from aiportal.frontdesk.server import SilentRequestHandler
-
-    settings = load_settings()
-    roster = load_roster(settings.roster_file)
-    config = load_frontdesk_config(settings.frontdesk_file)
+def _db_backup() -> int:
+    settings = _settings()
     try:
-        open_db_frontdesk(settings.db_file).close()  # a missing or old file ends the command here
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        # The path, because this runs from a timer, where a wrong one must be seen.
+        print(f"there is no database at {settings.db_file}: nothing to back up", file=sys.stderr)
+        return 1
     except OSError as error:
         return _cannot_use(error, settings.db_file)
-    app = create_app(
-        db_file=settings.db_file,
-        config=config,
-        roster=roster,
-        secret=load_or_create_secret(settings.cookie_secret_file),
-        clock=_now,
-    )
-    print(f"front desk at http://{config.host}:{config.port}", flush=True)
+    try:
+        path = backup.run(settings.db_file, settings.backup_dir, _now())
+    except OSError as error:
+        return _cannot_use(error, settings.backup_dir)
+    print(f"backed up to {path}")
+    return 0
+
+
+def _frontdesk() -> int:
+    # Here, not at the top: the other commands must run where Flask is not installed.
+    from aiportal.frontdesk.config import load_frontdesk_config
+    from aiportal.frontdesk.server import SilentRequestHandler
+    from aiportal.frontdesk.wsgi import make_app
+
+    settings = _settings()
+    config = load_frontdesk_config(settings.frontdesk_file)
+    try:
+        app = make_app(settings, config)  # a missing or old database ends the command here
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    host = f"[{config.host}]" if ":" in config.host else config.host  # an IPv6 address, in a URL
+    print(f"front desk at http://{host}:{config.port}", flush=True)
     # Not left to FLASK_DEBUG: the debugger would run whatever code a page's visitor typed.
     app.run(host=config.host, port=config.port, threaded=True, debug=False,
             request_handler=SilentRequestHandler)
@@ -363,7 +396,7 @@ def _status_of_database(
 
 
 def _newsroom_status() -> int:
-    settings = load_settings()
+    settings = _settings()
     roster = load_roster(settings.roster_file)
     config = load_newsroom_config(settings.newsroom_file, roster)
     interview, interview_error = _load_interview(settings)
@@ -424,9 +457,52 @@ def _newsroom_status() -> int:
     return 0
 
 
+def _number_of(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def _readers() -> int:
+    settings = _settings()
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet")
+        return 0
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    with closing(open_db_readonly(settings.db_file)) as db:
+        db.execute("BEGIN")  # one snapshot: the days and the count belong together
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            print("no newsroom data yet")
+            return 0
+        acted, again = by_day(db), returning(db)
+
+    path = totals_file(settings.db_file)
+    totals: Totals = {}
+    code = 0
+    try:
+        path.stat()  # `read_totals` gives nothing both for no file and for an empty object
+        totals = read_totals(path)
+    except FileNotFoundError:
+        print(f"no page totals yet: {path}")
+    except (TotalsError, OSError) as error:
+        print(f"cannot read page totals: {error}", file=sys.stderr)
+        code = 1
+    for day in sorted(totals.keys() | acted.keys(), reverse=True):
+        counts = totals.get(day, {})
+        line = f"{day}  {_number_of(sum(counts.values()), 'page')}"
+        kinds = ", ".join(f"{kind} {counts[kind]}" for kind in KINDS if counts.get(kind))
+        if kinds:
+            line += f" ({kinds})"
+        print(f"{line}  {_number_of(acted.get(day, 0), 'reader')} acted")
+    print(f"{_number_of(again, 'reader')} acted on more than one day")
+    return code
+
+
 def _interview_command(args: argparse.Namespace) -> int:
     """The six commands about interviews and suggested questions. None takes the newsroom lock."""
-    settings = load_settings()
+    settings = _settings()
     writes = args.command in ("interview-withdraw", "interview-restore") or (
         args.command == "suggestions" and args.done is not None
     )
@@ -480,7 +556,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("newsroom-run", help="run one firing of the newsroom")
     commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
     commands.add_parser("db-upgrade", help="move the database to this program's schema version")
+    commands.add_parser("db-backup", help="copy the database into the backups folder and check the copy")
     commands.add_parser("frontdesk", help="serve the site on this machine")
+    commands.add_parser("readers", help="say how many pages were served each day and how many readers acted")
     commands.add_parser("interviews", help="list the interviews, newest first")
     for name, text in (
         ("interview-show", "print one interview"),
@@ -502,11 +580,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _newsroom_status()
         if args.command == "db-upgrade":
             return _db_upgrade()
+        if args.command == "db-backup":
+            return _db_backup()
         if args.command == "frontdesk":
             return _frontdesk()
+        if args.command == "readers":
+            return _readers()
         if args.command == "suggestions" or args.command.startswith("interview"):
             return _interview_command(args)
-        settings = load_settings()
+        settings = _settings()
         roster = load_roster(settings.roster_file)
         if args.command == "models":
             return _models(settings, roster)
@@ -517,7 +599,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         GatewayUnreachable,
         ConfigError,
         DatabaseError,
-        sqlite3.DatabaseError,  # a file that is not a database, and `OperationalError`
+        backup.BackupError,
     ) as error:
         print(error, file=sys.stderr)
+        return 1
+    except sqlite3.DatabaseError as error:  # a file that is not a database, and `OperationalError`
+        print(f"cannot use database {_database}: {error}", file=sys.stderr)
         return 1

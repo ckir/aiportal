@@ -2,7 +2,7 @@
 
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from email.utils import format_datetime
 
@@ -20,9 +20,10 @@ _INVITATION = "Read the answers and vote. Authors are shown after you vote or sk
 _SIGNED = "A signed interview: the model answers under its own name."
 
 
-def display_name(roster: Roster, editor_id: str) -> str:
+def display_name(roster: Roster, editor_id: str, stored: Mapping[str, str]) -> str:
+    """The roster's name; for a model that has left it, the stored one; else the id."""
     editor = roster.get(editor_id)
-    return editor_id if editor is None else editor.display_name
+    return stored.get(editor_id, editor_id) if editor is None else editor.display_name
 
 
 def _listed(names: Sequence[str]) -> str:
@@ -30,8 +31,8 @@ def _listed(names: Sequence[str]) -> str:
     return f"{', '.join(others)} and {last}" if others else last
 
 
-def _results(view: MatchupView, config: FrontDeskConfig, roster: Roster) -> str:
-    names = [display_name(roster, entry.editor_id) for entry in view.entries]
+def _results(view: MatchupView, config: FrontDeskConfig, roster: Roster, stored: Mapping[str, str]) -> str:
+    names = [display_name(roster, entry.editor_id, stored) for entry in view.entries]
     total = sum(entry.votes for entry in view.entries)
     most = max(entry.votes for entry in view.entries)
     top = [name for name, entry in zip(names, view.entries) if entry.votes == most]
@@ -60,7 +61,7 @@ def _item(channel: ET.Element, link: str, fragment: str, title: str, moment: dat
 
 
 def build(matchups: Sequence[MatchupView], *, config: FrontDeskConfig, roster: Roster, now: datetime,
-          interviews: Sequence[InterviewLine] = ()) -> bytes:
+          stored: Mapping[str, str], interviews: Sequence[InterviewLine] = ()) -> bytes:
     """`matchups`: the published ones, newest first. `interviews`: the visible ones, newest first. Items
     are written newest first. No entry's or answer's text goes into the feed, and no author of an open
     matchup."""
@@ -75,7 +76,7 @@ def build(matchups: Sequence[MatchupView], *, config: FrontDeskConfig, roster: R
         items.append((link, "open", f"New matchup: {view.prompt_text}", view.published_at, _INVITATION))
         if now >= view.voting_closes_at:
             items.append((link, "results", f"Results: {view.prompt_text}", view.voting_closes_at,
-                          _results(view, config, roster)))
+                          _results(view, config, roster, stored)))
     for line in interviews[:INTERVIEWS]:
         items.append((f"{config.site_url}/interviews/{line.id}", "interview",
                       f"Interview with {line.display_name}: {line.group_title}", line.published_at, _SIGNED))

@@ -115,6 +115,15 @@ def interviews_of(db: sqlite3.Connection, editor_id: str) -> list[InterviewLine]
     return [_line(row) for row in rows]
 
 
+def stored_names(db: sqlite3.Connection) -> dict[str, str]:
+    """Editor id to the display name of its newest visible interview: the name a model keeps once it has
+    left the roster."""
+    names: dict[str, str] = {}
+    for row in db.execute(f"SELECT editor_id, display_name FROM interview WHERE {_VISIBLE} {_NEWEST_FIRST}"):
+        names.setdefault(row["editor_id"], row["display_name"])
+    return names
+
+
 def _line(row: sqlite3.Row) -> InterviewLine:
     return InterviewLine(
         id=row["id"],

@@ -93,27 +93,27 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
 
 ## Front desk (plan F): left open on purpose
 
-For plan D (serving the public):
+For plan D2 (the installation), and before the site is public:
 
-- [ ] `config/frontdesk.toml` accepts any `host`, so `0.0.0.0` would serve Flask's development
-  server beyond this machine.
-- [ ] The development server sets no socket timeout: an idle client holds a thread until it
-  disconnects (2,500 idle connections gave 2,501 threads). A failure in the server itself, outside
-  the request handler, would still print the client's address.
-- [ ] How a production server or proxy passes request lengths is unchecked (the 411 and 413 rules
-  were probed on werkzeug's own server only).
-- [ ] The rate limiter scans every key on each call, under its lock.
-- [ ] The line `request failed outside the application` has no length limit, and Flask's own
-  `Exception on <path>` line is unfiltered if something fails after dispatch.
+- [ ] Sixteen slow or silent clients hold up every page when nothing stands before gunicorn's socket
+  (`docs/measurements/2026-12-25-d1-gunicorn-on-a-socket.md`). Prove through Caddy that an ordinary page is
+  answered within five seconds, with a body declared longer than 32 kB among the cases.
+- [ ] Caddy writes a request that ends in a status of 500 or more to its own log, address included. Keep
+  addresses out of it, and look for every way a reader can cause such an answer.
+- [ ] Try under systemd what a start that is refused does (exit code 3, for example a missing database): it is
+  tried again every 60 seconds, so that the site comes back by itself once the cause is gone, and gunicorn says
+  READY before the application is loaded. Look at what the socket unit does meanwhile.
+- [ ] The restore steps must put the database back into WAL mode: a backup is in `delete` mode, and the front
+  desk does not change it.
+- [ ] The two accounts must both be able to write the database's companion files, and the owner to read
+  `page-totals.json` (mode 640).
 - [ ] The upgrade lock belongs to the data directory, not the database file.
-- [ ] A salted digest of a /24 can be reversed by anyone holding the database (the salt is beside
-  it; about 16 million ranges). The design accepts this; say so on the About page or change it.
+- [ ] Bring the design (`docs/superpowers/specs/2026-12-25-aiportal-serving-design.md`) in line with what plan D1
+  settled: 6.1 says the account has no home (its home is `/var/lib/aiportal-web`, without a login), and 6.2 gives the
+  backup umask 007 (it is 0077; the database's companion files take the database's own mode).
 
 Small behaviour gaps:
 
-- [ ] Errors about the cookie secret file call it a "key file" (`load_or_create_secret` reads it
-  with `read_gateway_key`). A crash while creating it leaves an empty file that blocks later
-  starts until it is deleted.
 - [ ] The open/closed rule is written in `_visible`, `feed.build` and two statements in
   `store.py`; they agree today.
 - [ ] `list_matchups` counts votes for unpublished matchups and discards them; `load_matchup`
@@ -162,20 +162,34 @@ Stale statements found while preparing plan N2:
 - [ ] `printable()` in `src/aiportal/interview_admin.py` is tested on answer and suggestion text
   only, not on a display name, maker, group title or question.
 
-## From building plan I2 (interview pages), 2026-12-25. Before the site is public (plan D)
+## From building plan I2 (interview pages), 2026-12-25. Before the site is public (plan D2)
 
-- [ ] A model that has left the roster: its profile answers 200 when its only published entry is
-  in a matchup still open for voting, which shows it as an author before the reveal; interview
-  pages now link such models' profiles. Count only closed matchups in the profile's 404 rule
-  (`src/aiportal/frontdesk/app.py`, `profile`). The same model shows its raw editor id in matchup
-  columns, home results and the ranking, but its stored name on its profile and interviews.
-- [ ] Stored control characters (NUL and others) reach HTML pages unchanged: the newsroom's
-  `_clean` replaces lone surrogates only and the `paragraphs` filter strips nothing, while the
-  feed strips them (`_NOT_XML` in `frontdesk/feed.py`). Applies to matchup and interview text.
-- [ ] Flask's `int` route converter accepts non-ASCII digits, so `/matchup/١` and `/interviews/١`
-  answer as aliases of id 1 (no hidden page is shown; one page gets several addresses).
 - [ ] The About test pins six of the new sentences, not the whole approved text
   (`tests/test_frontdesk_interviews.py`).
-- [ ] Set the real `site_url` before the feed is public (every feed identifier contains it), keep
+- [ ] Install the real `site_url` (`ops/public/frontdesk.toml`) before the feed is public (every feed identifier contains it), keep
   the proxy from caching pages (withdrawal relies on `no-store`), and serve at the domain root
   (the navigation uses fixed paths).
+
+## From building plan D1 (serving the public, the code), 2026-12-26
+
+Rare faults; none blocks the merge.
+
+- [ ] A database whose schema text holds a byte that is not UTF-8 ends every database command, and the front desk's start
+  (exit 1, not 3), in a traceback (`_version_of` in `src/aiportal/db.py`). Older than plan D1.
+- [ ] Python's `sqlite3` quotes the stored text in "Could not decode to UTF-8 column", and `main` in `src/aiportal/cli.py`
+  prints SQLite's errors: a command on a damaged database could print a piece of what is stored.
+- [ ] `db-backup` into a folder whose name is not UTF-8 makes a good copy, then fails to print its path.
+- [ ] A NUL byte in a path of the settings file ends in a traceback (`src/aiportal/settings.py`).
+- [ ] The cookie secret's folder, when missing, is created with the default mode, not 700; the file itself is 600
+  (`src/aiportal/frontdesk/identity.py`). In public, systemd makes the folder.
+- [ ] Under `aiportal frontdesk`, on this machine only, an exception that escapes the application is written by Werkzeug's
+  `server.log` as a whole traceback with the error's text (`src/aiportal/frontdesk/server.py`).
+
+Tools:
+
+- [ ] The `rtk` command hook breaks `B=<file>; grep -n "a\|b" $B` in one command ("No such file or directory"): give the
+  path literally.
+- [ ] `rtk git show <rev>:<file>` into a pipe or a file gives only the first part, and plain `cat` folds identical lines
+  into "[x3]": use `rtk bypass` whenever the output is searched or stored.
+- [ ] Each `agy_ask` leaves about 50 files in `.clavity/scratch/agy-replies` and deletes the oldest, tracked ones too; the
+  consult guard then reports a change by agy. Restore them by name with `git checkout`, or stop tracking that folder.

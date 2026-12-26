@@ -7,6 +7,9 @@ host = "127.0.0.1"
 port = 31420
 # where readers reach the site, without a trailing slash: used in feed links and the Origin check
 site_url = "http://127.0.0.1:31420"
+# the header that carries the reader's address when a proxy stands in front; empty means the
+# address of the connection, which is right on this machine. Only the proxy may set it.
+client_address_header = ""
 
 # counted votes a matchup needs before it enters the rating (a starting guess)
 min_votes_per_matchup = 5

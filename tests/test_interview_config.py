@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import pytest
 from conftest import FROZEN_ENV
@@ -12,7 +13,7 @@ from aiportal.interview_config import (
 from aiportal.newsroom_config import ConfigError
 from aiportal.settings import load_settings
 
-GOOD = load_settings(FROZEN_ENV).interview_file.read_text(encoding="utf-8")
+GOOD = Path(FROZEN_ENV["AIPORTAL_INTERVIEW_FILE"]).read_text(encoding="utf-8")
 
 NUMBERS = (
     "interview_tries", "interview_deadline_hours", "interview_max_tokens", "interview_timeout_s",

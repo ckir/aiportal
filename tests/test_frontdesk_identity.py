@@ -2,6 +2,8 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
+import os
 import re
 import zlib
 from dataclasses import replace
@@ -164,3 +166,78 @@ def test_a_secret_file_that_cannot_be_created_is_refused(tmp_path):
         load_or_create_secret(path)
     assert str(error.value).startswith(f"cannot create cookie secret file {path}: ")
     assert error.value.__context__ is None and error.value.__cause__ is None
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o640])
+@pytest.mark.parametrize("content", ["", " \n"])
+def test_an_empty_secret_file_is_replaced(tmp_path, caplog, content, mode):
+    path = tmp_path / "cookie.secret"
+    path.write_text(content)
+    path.chmod(mode)
+    secret = load_or_create_secret(path)
+    assert len(secret) == 64
+    assert path.read_text(encoding="utf-8") == secret
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert list(tmp_path.iterdir()) == [path]
+    [record] = caplog.records
+    assert (record.name, record.levelno) == ("aiportal.frontdesk", logging.WARNING)
+    assert record.getMessage() == f"created a new cookie secret at {path}"
+    assert secret not in caplog.text and secret not in str(record.__dict__)
+
+
+def test_two_processes_creating_a_secret_agree(tmp_path, monkeypatch):
+    path = tmp_path / "cookie.secret"
+    other = "o" * 64
+    link = os.link
+
+    def beaten(source, target):
+        with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+            file.write(other)
+        link(source, target)
+
+    monkeypatch.setattr(os, "link", beaten)
+    assert load_or_create_secret(path) == other
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("content, mode", [(b"a" * 64, 0o640), (b"\xff\xfe", 0o600), (b"two words", 0o600)])
+def test_secret_errors_say_cookie_secret(tmp_path, content, mode):
+    path = tmp_path / "cookie.secret"
+    path.write_bytes(content)
+    path.chmod(mode)
+    with pytest.raises(SettingsError) as error:
+        load_or_create_secret(path)
+    assert "cookie secret file" in str(error.value) and "key file" not in str(error.value)
+    assert path.read_bytes() == content
+
+
+def test_a_secret_file_that_cannot_be_read_is_not_replaced(tmp_path):
+    path = tmp_path / "cookie.secret"
+    path.write_bytes(b"s" * 64)
+    path.chmod(0)
+    with pytest.raises(SettingsError) as error:
+        load_or_create_secret(path)
+    assert "cookie secret file" in str(error.value)
+    path.chmod(0o600)
+    assert path.read_bytes() == b"s" * 64
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(("before", "naming"), [(None, "link"), ("", "replace")])
+def test_a_new_secret_is_on_disk_before_it_has_its_name(tmp_path, monkeypatch, before, naming):
+    path = tmp_path / "cookie.secret"
+    if before is not None:
+        path.write_text(before)
+        path.chmod(0o600)
+    done = []
+
+    def recorded(name, real):
+        def call(*args, **kwargs):
+            done.append((name, os.fstat(args[0]).st_size > 0 if name == "fsync" else None))
+            return real(*args, **kwargs)
+        return call
+
+    for name in ("fsync", "link", "replace"):
+        monkeypatch.setattr(os, name, recorded(name, getattr(os, name)))
+    load_or_create_secret(path)
+    assert done == [("fsync", True), (naming, None)]

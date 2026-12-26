@@ -36,6 +36,7 @@ rating_prior = 1.0
 reactions_per_minute = 10
 form_token_hours = 12
 cookie_secure = false
+client_address_header = ""
 """
 
 # The frozen interview settings, and the same file with interviews switched off.
@@ -567,6 +568,8 @@ def test_db_upgrade_holds_the_newsroom_lock_while_it_upgrades(monkeypatch, tmp_p
                 held.append(False)
         return open_db(path)
 
+    (tmp_path / "data").mkdir()
+    version_1_file(tmp_path / "data" / "aiportal.db")
     monkeypatch.setattr(cli, "open_db", opener)
 
     assert cli.main(["db-upgrade"]) == 0
@@ -583,6 +586,21 @@ def test_db_upgrade_reports_a_database_it_cannot_reach(monkeypatch, tmp_path, ca
     assert captured.out == ""
     assert captured.err.startswith("cannot use ") and len(captured.err.splitlines()) == 1
     assert "Traceback" not in captured.err
+
+
+def test_db_upgrade_refuses_a_database_that_is_not_there(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "none.db"))
+    assert cli.main(["db-upgrade"]) == 1
+    assert not (tmp_path / "none.db").exists()
+    # not `open_db_frontdesk`'s wording: this command could have created it
+    assert capsys.readouterr().err == f"there is no database at {tmp_path / 'none.db'}; the newsroom's first run creates it\n"
+
+
+def test_a_command_reads_the_settings_file(monkeypatch, tmp_path, capsys):
+    f = tmp_path / "s.toml"; f.write_text("AIPORTAL_DB_FILE = [", encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_SETTINGS_FILE", str(f))
+    assert cli.main(["newsroom-status"]) == 1
+    assert str(f) in capsys.readouterr().err
 
 
 def test_the_command_needs_neither_flask_nor_werkzeug():
@@ -704,7 +722,7 @@ def test_the_server_logs_no_address(frontdesk_files, roster, tmp_path, capsys, c
     logged = capsys.readouterr().err + caplog.text
     assert "127.0.0.1" not in logged and "code 505" not in logged
     failures = [(r.levelname, r.getMessage(), r.exc_info) for r in caplog.records if r.name == "aiportal.frontdesk"]
-    assert failures == [("ERROR", "request failed outside the application: ValueError: Invalid IPv6 URL", None)]
+    assert failures == [("ERROR", "request failed outside the application: ValueError", None)]
 
 
 def interview_file(path):
@@ -1006,3 +1024,54 @@ def test_newsroom_status_names_no_next_interview_while_one_is_open(newsroom_cli,
         interview_id = add_interview(db, "glm-5.3", "2026-12-13", "open", calls=1)
 
     assert interview_lines(status(capsys))[1] == f"next interview: none while interview {interview_id} is open"
+
+
+def test_db_backup_prints_where(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "a.db"))
+    monkeypatch.delenv("AIPORTAL_BACKUP_DIR", raising=False)
+    open_db(tmp_path / "a.db").close()
+
+    assert cli.main(["db-backup"]) == 0
+
+    [copy] = (tmp_path / "data" / "backups").iterdir()
+    captured = capsys.readouterr()
+    assert captured.out == f"backed up to {copy}\n"
+    assert captured.err == ""
+
+
+def test_db_backup_reports_a_missing_database(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "a.db"))
+    monkeypatch.delenv("AIPORTAL_BACKUP_DIR", raising=False)
+
+    assert cli.main(["db-backup"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"there is no database at {tmp_path / 'a.db'}: nothing to back up\n"
+    assert not (tmp_path / "a.db").exists()
+
+
+@pytest.mark.parametrize("command", [
+    "newsroom-run", "newsroom-status", "db-upgrade", "db-backup", "frontdesk", "readers", "interviews",
+])
+def test_an_error_of_sqlite_says_which_database(frontdesk_files, server, monkeypatch, tmp_path, capsys, command):
+    path = tmp_path / "other.db"
+    path.write_bytes(b"this is not a database\n" * 100)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    assert cli.main([command]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"cannot use database {path}: file is not a database\n"
+    assert server == []
+
+
+def test_frontdesk_puts_an_ipv6_address_in_brackets(frontdesk_files, server, capsys, tmp_path):
+    (tmp_path / "frontdesk.toml").write_text(FRONTDESK_TOML.replace('"127.0.0.1"', '"::1"'), encoding="utf-8")
+    open_db(load_settings().db_file).close()
+
+    assert cli.main(["frontdesk"]) == 0
+
+    assert capsys.readouterr().out == "front desk at http://[::1]:31420\n"
+    assert server[0]["host"] == "::1"

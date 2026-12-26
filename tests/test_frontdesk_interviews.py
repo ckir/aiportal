@@ -1,5 +1,6 @@
 """The front desk's interview pages: the list, one interview, one question."""
 
+import re
 from datetime import timedelta
 from email.utils import format_datetime
 
@@ -308,3 +309,21 @@ def test_a_question_page_shows_the_group_and_the_date_of_each_answer(app, db):
     old, new = (T0 - timedelta(days=7)).date().isoformat(), T0.date().isoformat()
     assert f'<p class="meta">On memory · <time datetime="{new}">{new}</time></p>' in text
     assert f'<p class="meta">On its existence · <time datetime="{old}">{old}</time></p>' in text
+
+
+@pytest.mark.parametrize("path", ["/", "/arena", "/matchup/1", "/models/alpha-1", "/interviews", "/interviews/1", "/questions/q01"])
+def test_control_characters_are_not_sent(app, db, clock, path):
+    bad = "A<\x00\x07\x1b\x7f\x85>B\tC"
+    add_matchup(db, texts=[bad] * 3, prompt=bad)
+    add_interview(db, display_name=bad, group_title=bad, texts=[bad, bad])
+    clock.now = T0 + timedelta(hours=24)
+    text = browser().get(path).get_data().decode()
+    assert "A&lt;&gt;B\tC" in text and not re.search("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", text)
+
+
+@pytest.mark.parametrize("path", ["/matchup/١", "/matchup/１", "/interviews/١"])
+def test_only_the_digits_0_to_9_make_a_number(app, db, path):
+    add_matchup(db)
+    add_interview(db)
+    assert browser().get(path).status_code == 404
+    assert browser().post("/matchup/١/react", data={"choice": "1"}).status_code == 404   # with a body: without one 411 comes first

@@ -6,12 +6,14 @@ import re
 import sqlite3
 import threading
 import zlib
+from collections import OrderedDict
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from flask import render_template
 from frontdesk_data import T0, add_matchup, add_votes, entry_ids
 
 from aiportal.db import open_db
@@ -38,6 +40,7 @@ CONFIG = FrontDeskConfig(
     reactions_per_minute=10,
     form_token_hours=12,
     cookie_secure=False,
+    client_address_header="",
 )
 
 
@@ -234,6 +237,11 @@ def test_a_second_reaction_by_one_reader_changes_nothing(app, db):
     assert [dict(row) for row in reactions(db)] == first and len(first) == 1
 
 
+def cookie_of(response):
+    """The cookie's name and value: `Expires` is in seconds, so whole headers differ across a second."""
+    return response.headers["Set-Cookie"].split(";")[0]
+
+
 def test_a_double_click_without_a_cookie_is_one_reader(app, db):
     m = add_matchup(db)
     reader = browser()
@@ -243,7 +251,7 @@ def test_a_double_click_without_a_cookie_is_one_reader(app, db):
     assert reader.get_cookie(COOKIE) is None
     second = react(reader, m, token, "1")
     assert first.status_code == second.status_code == 303
-    assert first.headers["Set-Cookie"] == second.headers["Set-Cookie"]
+    assert cookie_of(first) == cookie_of(second)
     [row] = reactions(db)
     assert row["counted"] == 1
     assert "Your vote was counted." in text_of(reader.get(f"/matchup/{m}"))
@@ -277,7 +285,7 @@ def test_votes_arriving_together_through_the_route_give_one_counted_vote(app, db
     assert not any(thread.is_alive() for thread in threads) and raised == []
     assert [response.status_code for response in responses] == [303] * len(forms)
     assert all(COOKIE in response.headers["Set-Cookie"] for response in responses)
-    assert responses[-1].headers["Set-Cookie"] == responses[-2].headers["Set-Cookie"]
+    assert cookie_of(responses[-1]) == cookie_of(responses[-2])
     rows = reactions(db)
     assert len(rows) == 7 and len({row["reader_id"] for row in rows}) == 7
     assert [row["counted"] for row in rows].count(1) == 1
@@ -477,7 +485,7 @@ def test_a_vote_when_the_database_is_gone_tells_the_reader(app, db, caplog):
     assert_refused(react(reader, m, token, "1"), 503, NOT_SAVED, m)
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
-    assert "POST /matchup/1/react: DatabaseError: " in message and "does not exist" in message
+    assert "POST react: DatabaseError: " in message and "does not exist" in message
     assert ADDRESS not in message
 
 
@@ -564,6 +572,14 @@ def test_rate_limiter_counts_per_key_over_sixty_seconds():
     assert not limiter.allow("a")
 
 
+def test_an_allowed_call_puts_its_key_last():
+    limiter = RateLimiter(10, Clock())
+    for key in ("a", "b", "a"):
+        assert limiter.allow(key)
+    assert list(limiter._calls) == ["b", "a"]
+    assert isinstance(limiter._calls, OrderedDict)
+
+
 def test_rate_limiter_forgets_idle_keys():
     clock = Clock()
     limiter = RateLimiter(10, clock)
@@ -572,6 +588,52 @@ def test_rate_limiter_forgets_idle_keys():
     clock.advance(seconds=61)
     limiter.allow("new")
     assert list(limiter._calls) == ["new"]
+
+
+def test_rate_limiter_keeps_no_more_keys_than_its_ceiling():
+    limiter = RateLimiter(1, Clock(), max_keys=100)
+    for number in range(1000):
+        limiter.allow(str(number))
+    assert list(limiter._calls) == [str(number) for number in range(900, 1000)]
+    assert not limiter.allow("999")
+    assert limiter.allow("0")
+
+
+def test_rate_limiter_does_not_look_at_every_key():
+    limiter = RateLimiter(10, Clock())
+    for number in range(1000):
+        limiter.allow(str(number))
+    given = []
+
+    class Watched(dict):
+        def __iter__(self):
+            for key in super().__iter__():
+                given.append(key)
+                yield key
+
+        def items(self):
+            raise AssertionError("every key was asked for")
+
+        values = keys = copy = items
+
+    # `dict.items` of the parent: copying through `__iter__` would count here.
+    limiter._calls = Watched(dict.items(limiter._calls))
+    given.clear()
+    assert limiter.allow("new")
+    assert len(given) <= 2
+
+
+def test_a_refused_call_does_not_keep_a_key_alive():
+    clock = Clock()
+    limiter = RateLimiter(1, clock)
+    assert limiter.allow("a")
+    clock.advance(seconds=30)
+    assert limiter.allow("b")
+    clock.advance(seconds=29)
+    assert not limiter.allow("a")
+    clock.advance(seconds=2)
+    assert limiter.allow("c")
+    assert list(limiter._calls) == ["b", "c"]
 
 
 def test_the_limit_is_shared_by_a_range(app, db, clock):
@@ -599,7 +661,7 @@ def test_a_page_that_cannot_be_read_is_logged_without_the_address(app, db, caplo
     remove_database(db)
     assert browser().get(f"/matchup/{m}").status_code == 503
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
-    assert f"GET /matchup/{m}: DatabaseError: " in record.getMessage() and ADDRESS not in record.getMessage()
+    assert "GET matchup: DatabaseError: " in record.getMessage() and ADDRESS not in record.getMessage()
 
 
 def assert_error_page(response, status, message):
@@ -661,7 +723,8 @@ def test_an_unexpected_error_is_a_plain_page_and_is_logged(app, db, monkeypatch,
     assert "something odd" not in text_of(response)
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
-    assert f"GET /matchup/{m}: RuntimeError: something odd" in message and ADDRESS not in message
+    assert "GET matchup: RuntimeError (at " in message and ADDRESS not in message
+    assert "something odd" not in message
 
 
 @pytest.mark.parametrize("name", ["open_db_frontdesk", "load_matchup"])
@@ -698,7 +761,7 @@ def test_a_path_cannot_forge_a_log_line(app, db, caplog):
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
     assert len(message.splitlines()) == 1 and "\x1b" not in message
-    assert "GET /models/xforged: DatabaseError: " in message
+    assert message.startswith("GET profile: DatabaseError: ") and "forged" not in message
 
 
 def test_an_unexpected_error_s_text_cannot_forge_a_log_line(app, db, monkeypatch, caplog):
@@ -710,7 +773,7 @@ def test_an_unexpected_error_s_text_cannot_forge_a_log_line(app, db, monkeypatch
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
     assert len(message.splitlines()) == 1 and "\x1b" not in message
-    assert "RuntimeError: oddforged" in message
+    assert "oddforged" not in message
 
 
 def test_an_unexpected_error_is_logged_with_where_it_was_raised(app, db, monkeypatch, caplog):
@@ -722,5 +785,87 @@ def test_an_unexpected_error_is_logged_with_where_it_was_raised(app, db, monkeyp
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     message = record.getMessage()
     line = fail.__code__.co_firstlineno + 1
-    assert message.endswith(f"RuntimeError: something odd (at {Path(__file__).name}:{line})")
+    assert message.endswith(f"RuntimeError (at {Path(__file__).name}:{line})")
     assert str(Path(__file__).parent) not in message
+
+
+def test_a_database_error_s_text_is_cut(app, db, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("x" * 2000)
+
+    monkeypatch.setattr("aiportal.frontdesk.app.load_matchup", fail)
+    assert browser().get("/matchup/1").status_code == 503
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert "x" * 300 in message and "x" * 301 not in message
+
+
+def test_a_failure_outside_the_handlers_names_no_path(app, db, monkeypatch, caplog):
+    add_matchup(db)
+    calls = []
+
+    def fail_twice(*args, **kwargs):
+        calls.append(None)
+        if len(calls) <= 2:  # the page, then the error page: Flask's own handling is what is left
+            raise RuntimeError("zq9marker")
+        return render_template(*args, **kwargs)
+
+    monkeypatch.setattr("aiportal.frontdesk.app.render_template", fail_twice)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    assert browser().get("/matchup/1?q=zq9marker").status_code == 500
+    records = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(records) == 2
+    for record in records:
+        assert "zq9marker" not in record.getMessage() and not record.exc_info
+
+
+def test_a_failure_outside_the_handlers_names_the_route(app, db, monkeypatch, caplog):
+    calls = []
+
+    def fail_once(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == 1:  # the "not found" page: Flask's own handling is what is left
+            raise RuntimeError("something odd")
+        return render_template(*args, **kwargs)
+
+    monkeypatch.setattr("aiportal.frontdesk.app.render_template", fail_once)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    assert browser().get("/models/zq9marker").status_code == 500
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert message.startswith("GET profile: ") and "zq9marker" not in message
+
+
+def test_a_failure_after_every_request_is_not_quoted(app, db, caplog):
+    add_matchup(db)
+
+    def fail(response):
+        raise RuntimeError("zq9marker")
+
+    app.after_request(fail)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    assert browser().get("/matchup/1").status_code == 500
+    records = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert records
+    for record in records:
+        assert "zq9marker" not in record.getMessage() and not record.exc_info
+
+
+def test_a_database_error_s_text_stays_on_one_line(app, db, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("a\nb\x1b")
+
+    monkeypatch.setattr("aiportal.frontdesk.app.load_matchup", fail)
+    assert browser().get("/matchup/1").status_code == 503
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = record.getMessage()
+    assert "ab" in message and "\n" not in message and "\x1b" not in message
+
+def test_an_unknown_method_is_not_logged_as_sent(app, db, caplog):
+    def fail():
+        raise RuntimeError("something odd")
+
+    app.before_request(fail)
+    assert browser().open("/matchup/1", method="ZQ9MARKER").status_code == 500
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert record.getMessage().startswith("OTHER -: ")

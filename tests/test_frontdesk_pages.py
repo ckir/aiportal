@@ -4,7 +4,7 @@ from datetime import timedelta
 from email.utils import format_datetime
 
 import pytest
-from frontdesk_data import T0, add_matchup, add_votes
+from frontdesk_data import T0, add_interview, add_matchup, add_votes
 from test_frontdesk_matchup import (
     BANNER,
     CONFIG,
@@ -213,6 +213,21 @@ def test_about_states_the_rules(app):
         assert expected in text
 
 
+def test_about_says_what_is_kept_about_a_voter(app):
+    text = page("/about")
+    assert (
+        "<p>When you vote, the site does not store your address. It stores a scrambled fingerprint of the network"
+        " range your address belongs to, so that one range gets one counted vote per matchup. Someone holding the"
+        " site&#39;s database could work out which range a fingerprint stands for; they could not see your exact"
+        " address.</p>"
+    ) in text
+    assert (
+        "<p>The site counts how many pages it serves each day. The count includes visits by robots and says"
+        " nothing about who visited.</p>"
+    ) in text
+    assert "salted digest" not in text
+
+
 def test_feed_items_for_open_and_closed_matchups(app, db, clock):
     # parsed with xml.etree: open matchup -> one item, guid ".../matchup/2#open", no entry text, no display name;
     # closed -> two items, results description "Written by Alpha One, Beta Two and Gamma Three. Alpha One's
@@ -321,3 +336,41 @@ def test_a_missing_database_says_the_records_cannot_be_read(app, db, path):
     assert response.status_code == 503
     assert "The site cannot read its records right now." in text_of(response)
 
+
+
+def test_a_departed_model_has_a_profile_once_a_matchup_has_closed(app, db, clock):
+    add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
+    assert browser().get("/models/old-1").status_code == 404
+    clock.now = T0 + timedelta(hours=24)
+    assert browser().get("/models/old-1").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/", "/models", "/models/old-1", "/matchup/1", "/feed.xml"])
+def test_a_departed_model_goes_by_its_stored_name(app, db, clock, path):
+    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"), texts=["One.", "Two.", "Three."])
+    add_votes(db, m, {"old-1": 5})
+    add_interview(db, editor_id="old-1", display_name="Older Name")
+    add_interview(db, editor_id="old-1", display_name="Old One", group_id="g2", published_at=T0 + timedelta(days=1))
+    add_interview(db, editor_id="old-1", display_name="Hidden", group_id="g3", published_at=T0 + timedelta(days=2),
+                  withdrawn=True)   # one published interview per model and group: a unique index
+    clock.now = T0 + timedelta(days=3)
+    text = text_of(browser().get(path))
+    assert "Old One" in text and "Hidden" not in text
+    assert "old-1" not in text.replace("/models/old-1", "")   # today: "old-1, Alpha One" at home, "Written by old-1" in the feed
+
+
+def test_a_departed_model_without_an_interview_goes_by_its_id(app, db, clock):
+    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
+    clock.now = T0 + timedelta(hours=24)
+    assert ">old-1</a>" in text_of(browser().get(f"/matchup/{m}"))
+
+
+def test_a_departed_model_is_not_linked_before_it_has_a_profile(app, db, clock):
+    m = add_matchup(db, editors=("old-1", "alpha-1", "beta-2"))
+    reader = browser()
+    assert view_and_react(reader, m).status_code == 303
+    text = page(f"/matchup/{m}", reader)
+    assert "old-1</h2>" in text and "/models/old-1" not in text
+    assert '<a href="/models/alpha-1">Alpha One</a>' in text
+    clock.now = LATER
+    assert '<a href="/models/old-1">old-1</a>' in page(f"/matchup/{m}", reader)

@@ -1,19 +1,30 @@
 """The front desk's web application: requests wired to the rules and to the store."""
 
 import ipaddress
+import logging
 import random
 import re
 import sqlite3
 import threading
 import traceback
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, abort, g, redirect, render_template, request, url_for
+from flask import (
+    Flask,
+    abort,
+    g,
+    has_request_context,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
 from werkzeug.exceptions import HTTPException
+from werkzeug.routing import IntegerConverter
 
 from aiportal.db import DatabaseError, open_db_frontdesk
 from aiportal.frontdesk import feed
@@ -25,6 +36,7 @@ from aiportal.frontdesk.interview_store import (
     interviews_of,
     list_interviews,
     load_interview,
+    stored_names,
 )
 from aiportal.frontdesk.rating import Standing, standings
 from aiportal.frontdesk.server import printable
@@ -37,6 +49,7 @@ from aiportal.frontdesk.store import (
     load_matchup,
     record_reaction,
 )
+from aiportal.page_totals import KINDS
 from aiportal.roster import Roster
 
 _COOKIE = "aiportal_reader"
@@ -44,6 +57,7 @@ _COOKIE_SECONDS = 365 * 24 * 60 * 60
 _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
 _WINDOW = timedelta(seconds=60)
 _RECENT_RESULTS = 10
+_KIND_OF = {"profile": "model", "rss": "feed"}  # where a page's kind is not its endpoint's name
 _LARGEST_REQUEST = 16 * 1024  # bytes; a vote's form is a few hundred
 _HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';"
@@ -64,30 +78,56 @@ _HTTP_MESSAGES = {
     413: "That request was too large.",
     500: _WENT_WRONG,
 }
+_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"})
+_LONGEST_ERROR_TEXT = 300  # characters of a database's or a file's own error
+# Control characters but for tab, newline and carriage return.
+_CONTROLS = dict.fromkeys((*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0x7F, 0xA0)))
 
 
 class RateLimiter:
-    """At most `per_minute` allowed calls for a key in any 60 seconds; kept in memory."""
+    """At most `per_minute` allowed calls for a key in any 60 seconds; kept in memory.
 
-    def __init__(self, per_minute: int, clock: Callable[[], datetime]) -> None:
+    No more than `max_keys` keys are remembered: a forgotten one starts afresh."""
+
+    def __init__(self, per_minute: int, clock: Callable[[], datetime], max_keys: int = 10_000) -> None:
         self._per_minute = per_minute
         self._clock = clock
-        self._calls: dict[str, deque[datetime]] = {}  # allowed calls only, oldest first
+        self._max_keys = max_keys
+        # Allowed calls only, oldest first. The keys are in the order of their newest one, so the
+        # idle and the surplus are all at the front and no call has to look at every key.
+        # Ordered, because the first key of a plain dict is found by stepping over all those removed before it.
+        self._calls: OrderedDict[str, deque[datetime]] = OrderedDict()
         self._lock = threading.Lock()
 
     def allow(self, key: str) -> bool:
         with self._lock:
             now = self._clock()
             horizon = now - _WINDOW
-            for idle in [name for name, calls in self._calls.items() if calls[-1] < horizon]:
-                del self._calls[idle]
-            calls = self._calls.setdefault(key, deque())
+            while self._calls:
+                oldest = next(iter(self._calls))
+                if self._calls[oldest][-1] >= horizon:
+                    break
+                del self._calls[oldest]
+            calls = self._calls.get(key, deque())
             while calls and calls[0] < horizon:
                 calls.popleft()
             if len(calls) >= self._per_minute:
                 return False
             calls.append(now)
+            self._calls.pop(key, None)  # put back at the end
+            self._calls[key] = calls
+            while len(self._calls) > self._max_keys:
+                del self._calls[next(iter(self._calls))]
             return True
+
+
+class _AsciiInteger(IntegerConverter):
+    regex = "[0-9]+"  # Werkzeug's own also takes the digits of other scripts
+
+
+def _without_controls(value: object) -> object:
+    """Applied to everything a template prints. `translate` keeps escaped text marked as escaped."""
+    return value.translate(_CONTROLS) if isinstance(value, str) else value
 
 
 @dataclass(frozen=True)
@@ -97,10 +137,6 @@ class _Column:
     text: str
     share: str | None
     chosen: bool
-
-
-def _address() -> str:
-    return request.remote_addr or ""
 
 
 def _rate_key(address: str) -> str:
@@ -136,14 +172,22 @@ def _in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], N
     return [entries[entry_id] for entry_id in order]
 
 
-def _columns(view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster) -> list[_Column]:
+def _has_profile(db: sqlite3.Connection, editor_id: str, now: datetime, roster: Roster) -> bool:
+    """Whether the model's profile answers: the one rule for the page itself and for a link to it."""
+    return (roster.get(editor_id) is not None  # first: a roster model needs no read
+            or bool(closed_entries_of(db, editor_id, now)) or bool(interviews_of(db, editor_id)))
+
+
+def _columns(db: sqlite3.Connection, view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster,
+             stored: dict[str, str]) -> list[_Column]:
     authors, shares = _visible(view, now)
     total = sum(entry.votes for entry in view.entries)
     chosen = None if view.reaction is None else view.reaction.entry_id
     return [
         _Column(
-            heading=display_name(roster, entry.editor_id) if authors else f"Editor {position}",
-            link=url_for("profile", editor_id=entry.editor_id) if authors else None,
+            heading=display_name(roster, entry.editor_id, stored) if authors else f"Editor {position}",
+            link=url_for("profile", editor_id=entry.editor_id)
+            if authors and _has_profile(db, entry.editor_id, now, roster) else None,
             text=entry.text,
             share=f"{entry.votes} of {total} counted votes" if shares else None,
             chosen=entry.id == chosen,
@@ -188,10 +232,45 @@ def _message(status: int, message: str, matchup_id: int | None = None):
     return page, status, {"Cache-Control": "no-store"}
 
 
+def _asked() -> str:
+    """The method and route of this request, for the log: nothing in it is the reader's own text."""
+    if not has_request_context():
+        return "- -"
+    method = request.method if request.method in _METHODS else "OTHER"
+    return f"{method} {request.endpoint or '-'}"
+
+
+def _raised_at(error: BaseException) -> str:
+    """The error's type and where it was raised, by file name alone; never its text."""
+    frames = traceback.extract_tb(error.__traceback__)
+    where = f" (at {Path(frames[-1].filename).name}:{frames[-1].lineno})" if frames else ""
+    return type(error).__name__ + where
+
+
+class _NoTraceback(logging.Filter):
+    """Rewrites every line that carries a traceback: Flask writes some of its own, which quote the path,
+    and a traceback holds the error's text."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info:
+            error = record.exc_info[1]  # None when logged with no error being handled
+            record.msg = f"{_asked()}: {'-' if error is None else _raised_at(error)}"
+            record.args = ()
+            record.exc_info = record.exc_text = None
+        return True
+
+
+_NO_TRACEBACK = _NoTraceback()
+
+
 def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
                clock: Callable[[], datetime],
-               shuffle: Callable[[list[int]], None] = random.shuffle) -> Flask:
+               shuffle: Callable[[list[int]], None] = random.shuffle,
+               count_page: Callable[[str], None] | None = None) -> Flask:
     app = Flask(__name__)
+    app.url_map.converters["int"] = _AsciiInteger  # before the routes that use it
+    app.jinja_env.finalize = _without_controls
+    app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.add_template_filter(_paragraphs, "paragraphs")
     signer = Signer(secret)
@@ -202,6 +281,21 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if "db" not in g:
             g.db = open_db_frontdesk(db_file)
         return g.db
+
+    def _address() -> str:
+        """The reader's address, or "" when there is no usable one."""
+        if not config.client_address_header:
+            return request.remote_addr or ""
+        # The named header or nothing: any other source could be the reader's own choice.
+        value = request.headers.get(config.client_address_header, "")
+        # ip_address takes anything after "%", even a comma and a second value, as part of one address.
+        if "%" in value:
+            return ""
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            return ""
+        return value
 
     @app.teardown_request
     def close_database(error: BaseException | None) -> None:
@@ -220,12 +314,17 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         response.headers.update(_HEADERS)
         return response
 
-    def log_failure(error: Exception, where: str = "") -> None:
-        # Never the address or the cookie. The path is what the reader sent, decoded.
-        app.logger.error(
-            "%s %s: %s: %s%s",
-            request.method, printable(request.path), type(error).__name__, printable(str(error)), where,
-        )
+    @app.after_request
+    def count_answered_page(response):
+        # Not HEAD, which runs the same view and is answered 200 too.
+        if count_page is not None and request.method == "GET" and response.status_code == 200:
+            kind = _KIND_OF.get(request.endpoint, request.endpoint)
+            if kind in KINDS:
+                try:
+                    count_page(kind)
+                except Exception as error:  # noqa: BLE001 - the page is made: counting must not lose it
+                    logging.getLogger("aiportal.frontdesk").warning("could not count a page: %s", type(error).__name__)
+        return response
 
     def posted_matchup() -> int | None:
         """The matchup a refused vote links back to."""
@@ -240,15 +339,16 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
 
     @app.errorhandler(Exception)
     def failed(error):
-        # Nobody expected this one: say where it was raised, by file name alone.
-        frame = traceback.extract_tb(error.__traceback__)[-1]
-        log_failure(error, f" (at {Path(frame.filename).name}:{frame.lineno})")
+        # Nobody expected this one, so its text may quote what the reader sent.
+        app.logger.error("%s: %s", _asked(), _raised_at(error))
         return _message(500, _WENT_WRONG, posted_matchup())
 
     @app.errorhandler(DatabaseError)
     @app.errorhandler(sqlite3.Error)
     def database_failed(error):
-        log_failure(error)
+        # The database or the system wrote this text, not the reader.
+        text = printable(str(error))[:_LONGEST_ERROR_TEXT]
+        app.logger.error("%s: %s: %s", _asked(), type(error).__name__, text)
         return _message(503, _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ, posted_matchup())
 
     @app.errorhandler(OSError)
@@ -263,13 +363,14 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         closed = [view for view in views if _visible(view, now)[1]]
         closed.sort(key=lambda view: view.voting_closes_at, reverse=True)
         latest = next(iter(list_interviews(database(), 1)), None)
+        stored = stored_names(database())
         return _page(
             "home.html",
             published=bool(views) or latest is not None,
             latest=latest,
             open_matchups=[(view, _time_left(view, now)) for view in views if not _visible(view, now)[1]],
             recent=[
-                (view, [display_name(roster, entry.editor_id) for entry in view.entries])
+                (view, [display_name(roster, entry.editor_id, stored) for entry in view.entries])
                 for view in closed[:_RECENT_RESULTS]
             ],
         )
@@ -284,17 +385,18 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def models():
         now = clock()
         table = _standings(list_matchups(database()), now, config)
-        return _page("models.html", rows=[(standing, display_name(roster, standing.editor_id)) for standing in table])
+        stored = stored_names(database())
+        rows = [(standing, display_name(roster, standing.editor_id, stored)) for standing in table]
+        return _page("models.html", rows=rows)
 
     @app.get("/models/<editor_id>")
     def profile(editor_id: str):
         now = clock()
         views = list_matchups(database())
+        if not _has_profile(database(), editor_id, now, roster):
+            abort(404)
         editor = roster.get(editor_id)
         lines = interviews_of(database(), editor_id)
-        if (editor is None and not lines
-                and not any(entry.editor_id == editor_id for view in views for entry in view.entries)):
-            abort(404)
         newest = lines[0] if lines else None
         standing = next(
             (standing for standing in _standings(views, now, config) if standing.editor_id == editor_id),
@@ -302,7 +404,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         )
         return _page(
             "model.html",
-            name=newest.display_name if editor is None and newest else display_name(roster, editor_id),
+            name=display_name(roster, editor_id, stored_names(database())),
             editor=editor or newest,  # both carry a maker and a family
             interviews=lines,
             standing=standing,
@@ -344,6 +446,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def rss():
         now = clock()
         document = feed.build(list_matchups(database()), config=config, roster=roster, now=now,
+                              stored=stored_names(database()),
                               interviews=list_interviews(database(), feed.INTERVIEWS))
         headers = {"Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "no-store"}
         return document, headers
@@ -369,7 +472,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             "matchup.html",
             view=view,
             date=view.published_at.date().isoformat(),
-            columns=_columns(view, entries, now, roster),
+            columns=_columns(database(), view, entries, now, roster, stored_names(database())),
             token=token,
             time_left=_time_left(view, now) if open_to_reader else None,
             unavailable=_UNAVAILABLE if open_to_reader and token is None else None,
@@ -388,6 +491,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if origin is not None and origin != config.site_url:
             return refuse(403, "This request did not come from this site.")
         address = _address()
+        if not address:  # before the limiter: these requests would all share one bucket
+            return refuse(403, _UNAVAILABLE)
         if not limiter.allow(_rate_key(address)):
             return refuse(429, "Too many requests. Please wait a minute and try again.")
         view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, None)

@@ -1,0 +1,38 @@
+# A proposal for this site's blocks in the machine's Caddyfile. Nothing in it has been tried through Caddy:
+# measure it, and change what the measurement says.
+#
+# Leaving out `log` stops the access log only. A request that fails with status 500 or more (a 502
+# while the front desk is down) still reaches Caddy's own log with the reader's address. These blocks
+# do not prevent that yet.
+
+https://kirgoussios.com {
+	header Strict-Transport-Security "max-age=31536000"
+	# with request_buffers, Caddy answers a request that has a body and `Incremental: ?1` with 501, and
+	# logs that failure with the reader's address: the header is dropped first
+	request_header -Incremental
+	reverse_proxy unix//run/aiportal/frontdesk.sock {
+		# the front desk is given the request after the body is read, whole up to 32 kB: about twice
+		# the 16 KiB the front desk itself accepts
+		request_buffers 32k
+		# a plain name replaces what the reader sent under it
+		header_up X-Aiportal-Client-Address {remote_host}
+		transport http {
+			# under gunicorn's 5 seconds, so that no connection it is closing is used again
+			keepalive 3s
+		}
+	}
+}
+
+https://www.kirgoussios.com {
+	redir https://kirgoussios.com{uri} permanent
+}
+
+# Port 80 has blocks of its own for both names, so that keeping their requests out of an access log
+# does not rest on the order of directives in a block shared with other names.
+http://kirgoussios.com {
+	redir https://kirgoussios.com{uri} permanent
+}
+
+http://www.kirgoussios.com {
+	redir https://www.kirgoussios.com{uri} permanent
+}
