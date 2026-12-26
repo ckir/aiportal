@@ -103,8 +103,8 @@ For plan D2 (the installation), and before the site is public:
 - [ ] Try under systemd what a start that is refused does (exit code 3, for example a missing database): it is
   tried again every 60 seconds, so that the site comes back by itself once the cause is gone, and gunicorn says
   READY before the application is loaded. Look at what the socket unit does meanwhile.
-- [ ] The restore steps must put the database back into WAL mode: a backup is in `delete` mode, and the front
-  desk does not change it.
+- [x] The restore steps must put the database back into WAL mode: a backup is in `delete` mode, and the front
+  desk does not change it. Done in `df52f01`: the restore that `ops/public/release.py` prints ends by setting WAL.
 - [ ] The two accounts must both be able to write the database's companion files, and the owner to read
   `page-totals.json` (mode 640).
 - [ ] The upgrade lock belongs to the data directory, not the database file.
@@ -200,3 +200,10 @@ Tools:
 - [ ] The served tests start gunicorn with `PYTHONPATH` naming only the test's folder (`environment` in `tests/served.py`), so
   the server imports the installed `aiportal`. A changed copy of the source tree is then not what is tested, and a
   mutation check on it passes falsely. Put the tree's own `src` on that path.
+- [ ] `run` in `ops/public/release.py`, which `undo.py` uses too, has no time limit: a command that hangs hangs the script.
+- [ ] After a second try of a failed release, the former commits that `release.py` prints may be those of the failed
+  one.
+- [ ] The way back that `release.py` prints has an earlier line that begins with a single hash too
+  (`# repeat the next two`): say "the single-hash lines below, up to End of the restore".
+- [ ] A closed terminal ends `release.py` or `undo.py` without the report of how far it came.
+- [ ] `undo.py` replaces the owner's cookie secret and does not keep the old one.

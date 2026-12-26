@@ -24,7 +24,7 @@ served at `https://kirgoussios.com`; the portal is not served there yet.
 | I1, I2 | The weekly interview: the newsroom side, and its pages on the front desk | built |
 | N2 | The news path: sources, articles with links, a second model's check | not started |
 | D1 | Serving the public, the code: gunicorn on a socket, a settings file, page totals, backups, templates for the installation | built |
-| D2 | Serving the public, the installation on the owner's machine | not started |
+| D2 | Serving the public, the installation on the owner's machine | code built, not installed |
 
 Weekly interviews with one model are made, stored and shown on the site under Interviews.
 
@@ -136,7 +136,8 @@ restarts it after a failure; its output goes to the journal
 
 ## Serving
 
-The portal is not public yet. What it needs from the code is here; installing it is plan D2's work.
+The portal is not public yet. What it needs from the code is here, and so are plan D2's templates and
+scripts; the site is not installed.
 
 **gunicorn.** In public the front desk runs under gunicorn with `ops/public/gunicorn.conf.py`. It
 listens only on a Unix socket: the one systemd passes to it, or else the absolute path in

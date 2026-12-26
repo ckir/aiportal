@@ -271,8 +271,10 @@ the rating's sensitivity to input order; the About test's partial pin.
 ### 5.7 Two accounts, one database
 
 - The front desk and the newsroom must both write the database, its two companion files and
-  their folder, from two accounts in one group. Every file either creates there must be
-  writable by the group.
+  their folder, from two accounts. Every file either creates there must be writable by both:
+  `aiportal-web` reaches it through the group `aiportal`, the owner through access rules that name
+  the owner (section 6.2). The front desk refuses to start on a database, folder or companion file
+  it may not write, and names it, because a read-only file would otherwise fail only at a write.
 - SQLite gives the companion files the database file's permissions whatever the umask
   **[measured, 2026-12-25: database at mode 660, umask 077, SQLite 3.46.1: both companion files
   came out 660]**. So the mechanism is the database file's own mode: 660, in a folder whose new
@@ -312,7 +314,9 @@ Kept in the repository under one folder, as templates with nothing machine-speci
 except what this document fixes: the gunicorn configuration; the system units for the front
 desk (socket and service); the backup service and timer; the production front desk settings
 (`site_url = "https://kirgoussios.com"`, `cookie_secure = true`, the address header); the
-Caddy site block. Fixed in the templates: the paths of section 6.1, the socket's path, the
+Caddy site block, which D2 replaced with the whole Caddyfile because the log filter of section 6.4
+is a global option. D2 adds the folder's tmpfiles rule and the release and undo scripts. Fixed in
+the templates: the paths of section 6.1, the socket's path, the
 account and group names, `site_url`. One placeholder only, written `@OWNER@`: the owner's
 account name, which D2 fills in. A test parses each template that has a parser in Python
 (TOML), checks that the units name the paths section 6.1 fixes, and fails on any other `@...@`.
@@ -325,19 +329,20 @@ command or file text, before it is applied.
 
 ### 6.1 Accounts and places **[call]**
 
-- Account `aiportal-web`: a system account with no login and no home. Group `aiportal`, whose
-  members are `aiportal-web` and the owner.
+- Account `aiportal-web`: a system account with no login. Its home is `/var/lib/aiportal-web`,
+  because a home under `/home` would be hidden from the service and a settings file that cannot be
+  looked at stops the program. Group `aiportal`, whose one member is `aiportal-web`; the owner is
+  not in it (section 6.2).
 - `/opt/aiportal`: the running copy for the front desk, owned by the owner **[call]**, readable
   by `aiportal-web` and not writable by it. Owned by the owner, not root, so that a release can
   be rolled out without root except for restarting the service; someone who has the owner's
-  account already has everything this site has. It holds a checkout at a named commit, its virtual
-  environment, and a Python interpreter.
-  **[to measure, D2]** The interpreter `uv` installed is under the owner's home, which this
-  account cannot read; D2 installs one under `/opt/aiportal` and proves the service starts with
-  the home directory hidden.
+  account already has everything this site has. It holds a checkout at a named commit and its
+  virtual environment. The interpreter is the system's, `/usr/bin/python3.14`, because the one `uv`
+  installed is under the owner's home, which this account cannot read.
+  **[to measure, D2]** that the service starts with the home directories hidden.
 - `/var/lib/aiportal`: the database and the page-totals file, and nothing else. Owned by the
-  owner, group `aiportal`, group-writable, with new files inheriting the group. Backups are not
-  here (section 5.6).
+  owner, group `aiportal`, group-writable, with new files inheriting the group, and with default
+  access rules that name the owner (section 6.2). Backups are not here (section 5.6).
 - `/etc/aiportal/settings.toml`: the front desk's paths (section 5.7), readable by
   `aiportal-web`. The owner's own `~/.config/aiportal/settings.toml` names the same database.
 - `/etc/aiportal/frontdesk.toml`: the production settings, readable by `aiportal-web`.
@@ -353,32 +358,32 @@ command or file text, before it is applied.
   and its own state folder, no new privileges, a private temporary folder. Both the socket and the service are enabled, so
   the service is started at boot and not only by the first reader **[call]**: a start that fails
   (a missing database, a bad settings file) then shows in the system's state at once.
-- The owner's user units for the newsroom and the backup gain umask 007 and nothing else. The
-  database's new place reaches them, and every command the owner types, through the owner's
-  settings file alone (section 5.7); no unit sets it in its environment, so there is one thing
-  to change and one thing to undo. The newsroom's other data stays in the owner's home.
+- The owner's user unit for the newsroom gains umask 007 and nothing else. The backup's unit has
+  umask 0077, so that its copies stay the owner's alone; the database's companion files take the
+  database file's own mode, so the backup needs no group write. The database's new place reaches
+  them, and every command the owner types, through the owner's settings file alone (section 5.7);
+  no unit sets it in its environment, so there is one thing to change and one thing to undo. The
+  newsroom's other data stays in the owner's home.
 - At boot the socket unit creates the socket and its folder under `/run`. Caddy is not ordered
   against it: a request arriving before the socket exists, or while the service is down, gets
-  a 502 from Caddy. Keeping the reader's address out of Caddy's log in that case is the open
-  measurement of section 6.4, not something this section settles.
-- The old user unit `aiportal-frontdesk.service` is stopped and disabled.
-- **The owner's new group.** Programs the owner's account is already running, the user service
-  manager among them, do not gain the group `aiportal` when the account is added to it. Until
-  they do, the newsroom cannot write a companion file the front desk created.
-  **[to measure, D2]** which of these D2 uses, chosen by trying it on a scratch folder first:
-  restarting the owner's user manager once at the cutover, which also restarts the model
-  gateway and the availability poll and needs the owner's yes at that moment; or access rules
-  on the folder that name the two accounts and need no group membership. The cutover does not
-  proceed until a file created by each account has been written by the other.
+  a 502 from Caddy. Section 6.4 says how the reader's address stays out of Caddy's log then.
+- The old user unit `aiportal-frontdesk.service` is stopped and disabled, so that nothing listens
+  on `127.0.0.1:31420` when the installation ends.
+- **The owner's access.** Default access rules on the database's folder name the owner, and the
+  owner does not join the group `aiportal` **[owner, 2026-12-26]**. Programs already running do not
+  gain a new group, and restarting the owner's user manager to give it to them would end the
+  desktop program that is the model gateway. The cutover does not proceed until a file created by
+  each account has been written by the other **[to measure, D2]**.
 - **Releases after D2.** There are two running copies, the newsroom's and the front desk's, and
   a schema change makes a front desk left on old code refuse the database. D2 delivers one
-  written procedure, with a script, that moves both copies to the same commit in this order:
-  the newsroom timer stopped and its service waited for until at rest; the front desk stopped;
-  a backup taken (section 5.6); both checkouts moved to the commit and each environment
-  synchronised; the database upgraded if the commit needs it; the front desk started; the timer
-  started. It ends by comparing the commit of each checkout and fetching a page. If any step
-  fails it stops there and says how to return both copies to the previous commit and, after an
-  upgrade, the backup. From then on no release is rolled out
+  written procedure, with a script (`ops/public/release.py`), that moves both copies to the same
+  commit in this order: the newsroom and backup timers stopped and their services waited for until
+  at rest, because both use the database; the front desk stopped; a backup taken (section 5.6);
+  both checkouts moved to the commit and each environment synchronised; `db-upgrade` run, every
+  time; the front desk started; the timers started. It ends by comparing the commit of each
+  checkout and fetching a page. If any step fails it stops there and says how to return both copies
+  to the previous commit and, once a backup was made, how to restore it if the schema versions of
+  the two files differ (the files tell, the commits may not). From then on no release is rolled out
   any other way.
 
 ### 6.3 Moving the database
@@ -398,31 +403,33 @@ with `caddy validate`; Caddy is reloaded, not restarted.
 
 - `https://kirgoussios.com`: everything goes to the front desk's socket, with the request's
   body read whole first (section 5.1). One header carries `{remote_host}`, set so that it
-  replaces whatever the reader sent. No `log` directive. A
+  replaces whatever the reader sent. No access log: its `log` directive discards what it gets, and
+  only names the site's error logger so that the default log can exclude it (below). A
   `Strict-Transport-Security` header of one year, without subdomains and without preload
   **[call]**.
-  **[to measure, D2]** that `header_up` with a plain name replaces a client-sent header of the
-  same name, read in Caddy's source at v2.11.9 and then proved live (section 8).
+  **[measured, 2026-12-26]** `header_up` with a plain name replaced two forged copies of the
+  header; still to be proved live (section 8).
 - `https://www.kirgoussios.com`: a permanent redirect to the same path on `kirgoussios.com`. No
-  log.
+  access log, in the same way.
 - Port 80: `kirgoussios.com`, `www` and `aishelter` are redirected to https as today. The two
-  aiportal names get site blocks of their own on port 80, with no `log` directive, so that
-  keeping their requests out of `access-http.log` does not rest on the order of directives in
-  a shared block **[call]**. Anything else answers 404 with no body.
-- **Caddy's error log.** Leaving out `log` stops the access log only. When a request fails with
-  a status of 500 or more, for example a 502 while the front desk is down, Caddy writes a line
-  to its own log with the whole request attached, the reader's address included, whether or not
-  the site has a `log` directive (`modules/caddyhttp/server.go`, lines 650-660 and 780-790, at
-  v2.11.9). That would break G3. The same code writes that line at debug level, which Caddy's
-  default log does not record, when the error was answered by an error route (lines 742-752);
-  an error route that itself fails is logged at error level again (lines 753-768), so the route
-  must be one that cannot fail.
-  **[to measure, D2]** whether an error route for this site alone achieves that without changing
-  how the owner's other sites answer and log their own errors: error routes belong to the
-  server all the https sites share. If it cannot be confined to this site, the alternative is a
-  change to Caddy's global log (removing the address fields from error lines), which touches
-  the other sites' error lines and is the owner's decision. Either way D2 proves it by stopping
-  the front desk, fetching a page, and reading Caddy's journal.
+  aiportal names get a site block of their own on port 80, with no access log, so that keeping
+  their requests out of `access-http.log` does not rest on the order of directives in a shared
+  block **[call]**. The same two names with a final dot have a block of their own there too,
+  because they match no other name and would reach the `:80` block's access log. Anything else
+  answers 404 with no body.
+- **Caddy's own log.** Having no access log is not enough. When a request fails with a status of
+  500 or more, for example a 502 while the front desk is down, Caddy writes a line to its own log
+  with the whole request attached, the reader's address included, whether or not the site has a
+  `log` directive (`modules/caddyhttp/server.go`, lines 650-660 and 780-790, at v2.11.9). That
+  would break G3. An error route for this site is not enough: a reader who leaves during a page
+  puts their address into the `error` field of a line that is written after the answer has begun
+  (`modules/caddyhttp/reverseproxy/reverseproxy.go`, line 1378), where no error route acts.
+  Chosen **[owner, 2026-12-26]**: a filter on Caddy's default log that deletes five request fields
+  (`remote_ip`, `client_ip`, `remote_port`, `headers`, `uri`) and `error`, for the whole server, so
+  the other sites' lines lose them too. The filter cannot change `msg`, so this site's error logger
+  (`http.log.error.aiportal`) is also excluded from that log. **[measured, 2026-12-26: on private
+  sockets the filter removed the address from every line]** D2 proves it at the public address by
+  stopping the front desk, fetching a page, and reading Caddy's journal.
 - The Contabo name's https block and the shared `(site)` snippet are removed. That name then
   has no site **[owner, 2026-12-25]**; its certificate is no longer renewed.
 - `aishelter.kirgoussios.com` is not changed by a single character.
@@ -441,15 +448,17 @@ old site and are left alone.
 ### 6.6 Undoing it
 
 Until the old site's files are deleted, everything is undone by, in this order: validating the
-Caddyfile backup, restoring it and reloading; stopping the system units and the newsroom timer;
-waiting for the newsroom service to be at rest; disabling the system units; copying the new
+Caddyfile backup, restoring it and reloading; stopping the newsroom and backup timers; waiting for
+their services to be at rest; stopping and disabling the system units; copying the new
 database to the old place with SQLite's backup facility, always, since it began as a copy of the
-old one and holds everything written since (the renamed old file is kept beside it, and no
-companion file of the old name is left behind first); copying the cookie secret back to the
+old one and holds everything written since (the renamed old file is kept beside it, and whatever
+stands at the old place, companion files included, is kept under `.left-` names, so that the undo
+may be run again); copying the cookie secret back to the
 owner's configuration folder; changing the owner's settings file so that it names the old place
 outright, because removing the file would let the program fall through to the one in `/etc`;
-enabling and starting the old user unit and the timer. D2 writes this as a script and runs it
-once, on a scratch copy, before the cutover.
+enabling and starting the old user unit and the timers. The old user unit listens on
+`127.0.0.1:31420` again. D2 writes this as a script (`ops/public/undo.py`), which presumes that the
+database has moved (section 6.3), and runs it once, on a scratch copy, before the cutover.
 
 Not undoable: feed identifiers. They contain `site_url`, so every item's identifier changes
 once when the site takes its real address. No one has subscribed yet. They must not change
@@ -488,11 +497,10 @@ file's exact shape. How the marker test forces each error path. The order of D1'
 
 ## 10. Open, with the owner, in D2
 
-- When the old database file and the Caddyfile backup may be removed after the cutover: D2 ends
-  by asking.
-- Whether the owner's user services may be restarted once at the cutover (section 6.2), and
-  whether Caddy's global log may be changed if an error route cannot be confined to this site
-  (section 6.4). Both are asked in D2, with what was measured.
+- When the old database file, the Caddyfile backup and the archive of the old site may be removed:
+  they will be kept 30 days **[owner, 2026-12-26]**, then the owner is asked.
+- Settled by the owner on 2026-12-26: access rules, with no restart of the owner's user services
+  (section 6.2); Caddy's global log will be changed (section 6.4).
 
 ## Stand-downs
 
