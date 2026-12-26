@@ -31,6 +31,10 @@ class StepFailed(Exception):
     """A step that did not do its work: nothing after it may run."""
 
 
+class Interrupted(StepFailed):
+    """Ctrl-C during a release: the message says what a failed step's would."""
+
+
 @dataclass(frozen=True)
 class Places:
     newsroom: Path
@@ -93,10 +97,11 @@ def _sync(path: str) -> list[str]:
     return ["uv", "sync", "--locked", "--python", "/usr/bin/python3.14", "--project", path]
 
 
-def _way_back(checkouts: list[str], former: list[str], backup: str | None) -> list[str]:
+def _way_back(checkouts: list[str], former: list[str], commit: str, backup: str | None) -> list[str]:
     """Commands for the owner to type. The script runs none of them."""
     # Stopped first: a restart is what loads the former code, and nothing may hold a database being restored.
-    lines = ["To go back, type:", shlex.join(["systemctl", "--user", "stop", *_TIMERS]),
+    # The owner's own umask could leave the files of the former commit unreadable for the front desk's account.
+    lines = ["To go back, type:", "umask 022", shlex.join(["systemctl", "--user", "stop", *_TIMERS]),
              "# repeat the next two until each says inactive or failed"]
     lines += [shlex.join(["systemctl", "--user", "show", unit, "-p", "ActiveState", "--value"]) for unit in _SERVICES]
     commands = [["sudo", "systemctl", "stop", *_FRONTDESK]]
@@ -105,13 +110,22 @@ def _way_back(checkouts: list[str], former: list[str], backup: str | None) -> li
     lines += map(shlex.join, commands)
     if backup is not None:
         database = shlex.quote(DATABASE)
-        lines += ["", "# ONLY if the schema version changed: restore the backup now, before anything is started.",
-                  "# A -wal or -shm that is not there is no fault."]
+        schema = shlex.join(["git", "-C", checkouts[0], "diff", former[0], commit, "--", "src/aiportal/db.py"])
+        wal = (f'import sqlite3; print(sqlite3.connect("{DATABASE}")'
+               '.execute("PRAGMA journal_mode = WAL").fetchone()[0])')
         # A -wal left beside the restored file would be replayed into it.
-        lines += [shlex.join(["mv", "-i", DATABASE + end, f"{DATABASE}.replaced{end}"]) for end in ("", "-wal", "-shm")]
+        restore = [shlex.join(["mv", "-i", DATABASE + end, f"{DATABASE}.replaced{end}"])
+                   for end in ("", "-wal", "-shm")]
         # `cp` into the folder, so that the copy takes the folder's group; `mv` or `cp -p` would keep the old one.
-        wal = f'import sqlite3; sqlite3.connect("{DATABASE}").execute("PRAGMA journal_mode = WAL")'
-        lines += [f"cp {shlex.quote(backup)} {database}", f"chmod 660 {database}", f"python3 -c '{wal}'", ""]
+        restore += [f"cp {shlex.quote(backup)} {database}", f"chmod 660 {database}", f"python3 -c '{wal}'"]
+        # Behind `#`, so that pasting the whole way back leaves the live database alone. The comments hold nothing
+        # that a shell which does not skip comments would act on.
+        needed = ("# Restore of the database. Run the lines behind a single hash, without it and before anything is "
+                  f"started, ONLY if the schema version changed. It did if this shows another SCHEMA_VERSION: {schema}")
+        lines += ["", needed,
+                  "## A -wal or -shm that is not there is no fault. The last line must print wal.",
+                  *[f"# {line}" for line in restore],
+                  "## End of the restore.", ""]
     commands = [["systemctl", "--user", "daemon-reload"], ["sudo", "systemctl", "start", *_FRONTDESK],
                 ["systemctl", "--user", "start", *_TIMERS]]
     return lines + [shlex.join(command) for command in commands]
@@ -133,8 +147,8 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
     newsroom = checkouts[0]
     aiportal = f"{newsroom}/.venv/bin/aiportal"
 
-    print("checking both checkouts and the commit", flush=True)
     try:
+        print("checking both checkouts and the commit", flush=True)
         if shutil.which("uv") is None:
             raise StepFailed("uv is not on the PATH")
         for path in checkouts:
@@ -147,9 +161,11 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         former = [run(["git", "-C", path, "rev-parse", "HEAD"]) for path in checkouts]
     except StepFailed as error:
         raise StepFailed(f"{error}\nnothing was stopped") from error
+    except KeyboardInterrupt:
+        raise Interrupted("interrupted\nnothing was stopped") from None
 
-    doing = backup = None
-    timers = "look at the timers: systemctl --user list-timers 'aiportal*'"
+    unknown = "look at the timers: systemctl --user list-timers 'aiportal*'"
+    doing, backup, timers = "stopping the newsroom and backup timers", None, unknown
 
     def step(arguments: list[str]) -> str:
         nonlocal doing
@@ -185,11 +201,12 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         step(["systemctl", "--user", "daemon-reload"])
         step(["sudo", "systemctl", "start", *_FRONTDESK])
         say("starting the timers")
+        timers = unknown  # a start that fails may have started one of them
         step(["systemctl", "--user", "start", *_TIMERS])
+        timers = "the newsroom and backup timers were started again"
         say("comparing the commits")
         heads = [step(["git", "-C", path, "rev-parse", "HEAD"]) for path in checkouts]
-        # From here the failure is no command's: the timers run, and the message must say so.
-        doing, timers = "comparing the commits", "the newsroom and backup timers were started again"
+        doing = "comparing the commits"  # from here a failure is no command's
         if heads != [full, full]:
             raise StepFailed(f"the checkouts are not both at {full}: {heads[0]} and {heads[1]}")
         say(f"fetching {places.page}")
@@ -197,28 +214,39 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         status = fetch(places.page)
         if status != 200:
             raise StepFailed(f"{places.page} answered {status}")
-    except StepFailed as error:
+        doing = "comparing the installed units"
+        _warn_of_other_units(places)
+        say(f"released {full}")
+    except (StepFailed, KeyboardInterrupt) as error:
+        stopped_by_hand = isinstance(error, KeyboardInterrupt)
         backup = backup or None  # an empty path names nothing
-        lines = [f"failed: {doing}", str(error), timers,
+        lines = [f"failed: {doing}", "interrupted" if stopped_by_hand else str(error), timers,
                  f"former commits: newsroom {former[0]}, front desk {former[1]}"]
         if backup:
             lines.append(f"backup: {backup}")
-        raise StepFailed("\n".join([*lines, *_way_back(checkouts, former, backup)])) from error
-
-    _warn_of_other_units(places)
-    say(f"released {full}")
+        message = "\n".join([*lines, *_way_back(checkouts, former, full, backup)])
+        raise (Interrupted if stopped_by_hand else StepFailed)(message) from error
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 1 or argv[0].startswith("-"):
         print("usage: python3 -I ops/public/release.py COMMIT", file=sys.stderr)
         return 2
+    # They win over the settings file: the backup and the upgrade could work on a scratch database, whose copy
+    # the way back would then have the owner put over the live one. Names only: a value may be a secret.
+    names = sorted(name for name in os.environ if name.startswith("AIPORTAL_"))
+    if names:
+        print(f"refused: this shell sets {', '.join(names)}; unset them\nnothing was stopped", file=sys.stderr)
+        return 1
     # The front desk's account must be able to read /opt/aiportal, whatever shell this was started from.
     os.umask(0o022)
     places = Places(newsroom=PLACES.newsroom.expanduser(), frontdesk=PLACES.frontdesk.expanduser(),
                     units=PLACES.units, page=PLACES.page)
     try:
         release(argv[0], places, run, time.sleep, fetch)
+    except Interrupted as error:
+        print(error, file=sys.stderr)
+        return 130
     except StepFailed as error:
         print(error, file=sys.stderr)
         return 1

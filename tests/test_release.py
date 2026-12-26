@@ -39,8 +39,9 @@ DB = "/var/lib/aiportal/aiportal.db"
 UNIT_FILES = ["aiportal-frontdesk.socket", "aiportal-frontdesk.service"]
 STOPPED = "the newsroom and backup timers are stopped"
 LOOK = "look at the timers: systemctl --user list-timers 'aiportal*'"
+STARTED = "the newsroom and backup timers were started again"
 # Positions in the list of a good run.
-STOP, BACKUP = 6, 10
+STOP, BACKUP, TIMERS_START = 6, 10, 18
 
 
 @pytest.fixture
@@ -58,6 +59,13 @@ def places(tmp_path):
 @pytest.fixture(autouse=True)
 def uv_found(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+
+
+@pytest.fixture(autouse=True)
+def plain_shell(monkeypatch):
+    """`main` refuses a shell that sets the program's variables; the one running the tests may."""
+    for name in [name for name in os.environ if name.startswith("AIPORTAL_")]:
+        monkeypatch.delenv(name)
 
 
 def _expected(places) -> list[list[str]]:
@@ -124,6 +132,8 @@ def _main(monkeypatch, places, run, fetch=lambda url: 200, commit="v2") -> int:
     before = os.umask(0o077)
     try:
         return release.main([commit])
+    except KeyboardInterrupt:  # left to pytest it would end the whole run
+        pytest.fail("Ctrl-C was not caught")
     finally:
         os.umask(before)
 
@@ -132,6 +142,7 @@ def _way_back(places, restore: bool) -> list[str]:
     n, f = str(places.newsroom), str(places.frontdesk)
     lines = [
         "To go back, type:",
+        "umask 022",
         "systemctl --user stop aiportal-newsroom.timer aiportal-backup.timer",
         "# repeat the next two until each says inactive or failed",
         "systemctl --user show aiportal-newsroom.service -p ActiveState --value",
@@ -145,14 +156,18 @@ def _way_back(places, restore: bool) -> list[str]:
     if restore:
         lines += [
             "",
-            "# ONLY if the schema version changed: restore the backup now, before anything is started.",
-            "# A -wal or -shm that is not there is no fault.",
-            f"mv -i {DB} {DB}.replaced",
-            f"mv -i {DB}-wal {DB}.replaced-wal",
-            f"mv -i {DB}-shm {DB}.replaced-shm",
-            f"cp {COPY} {DB}",
-            f"chmod 660 {DB}",
-            f"""python3 -c 'import sqlite3; sqlite3.connect("{DB}").execute("PRAGMA journal_mode = WAL")'""",
+            ("# Restore of the database. Run the lines behind a single hash, without it and before anything is started,"
+             " ONLY if the schema version changed. It did if this shows another SCHEMA_VERSION:"
+             f" git -C {n} diff {FORMER_N} {C} -- src/aiportal/db.py"),
+            "## A -wal or -shm that is not there is no fault. The last line must print wal.",
+            f"# mv -i {DB} {DB}.replaced",
+            f"# mv -i {DB}-wal {DB}.replaced-wal",
+            f"# mv -i {DB}-shm {DB}.replaced-shm",
+            f"# cp {COPY} {DB}",
+            f"# chmod 660 {DB}",
+            (f"""# python3 -c 'import sqlite3; print(sqlite3.connect("{DB}")"""
+             """.execute("PRAGMA journal_mode = WAL").fetchone()[0])'"""),
+            "## End of the restore.",
             "",
         ]
     return lines + [
@@ -265,7 +280,8 @@ def test_a_failure_from_the_stop_on_runs_nothing_more_and_says_how_to_go_back(mo
     lines = message.split("\n")
     assert f"failed: {shlex.join(_expected(places)[at])}" in lines
     assert f"former commits: newsroom {FORMER_N}, front desk {FORMER_F}" in lines
-    assert (LOOK in lines, STOPPED in lines) == ((True, False) if at == STOP else (False, True))
+    timers = LOOK if at in (STOP, TIMERS_START) else STARTED if at > TIMERS_START else STOPPED
+    assert [line for line in (LOOK, STOPPED, STARTED) if line in lines] == [timers]
     assert (f"backup: {COPY}" in lines) == (at > BACKUP)
     assert _printed_way_back(message) == _way_back(places, restore=at > BACKUP)
 
@@ -303,8 +319,114 @@ def test_a_page_that_does_not_answer_200_fails(monkeypatch, places, capsys, fetc
     captured = capsys.readouterr()
     assert said in captured.err
     assert "released" not in captured.out
-    assert STOPPED not in captured.err  # they were started again before the page was asked for
+    assert STARTED in captured.err.split("\n") and STOPPED not in captured.err
     assert _printed_way_back(captured.err) == _way_back(places, restore=True)
+
+
+@pytest.mark.parametrize("busy", ["activating", "active"])
+@pytest.mark.parametrize("show", [7, 8], ids=["newsroom", "backup"])
+def test_release_waits_for_a_firing_that_is_under_way(places, show, busy):
+    run = Recorder(places, answers={show: busy})
+
+    release.release("v2", places, run, lambda seconds: run.calls.append(["sleep", seconds]), lambda url: 200)
+
+    # Asked again after 5 seconds, and the front desk is stopped only after the answer `inactive`.
+    good = _expected(places)
+    assert run.calls == good[:show + 1] + [["sleep", 5]] + good[show:]
+
+
+@pytest.mark.parametrize("names", [["AIPORTAL_DB_FILE"], ["AIPORTAL_DATA_DIR", "AIPORTAL_SETTINGS_FILE"],
+                                   ["AIPORTAL_ANYTHING"]])
+def test_a_shell_that_sets_the_programs_variables_is_refused(monkeypatch, places, capsys, names):
+    for name in names:
+        monkeypatch.setenv(name, "/scratch/private-value")
+    run = Recorder(places)
+
+    assert _main(monkeypatch, places, run) == 1
+
+    assert run.calls == []
+    message = capsys.readouterr().err
+    assert all(name in message for name in names) and "nothing was stopped" in message
+    assert "private-value" not in message
+
+
+def _interrupt(*args):
+    raise KeyboardInterrupt
+
+
+class Interrupted(Recorder):
+    """As `Recorder`, but Ctrl-C arrives where the other one fails."""
+
+    def __call__(self, arguments):
+        if len(self.calls) == self.fail_at:
+            self.calls.append(arguments)
+            raise KeyboardInterrupt
+        return super().__call__(arguments)
+
+
+@pytest.mark.parametrize("at", range(STOP))
+def test_ctrl_c_before_the_stop_says_that_nothing_was_stopped(monkeypatch, places, capsys, at):
+    run = Interrupted(places, fail_at=at)
+
+    assert _main(monkeypatch, places, run) == 130
+
+    assert run.calls == _expected(places)[:at + 1]
+    assert capsys.readouterr().err == "interrupted\nnothing was stopped\n"
+
+
+@pytest.mark.parametrize("at", range(STOP, 21))
+def test_ctrl_c_from_the_stop_on_runs_nothing_more_and_says_how_to_go_back(monkeypatch, places, capsys, at):
+    run = Interrupted(places, fail_at=at)
+
+    assert _main(monkeypatch, places, run, fetch=None) == 130
+
+    assert run.calls == _expected(places)[:at + 1]
+    message = capsys.readouterr().err
+    lines = message.split("\n")
+    assert lines[:2] == [f"failed: {shlex.join(_expected(places)[at])}", "interrupted"]
+    timers = LOOK if at in (STOP, TIMERS_START) else STARTED if at > TIMERS_START else STOPPED
+    assert [line for line in (LOOK, STOPPED, STARTED) if line in lines] == [timers]
+    assert f"former commits: newsroom {FORMER_N}, front desk {FORMER_F}" in lines
+    assert (f"backup: {COPY}" in lines) == (at > BACKUP)
+    assert _printed_way_back(message) == _way_back(places, restore=at > BACKUP)
+
+
+def test_ctrl_c_while_waiting_for_a_firing_says_how_to_go_back(monkeypatch, places, capsys):
+    run = Recorder(places, answers={7: "activating"})
+    monkeypatch.setattr(release, "PLACES", places)
+    monkeypatch.setattr(release, "run", run)
+    monkeypatch.setattr(release.time, "sleep", _interrupt)
+    before = os.umask(0o077)
+    try:
+        code = release.main(["v2"])
+    except KeyboardInterrupt:
+        pytest.fail("Ctrl-C was not caught")
+    finally:
+        os.umask(before)
+
+    assert code == 130
+    assert run.calls == _expected(places)[:8]
+    message = capsys.readouterr().err
+    assert STOPPED in message.split("\n")
+    assert _printed_way_back(message) == _way_back(places, restore=False)
+
+
+def test_ctrl_c_while_the_page_is_fetched_says_how_to_go_back(monkeypatch, places, capsys):
+    assert _main(monkeypatch, places, Recorder(places), fetch=_interrupt) == 130
+
+    message = capsys.readouterr().err
+    assert message.split("\n")[:3] == [f"failed: fetching {places.page}", "interrupted", STARTED]
+    assert _printed_way_back(message) == _way_back(places, restore=True)
+
+
+def test_ctrl_c_after_the_page_still_says_how_to_go_back(monkeypatch, places, capsys):
+    monkeypatch.setattr(release, "_warn_of_other_units", _interrupt)
+
+    assert _main(monkeypatch, places, Recorder(places)) == 130
+
+    message = capsys.readouterr().err
+    assert STARTED in message.split("\n")
+    assert _printed_way_back(message) == _way_back(places, restore=True)
 
 
 @pytest.mark.parametrize("argv", [[], ["-h"], ["--force"], ["one", "two"]])
