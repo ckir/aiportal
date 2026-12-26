@@ -119,8 +119,8 @@ trial write: `BEGIN IMMEDIATE` succeeds on a read-only file in WAL mode, and a r
   that deletes `request>remote_ip`, `request>client_ip`, `request>remote_port`, `request>headers`, `request>uri` and
   `error`); `https://kirgoussios.com`; `https://www.kirgoussios.com`; both names on `http://`; `:80`;
   `https://aishelter.kirgoussios.com`. `_site_lines` reads `Caddyfile`; the test of the socket and header names stays.
-- New: `test_no_block_of_this_site_writes_an_access_log`: each block whose address names `kirgoussios.com` or
-  `www.kirgoussios.com` holds `log aiportal {` followed by `output discard`, and no other `log`.
+- New: `test_no_block_of_this_site_writes_an_access_log`: each block one of whose host names, scheme removed,
+  equals `kirgoussios.com` or `www.kirgoussios.com` (`aishelter.kirgoussios.com` must not match) holds `log aiportal {` followed by `output discard`, and no other `log`.
 - `_TEMPLATES` names `Caddyfile` in place of `Caddyfile.site` and gains `aiportal.tmpfiles.conf`;
   `test_the_folder_holds_the_ten_files_and_nothing_else` is renamed for eleven files.
 - New: the rules of `aiportal.tmpfiles.conf` without comments are exactly:
@@ -148,7 +148,7 @@ a+ /var/lib/aiportal - - - - default:user::rwx,default:user:@OWNER@:rwx,default:
 - Produces, for Task 4 to import:
   - `class StepFailed(Exception)`
   - `run(arguments: list[str]) -> str`: runs without a shell, returns standard output stripped, raises `StepFailed`
-    naming the command and its exit code
+    naming the command and its exit code, also when the program is not found
   - `wait_until_at_rest(unit: str, run, sleep) -> None`: asks `systemctl --user show UNIT -p ActiveState --value`
     every 5 seconds until the answer is `inactive` or `failed`; raises `StepFailed` after 75 minutes
 - `release(commit: str, places: Places, run, sleep, fetch) -> None`, with
@@ -186,9 +186,11 @@ git -C F rev-parse HEAD
 ```
 
   Then `fetch(places.page)` must return status 200. Tests: the good run; a checkout with changes, or an unknown commit,
+  or no `uv` on the PATH (`shutil.which`),
   stops before anything is stopped; for every command from the first `stop` on, a failure there means no later command
   runs, the exit code is 1, and the message holds the failed command, both former commits, the backup's path once one
-  was made, and the words `the newsroom and backup timers are stopped`;
+  was made, and the words `the newsroom and backup timers are stopped`
+  (when the `stop` itself failed: `look at the timers: systemctl --user list-timers 'aiportal*'`);
   the backup's path is what follows `backed up to ` in the command's output, and output without it fails the step; commits that differ at the end fail; a page answering 502
   fails; `wait_until_at_rest` waits through `activating`. After a good run, `/etc/systemd/system/aiportal-frontdesk.socket`
   and `.service` (a `Places` field, `units: Path`) are compared with the checkout's `ops/public/`: one that differs is named
@@ -197,7 +199,8 @@ git -C F rev-parse HEAD
 - [ ] **Step 2: Run; expected: FAIL**
 - [ ] **Step 3: Implement.** The socket is stopped with the service: left open, the next reader would start the old
   code. The way back is printed as commands to type, never run by the script; it names the backup only as what to use if
-  the schema version changed, and says how: `cp` into the folder, not `mv` or `cp -p`, so that the copy takes the folder's
+  the schema version changed, and says how: first the database and its `-wal` and
+  `-shm` renamed away (a `-wal` left beside a restored file would be replayed into it), then `cp` into the folder, not `mv` or `cp -p`, so that the copy takes the folder's
   group, then mode 660, then `PRAGMA journal_mode = WAL`.
 - [ ] **Step 4: Run the gate; expected: PASS**
 - [ ] **Step 5: Commit** `Release script: both copies to one commit, or stop and say how to go back`
@@ -291,7 +294,7 @@ index brought up to date. A failed check stops the plan.
 - [ ] `/etc/aiportal/settings.toml` and `frontdesk.toml` (root, 644); the tmpfiles rule with `@OWNER@` filled in, then
   `systemd-tmpfiles --create` on that file alone; the two system units copied, `daemon-reload`, not started.
 - [ ] Newsroom checkout moved to the same commit with the timer stopped and the service at rest;
-  `systemctl --user daemon-reload`, `show aiportal-newsroom.service -p UMask` answers `0007`; timer started again.
+  `systemctl --user daemon-reload`, `show aiportal-newsroom.service -p UMask --value` answers `0007`; timer started again.
 - [ ] Check: `aiportal-web` can read all of `/opt/aiportal` that it needs and write none of it.
 
 ### Stage B: proof on a copy
@@ -312,7 +315,7 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
 
 - [ ] Timer stopped, newsroom at rest, the old front desk user unit stopped and disabled.
 - [ ] Backup made by the owner's account to `/var/lib/aiportal/aiportal.db` (owner: the owner; group `aiportal`, taken from
-  the folder), WAL mode, then mode 660; integrity and the row count of every table equal
+  the folder), then mode 660, and only then WAL mode (the companion files take the database's mode); integrity and the row count of every table equal
   the original's; the original and its companions renamed with `.before-d2`.
 - [ ] `install -d -o aiportal-web -g aiportal -m 700 /var/lib/aiportal-web`; the cookie secret copied into it with
   `install -o aiportal-web -g aiportal -m 600` (the original stays for the way back, renamed with `.before-d2`); the owner's `settings.toml` written.
@@ -320,7 +323,7 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
   refused (G4).
 - [ ] `aiportal newsroom-status` reads the new place; timer started; one firing watched; the front desk still writes
   after it. Backup unit and timer linked, `systemctl --user daemon-reload`, `enable --now aiportal-backup.timer`; one
-  backup run by hand and checked (G8).
+  backup run by hand and checked (G8), its folder and file unreadable for `aiportal-web`.
 
 ### Stage D: Caddy
 
