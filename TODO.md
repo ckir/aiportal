@@ -108,6 +108,9 @@ For plan D2 (the installation), and before the site is public:
 - [ ] The two accounts must both be able to write the database's companion files, and the owner to read
   `page-totals.json` (mode 640).
 - [ ] The upgrade lock belongs to the data directory, not the database file.
+- [ ] Bring the design (`docs/superpowers/specs/2026-12-25-aiportal-serving-design.md`) in line with what plan D1
+  settled: 6.1 says the account has no home (its home is `/var/lib/aiportal-web`, without a login), and 6.2 gives the
+  backup umask 007 (it is 0077; the database's companion files take the database's own mode).
 
 Small behaviour gaps:
 
@@ -166,3 +169,27 @@ Stale statements found while preparing plan N2:
 - [ ] Install the real `site_url` (`ops/public/frontdesk.toml`) before the feed is public (every feed identifier contains it), keep
   the proxy from caching pages (withdrawal relies on `no-store`), and serve at the domain root
   (the navigation uses fixed paths).
+
+## From building plan D1 (serving the public, the code), 2026-12-26
+
+Rare faults; none blocks the merge.
+
+- [ ] A database whose schema text holds a byte that is not UTF-8 ends every database command, and the front desk's start
+  (exit 1, not 3), in a traceback (`_version_of` in `src/aiportal/db.py`). Older than plan D1.
+- [ ] Python's `sqlite3` quotes the stored text in "Could not decode to UTF-8 column", and `main` in `src/aiportal/cli.py`
+  prints SQLite's errors: a command on a damaged database could print a piece of what is stored.
+- [ ] `db-backup` into a folder whose name is not UTF-8 makes a good copy, then fails to print its path.
+- [ ] A NUL byte in a path of the settings file ends in a traceback (`src/aiportal/settings.py`).
+- [ ] The cookie secret's folder, when missing, is created with the default mode, not 700; the file itself is 600
+  (`src/aiportal/frontdesk/identity.py`). In public, systemd makes the folder.
+- [ ] Under `aiportal frontdesk`, on this machine only, an exception that escapes the application is written by Werkzeug's
+  `server.log` as a whole traceback with the error's text (`src/aiportal/frontdesk/server.py`).
+
+Tools:
+
+- [ ] The `rtk` command hook breaks `B=<file>; grep -n "a\|b" $B` in one command ("No such file or directory"): give the
+  path literally.
+- [ ] `rtk git show <rev>:<file>` into a pipe or a file gives only the first part, and plain `cat` folds identical lines
+  into "[x3]": use `rtk bypass` whenever the output is searched or stored.
+- [ ] Each `agy_ask` leaves about 50 files in `.clavity/scratch/agy-replies` and deletes the oldest, tracked ones too; the
+  consult guard then reports a change by agy. Restore them by name with `git checkout`, or stop tracking that folder.
