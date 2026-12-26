@@ -7,11 +7,13 @@ Small things found while doing other work. Each stays here until fixed or ruled 
   `uv run pytest -q tests/test_fetch.py`, 2026-12-23). Find the request that is abandoned
   mid-flight and make the server quiet or the test wait for it.
   2026-12-26: not seen again in 360 runs. The test server is now silent about a connection the client closed.
-- [ ] Working with `rtk` on this machine (tool behaviour, not this code): `rtk git status --short`
+- [x] Working with `rtk` on this machine (tool behaviour, not this code): `rtk git status --short`
   ends without a newline, so the next command's output is glued to it; the filter reports
-  `uv run pytest --collect-only -q` as "No tests collected" when tests are collected; the filter
-  hides most `grep -n` matches. Use `rtk bypass` for collect-only and grep whenever a count
-  matters. Report upstream to rtk.
+  `uv run pytest --collect-only -q` as "No tests collected" when tests are collected. Use `rtk bypass`
+  for both whenever it matters.
+  Closed 2026-12-26: both were already reported (https://github.com/rtk-ai/rtk/issues/3303 and
+  https://github.com/rtk-ai/rtk/issues/4178, where our example was added). That `grep -n` hid most matches was no
+  fault of rtk: its settings on this machine allowed 3 matches per file; now 25, its default.
 - [x] No test ties the stand-in gateway (`src/aiportal/testing/standin.py`) to what the real gateway
   sends. If the real shapes change (the 429 body, `X-Routed-Via`, `/v1/models`), every test stays
   green. Keep a few real responses, with the key and any text removed, and test the stand-in
