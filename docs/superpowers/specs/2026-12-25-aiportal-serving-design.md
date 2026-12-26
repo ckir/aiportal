@@ -399,8 +399,8 @@ command or file text, before it is applied.
 
 With the newsroom timer stopped and its service at rest, and the old front desk stopped: the
 database is copied to `/var/lib/aiportal` with SQLite's backup facility, the copy's integrity
-and row counts are compared with the original, and the original is then renamed in place (its
-contents untouched) and kept until the owner says to remove it. The rename is what makes a
+and rows are compared with the original, and the original is then renamed in place (its `-wal` is
+first folded into it, so that one file and one rename carry every row) and kept until the owner says to remove it. The rename is what makes a
 command still pointing at the old place fail loudly (section 5.7). The newsroom is started against the new path only after the front desk
 answers from it.
 
