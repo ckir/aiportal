@@ -237,6 +237,7 @@ def test_fourteen_are_kept(source, folder):
     (folder / "notes.txt").write_text("mine")
     (folder / "aiportal-v2-backup-20261225T110118Z.db").write_text("older")
     (folder / "aiportal-20200101T000000Z.db.d").mkdir()
+    (folder / "aiportal-20200101T000000Z.db").symlink_to("notes.txt")
     others = names(folder)
     days = [NOW + timedelta(days=day) for day in range(15)]
 
@@ -244,6 +245,23 @@ def test_fourteen_are_kept(source, folder):
         backup.run(source, folder, day)
 
     assert names(folder) == sorted(others + [name_at(day) for day in days[1:]])
+
+
+@pytest.mark.parametrize("error", [OSError(28, "No space left on device"), sqlite3.OperationalError("disk I/O error")])
+def test_a_copy_that_cannot_be_made_is_removed(source, folder, monkeypatch, error):
+    first = backup.run(source, folder, NOW)
+
+    def fails(status, remaining, total):
+        [partial] = folder.glob("*.partial")
+        partial.with_name(partial.name + "-wal").write_text("left by SQLite")
+        raise error
+
+    monkeypatch.setattr(backup, "_copied", fails)
+    with pytest.raises(backup.BackupError) as raised:
+        backup.run(source, folder, NOW + timedelta(days=1))
+
+    assert str(raised.value) == f"the copy of {source} failed: {error}"
+    assert names(folder) == [first.name]
 
 
 def test_a_copy_that_fails_the_check_is_removed(source, folder, monkeypatch):

@@ -5,6 +5,7 @@ import re
 import runpy
 import shutil
 import signal
+from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
@@ -26,6 +27,7 @@ from served import (
 )
 
 from aiportal.db import open_db, open_db_readonly
+from aiportal.frontdesk import wsgi
 from aiportal.frontdesk.identity import range_digest
 from aiportal.frontdesk.store import load_matchup
 from aiportal.page_totals import read_totals
@@ -242,4 +244,32 @@ def test_the_totals_are_written_when_the_server_stops(served, tmp_path):
         assert served.client.get(path).status_code == 200
     served.stop()
     days = read_totals(tmp_path / "page-totals.json")
-    assert sum(number for kinds in days.values() for number in kinds.values()) == 3
+    counted = Counter()
+    for kinds in days.values():  # two days, should midnight fall between the requests
+        counted.update(kinds)
+    assert counted == {"home": 1, "about": 2}
+
+
+@pytest.mark.parametrize("wrong", ["settings", "front desk", "roster", "system"])
+def test_what_cannot_be_used_is_said_in_one_line(tmp_path, monkeypatch, capsys, wrong):
+    for name, value in environment(tmp_path, tmp_path / "s.sock").items():
+        if name.startswith("AIPORTAL_"):
+            monkeypatch.setenv(name, value)
+    with closing(open_db(tmp_path / "a.db")):
+        pass
+    if wrong == "system":
+        def refused(path):
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(wsgi, "load_or_create_secret", refused)
+        named = tmp_path / "cookie.secret"
+    else:
+        named = tmp_path / {"settings": "settings.toml", "front desk": "frontdesk.toml", "roster": "roster.toml"}[wrong]
+        named.write_text("nonsense = 1\n", encoding="utf-8")
+        if wrong == "roster":
+            monkeypatch.setenv("AIPORTAL_ROSTER_FILE", str(named))
+    with pytest.raises(SystemExit) as stopped:
+        wsgi.build_app()
+    captured = capsys.readouterr()
+    assert stopped.value.code == 3 and captured.out == ""
+    assert captured.err.count("\n") == 1 and str(named) in captured.err

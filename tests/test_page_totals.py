@@ -106,12 +106,13 @@ def test_a_file_of_the_wrong_shape_is_moved_aside(path, text, caplog):
     assert path.with_name(ASIDE).read_bytes() == text.encode()
 
 
-def test_a_file_that_cannot_be_opened_is_left_alone(path):
+def test_a_file_that_cannot_be_opened_is_left_alone(path, caplog):
     text = b'{"2026-12-24": {"home": 9}}'
     path.write_bytes(text)
     path.chmod(0)
     before = names(path)
     totals = PageTotals(path, Clock())
+    assert [record.getMessage() for record in caplog.records] == [f"{path}: PermissionError"]
     totals.count("home")
     assert totals.snapshot() == {DAY: {"home": 1}}
     totals.flush()
@@ -121,7 +122,7 @@ def test_a_file_that_cannot_be_opened_is_left_alone(path):
 
 
 @pytest.mark.parametrize("why", ["the rename is refused", "the name is taken"])
-def test_a_bad_file_that_cannot_be_moved_is_left_alone(path, monkeypatch, why):
+def test_a_bad_file_that_cannot_be_moved_is_left_alone(path, monkeypatch, caplog, why):
     path.write_bytes(b"[")
     if why == "the name is taken":
         path.with_name(ASIDE).write_bytes(b"kept before")
@@ -136,6 +137,8 @@ def test_a_bad_file_that_cannot_be_moved_is_left_alone(path, monkeypatch, why):
 
     before = contents()
     totals = PageTotals(path, Clock())
+    error = "FileExistsError" if why == "the name is taken" else "PermissionError"
+    assert [record.getMessage() for record in caplog.records] == [f"{path}: {error}"]
     totals.count("home")
     assert totals.snapshot() == {DAY: {"home": 1}}
     totals.flush()
