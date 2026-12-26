@@ -294,6 +294,11 @@ Each stage begins by showing the owner its root commands and file texts, and wai
 written into `docs/measurements/2026-12-26-d2-cutover.md` (no address, no host name of the server) and the execution
 index brought up to date. A failed check stops the plan.
 
+The exact commands are scripts in the plan's workspace (`part2/`), reviewed with the branch. Where they and the list
+below differ in order, the scripts hold: Stage C does the root steps first, switches the owner's settings before the old
+database gives up its name, and disables the newsroom's timer meanwhile, so that a restart of the machine cannot make an
+empty database at the old place. A Stage C that stops is taken back with `c-back.sh`.
+
 ### Stage A: preparation, nothing public
 
 - [ ] First of all the owner's own `~/.config/aiportal/settings.toml`, naming the present database. Without it, the newsroom

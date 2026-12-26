@@ -111,7 +111,7 @@ For plan D2 (the installation), and before the site is public:
 - [x] Bring the design (`docs/superpowers/specs/2026-12-25-aiportal-serving-design.md`) in line with what plan D1
   settled: 6.1 says the account has no home (its home is `/var/lib/aiportal-web`, without a login), and 6.2 gives the
   backup umask 007 (it is 0077; the database's companion files take the database's own mode). Done in the commit
-  `Installation notes and design: the sentences the review found untrue`.
+  `Design, notes and to-do list in line with plan D2`.
 
 Small behaviour gaps:
 

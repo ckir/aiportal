@@ -279,9 +279,9 @@ the rating's sensitivity to input order; the About test's partial pin.
 - SQLite gives the companion files the database file's permissions whatever the umask
   **[measured, 2026-12-25: database at mode 660, umask 077, SQLite 3.46.1: both companion files
   came out 660]**. So the mechanism is the database file's own mode: 660, in a folder whose new
-  files inherit the group `aiportal`. D1 pins this with a test under umask 077. The `UMask` of the
-  front desk's and the newsroom's units (007) is a second guard; the backup unit's (0077) is not
-  one. Two real accounts cannot be tested without root; that is D2's check (sections 6.2 and 8).
+  files inherit the group `aiportal`. D1 pins this with a test under umask 077. The units' `UMask` does
+  not help there: in a folder with default access rules Linux ignores it for new files
+  **[measured, 2026-12-26]**. Two real accounts cannot be tested without root; that is D2's check (sections 6.2 and 8).
 - The front desk's settings let the database, the page-totals file and the cookie secret live
   outside any home directory. The existing environment variables already allow it
   (`src/aiportal/settings.py`); D1 adds none unless the page-totals file needs one.

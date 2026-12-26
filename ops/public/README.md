@@ -17,7 +17,7 @@ every step that needs root is shown to the owner before it is applied.
 | `settings-owner.toml` | the owner's settings file | `~/.config/aiportal/settings.toml` of the owner |
 | `Caddyfile` | the machine's whole Caddyfile: this site and the other site on the machine | `/etc/caddy/Caddyfile` |
 | `release.py` | moves both running copies to one commit | stays in the checkout; run from the working repository |
-| `undo.py` | takes the installation back | stays in the checkout |
+| `undo.py` | takes the site back to the old arrangement | stays in the checkout |
 
 ## What the units expect
 
@@ -80,7 +80,7 @@ commits and fetches a page. It does not install units or the Caddyfile; it warns
 system unit differs from the checkout's.
 
 A shell that sets an `AIPORTAL_*` variable is refused, and a failure in the opening checks ends the
-run: both say only that nothing was stopped. If a later step fails, nothing after it runs, and the
+run: both print the reason and that nothing was stopped, and no way back. If a later step fails, nothing after it runs, and the
 script prints the way back as commands to type. When a backup was made, they include the commands
 that restore it, commented out, and the test that says whether to use them.
 
@@ -94,8 +94,8 @@ python3 -I ops/public/undo.py CADDYFILE_BACKUP
 
 `CADDYFILE_BACKUP` is the Caddyfile copy of Stage D. After a complete Stage C and before Stage D, a
 copy of the present Caddyfile serves; the account `caddy` must be able to read it. The script presumes
-that Stage C is complete. For a Stage C that stopped before its end there is a separate way back
-among the plan's written-out commands.
+that Stage C is complete. For a Stage C that stopped before its end there is a separate way back,
+`c-back.sh`, kept with the plan's written-out commands while the installation runs.
 
 It lists its steps and waits for the word `undo`. It puts the old Caddyfile back, stops and disables
 the front desk's system units, copies the current database to its old place, copies the cookie secret
