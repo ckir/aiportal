@@ -2,10 +2,11 @@
 
 Small things found while doing other work. Each stays here until fixed or ruled out.
 
-- [ ] `tests/test_fetch.py`: the test server now and then prints "Exception occurred during
+- [x] `tests/test_fetch.py`: the test server now and then prints "Exception occurred during
   processing of request" to stderr while every test passes (1 run in 15 of
   `uv run pytest -q tests/test_fetch.py`, 2026-12-23). Find the request that is abandoned
   mid-flight and make the server quiet or the test wait for it.
+  2026-12-26: not seen again in 360 runs. The test server is now silent about a connection the client closed.
 - [ ] Working with `rtk` on this machine (tool behaviour, not this code): `rtk git status --short`
   ends without a newline, so the next command's output is glued to it; the filter reports
   `uv run pytest --collect-only -q` as "No tests collected" when tests are collected; the filter
@@ -47,11 +48,11 @@ Gateway client and commands
   Done 2026-12-26: `pyproject.toml` allows only httpx 0.29.
 
 Page fetcher
-- [ ] Name resolution in `_connect` is not bounded by the fetch's time limit.
-- [ ] One unresponsive address can use the whole time limit before the next is tried.
-- [ ] A space or non-ASCII character in a path makes the fetch fail as `network` (the path is not percent-encoded).
-- [ ] No test completes a successful HTTPS fetch.
-- [ ] `extract_text` merges the text of following elements into an unclosed `<p>`.*
+- [x] Name resolution in `_connect` is not bounded by the fetch's time limit.
+- [x] One unresponsive address can use the whole time limit before the next is tried.
+- [x] A space or non-ASCII character in a path makes the fetch fail as `network` (the path is not percent-encoded).
+- [x] No test completes a successful HTTPS fetch.
+- [x] `extract_text` merges the text of following elements into an unclosed `<p>`.*
 - [x] `extract_text` keeps paragraph text only; headings and lists are dropped. Decide in plan N2.
   Closed 2026-12-26, accepted: part of plan N2, which is parked.
 
@@ -166,10 +167,11 @@ Stale statements found while preparing plan N2:
 
 ## From building plan I1 (interviews, newsroom side), 2026-12-25
 
-- [ ] `uv run ruff check .` reports 96 findings on the tree as of `270d67c` (70 of them in
+- [x] `uv run ruff check .` reports 96 findings on the tree as of `270d67c` (70 of them in
   `tests/test_frontdesk_pages.py`; ruff 0.17.8 from `PATH`, no ruff section in `pyproject.toml`).
   The gate in use is "no new finding in the files a task touches"; "All checks passed!" is not
   reachable until these are cleared or a ruff configuration is added.
+  Cleared 2026-12-26: no finding on the whole tree, so the gate is now "All checks passed!".
 - [x] The `rtk` output filter condenses `uv run ruff check` to rule counts per file, without line
   numbers; with `--output-format concise` it still drops findings (1 of 4 shown for `tests/test_db.py`, 2026-12-26,
   the exit code unchanged). Only `rtk bypass uv run ruff check` can be trusted.

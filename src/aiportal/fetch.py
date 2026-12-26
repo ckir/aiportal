@@ -8,15 +8,17 @@ import codecs
 import http.client
 import io
 import ipaddress
+import re
 import socket
 import ssl
+import threading
 import time
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import NamedTuple
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
@@ -30,6 +32,17 @@ _GLOBAL_UNICAST_V6 = ipaddress.ip_network("2000::/3")
 # The retired 6to4 relay anycast block, which `is_global` accepts.
 _RELAY_ANYCAST = ipaddress.ip_network("192.88.99.0/24")
 _CHUNK = 65536
+# A request line carries neither; control characters stay, for http.client to refuse.
+_TO_ENCODE_IN_PATH = re.compile("[ \x80-\U0010ffff]")
+# http.client reads a header as latin-1: each of these stands for one byte sent.
+_HIGH_BYTE = re.compile("[\x80-\xff]")
+# As in the HTML standard, a start or end tag of these ends an open paragraph.
+_ENDS_PARAGRAPH = frozenset({
+    "address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl",
+    "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+    "hgroup", "hr", "li", "dt", "dd", "main", "menu", "nav", "ol", "p", "pre", "search", "section", "summary",
+    "table", "ul",
+})
 
 
 @dataclass(frozen=True)
@@ -75,7 +88,7 @@ def fetch_page(
         raise
     except TimeoutError:
         raise FetchRefused("timeout", "the fetch took too long") from None
-    except Exception:
+    except Exception:  # noqa: BLE001 - see below
         # Whatever a hostile server or address provokes, only FetchRefused leaves.
         if time.monotonic() >= deadline:
             raise FetchRefused("timeout", "the fetch took too long") from None
@@ -107,6 +120,7 @@ def _parse(url: str) -> _Target:
     path = parts.path or "/"
     if parts.query:
         path = f"{path}?{parts.query}"
+    path = _TO_ENCODE_IN_PATH.sub(lambda found: quote(found[0]), path)
     return _Target(
         url=url,
         scheme=parts.scheme,
@@ -127,6 +141,7 @@ def _follow(url, hosts, allowed_ports, max_bytes, deadline, address_ok) -> Page:
         if location is None:
             _remaining(deadline)
             return Page(url=target.url, html=html)
+        location = _HIGH_BYTE.sub(lambda found: f"%{ord(found[0]):02X}", location)
         following = _parse(urljoin(target.url, location))
         _check_redirect(target, following)
         redirects += 1
@@ -152,16 +167,38 @@ def _remaining(deadline: float) -> float:
     return left
 
 
+def _resolve(host: str, port: int, deadline: float) -> list:
+    """getaddrinfo takes no time limit, so a thread runs it and is abandoned when the time is up."""
+    outcome: list = []
+
+    def look_up() -> None:
+        try:
+            outcome.append((socket.getaddrinfo(host, port, type=socket.SOCK_STREAM), None))
+        except BaseException as error:  # noqa: BLE001 - handed to the caller, which raises it
+            outcome.append((None, error))
+
+    thread = threading.Thread(target=look_up, daemon=True)
+    thread.start()
+    thread.join(_remaining(deadline))
+    if not outcome:
+        raise TimeoutError
+    answers, error = outcome[0]
+    if error is not None:
+        raise error
+    return answers
+
+
 def _connect(target: _Target, deadline: float, address_ok: Callable[[str], bool]) -> socket.socket:
     """Resolve once, test every answer, and connect only to a tested address."""
-    answers = socket.getaddrinfo(target.host, target.port, type=socket.SOCK_STREAM)
+    answers = _resolve(target.host, target.port, deadline)
     if not all(address_ok(answer[4][0]) for answer in answers):
         raise FetchRefused("private_address", "the host resolves to an address that is not public")
-    for family, kind, protocol, _, address in answers:
+    for tried, (family, kind, protocol, _, address) in enumerate(answers):
         sock = None
         try:
             sock = socket.socket(family, kind, protocol)
-            sock.settimeout(_remaining(deadline))
+            # A share of the time left, so that one silent address cannot use it all.
+            sock.settimeout(_remaining(deadline) / (len(answers) - tried))
             sock.connect(address)
             return sock
         except OSError:
@@ -303,29 +340,28 @@ class _Paragraphs(HTMLParser):
         self._open: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag in _ENDS_PARAGRAPH:
+            self.flush()
         if tag in self._DROPPED:
             self._dropped += 1
         elif self._dropped:
             return
         elif tag in self._PREFERRED:
-            self.flush()
             self._inside += 1
         elif tag == "p":
-            self.flush()
             self._open = []
         elif tag == "br" and self._open is not None:
             self._open.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in _ENDS_PARAGRAPH:
+            self.flush()
         if tag in self._DROPPED:
             self._dropped = max(self._dropped - 1, 0)
         elif self._dropped:
             return
         elif tag in self._PREFERRED:
-            self.flush()
             self._inside = max(self._inside - 1, 0)
-        elif tag == "p":
-            self.flush()
 
     def handle_data(self, data: str) -> None:
         if not self._dropped and self._open is not None:

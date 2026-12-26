@@ -1,13 +1,24 @@
 import gzip
+import shutil
 import socket
 import ssl
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from aiportal.fetch import FetchRefused, Page, _check_redirect, _parse, extract_text, fetch_page, is_public_address
+from aiportal.fetch import (
+    FetchRefused,
+    Page,
+    _check_redirect,
+    _parse,
+    extract_text,
+    fetch_page,
+    is_public_address,
+)
 
 HTML = {"Content-Type": "text/html; charset=utf-8"}
 
@@ -47,10 +58,21 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
+class _Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # A client that has closed the connection is no news; anything else is.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
 @pytest.fixture
 def server():
     """A local HTTP server; a test sets `reply(handler)` and reads `seen`."""
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    httpd = _Server(("127.0.0.1", 0), _Handler)
+    yield from _serve(httpd)
+
+
+def _serve(httpd):
     httpd.daemon_threads = False  # server_close() then joins the handler threads
     httpd.port = httpd.server_address[1]
     httpd.seen = []
@@ -360,3 +382,222 @@ def test_identity_encoding_is_no_encoding(server):
     assert fetch(server).html == "<p>plain</p>"
     server.reply = lambda h: send(h, headers={**HTML, "Content-Encoding": "br"}, body=b"x")
     assert refusal(server) == "not_html"
+
+
+def resolve_as(monkeypatch, name, *addresses):
+    """Make `name` resolve to these addresses; every other name resolves as usual."""
+    real = socket.getaddrinfo
+
+    def fake(host, port, *args, **kwargs):
+        if host != name:
+            return real(host, port, *args, **kwargs)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port)) for address in addresses]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+
+
+def test_name_resolution_is_bounded_by_the_time_limit(server, monkeypatch):
+    real = socket.getaddrinfo
+    release = threading.Event()
+    lookups = []
+
+    def stuck(host, port, *args, **kwargs):
+        if host != "stuck.example":
+            return real(host, port, *args, **kwargs)
+        lookups.append(threading.current_thread())
+        release.wait(5)
+        return real("127.0.0.1", port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", stuck)
+    started = time.monotonic()
+    try:
+        reason = refusal(server, f"http://stuck.example:{server.port}/",
+                         allowed_hosts=frozenset({"stuck.example"}), timeout_s=0.5)
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert reason == "timeout"
+    assert elapsed < 3
+    assert lookups[0].daemon
+    lookups[0].join(5)
+    assert server.seen == []  # the late answer is not used
+
+
+def test_name_resolution_error_reaches_the_caller(server, monkeypatch):
+    def fail(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "no such name")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail)
+    assert refusal(server, timeout_s=2) == "network"
+
+
+def fake_connects(monkeypatch, waits):
+    """127.0.0.2 and .3 never answer, .4 refuses; nothing is sent to any of them."""
+
+    class Fake(socket.socket):
+        def connect(self, address):
+            if address[0] in ("127.0.0.2", "127.0.0.3"):
+                waits.append(self.gettimeout())
+                time.sleep(self.gettimeout())
+                raise TimeoutError
+            if address[0] == "127.0.0.4":
+                raise ConnectionRefusedError
+            return super().connect(address)
+
+    monkeypatch.setattr(socket, "socket", Fake)
+
+
+def test_one_slow_address_leaves_time_for_the_next(server, monkeypatch):
+    waits = []
+    resolve_as(monkeypatch, "two.example", "127.0.0.2", "127.0.0.1")
+    fake_connects(monkeypatch, waits)
+    page = fetch(server, f"http://two.example:{server.port}/", allowed_hosts=frozenset({"two.example"}), timeout_s=4)
+    assert page.html == "<p>ok</p>"
+    assert 1 < waits[0] <= 2
+
+
+def test_each_address_gets_its_share_of_the_time_left(server, monkeypatch):
+    waits = []
+    resolve_as(monkeypatch, "three.example", "127.0.0.2", "127.0.0.3", "127.0.0.4")
+    fake_connects(monkeypatch, waits)
+    reason = refusal(server, f"http://three.example:{server.port}/",
+                     allowed_hosts=frozenset({"three.example"}), timeout_s=3)
+    assert reason == "network"  # the last one failed with time left
+    assert len(waits) == 2
+    assert all(0.5 < wait <= 1 for wait in waits)
+
+
+def test_last_slow_address_is_a_timeout(server, monkeypatch):
+    waits = []
+    resolve_as(monkeypatch, "slow.example", "127.0.0.2", "127.0.0.3")
+    fake_connects(monkeypatch, waits)
+    reason = refusal(server, f"http://slow.example:{server.port}/",
+                     allowed_hosts=frozenset({"slow.example"}), timeout_s=0.6)
+    assert reason == "timeout"
+    assert len(waits) == 2
+
+
+def test_space_and_non_ascii_in_the_path_are_percent_encoded(server):
+    url = f"http://127.0.0.1:{server.port}/a b/\u00e9\u0080\U0001f600?q=\u00fc x&p=%41%zz~|"
+    assert fetch(server, url) == Page(url=url, html="<p>ok</p>")
+    assert server.seen[0][0] == "/a%20b/%C3%A9%C2%80%F0%9F%98%80?q=%C3%BC%20x&p=%41%zz~|"
+
+
+@pytest.mark.parametrize("char", ["\x00", "\x01", "\x1f", "\x7f", "\ud800"])
+def test_unsendable_characters_in_the_path_are_refused(server, char):
+    assert refusal(server, f"http://127.0.0.1:{server.port}/a{char}b") == "network"
+    assert server.seen == []
+
+
+def as_sent(text):
+    """A header value that goes over the wire as the UTF-8 bytes of `text`."""
+    return text.encode().decode("latin-1")
+
+
+def test_utf8_bytes_in_location_are_percent_encoded(server):
+    target = as_sent("/caf\u00e9/\u00c5\u00e0?q=\u00fc")
+    server.reply = lambda h: redirect(h, target) if h.path == "/" else send(h, body=b"<p>done</p>")
+    page = fetch(server)
+    assert server.seen[1][0] == "/caf%C3%A9/%C3%85%C3%A0?q=%C3%BC"
+    assert page.url == f"http://127.0.0.1:{server.port}/caf%C3%A9/%C3%85%C3%A0?q=%C3%BC"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1\u00e9", "127.0.0.\u00ad1", "127.0.0.1\u00a0", "127\u30020\u30020\u30021",
+                                  "\uff11\uff12\uff17.0.0.1"])
+def test_non_ascii_in_the_location_host_is_refused(server, host):
+    location = as_sent(f"http://{host}:{server.port}/final")
+    server.reply = lambda h: redirect(h, location) if h.path == "/" else send(h, body=b"<p>done</p>")
+    assert refusal(server) == "redirect_other_host"
+    assert [path for path, _ in server.seen] == ["/"]
+
+
+_ENDS_PARAGRAPH = [
+    "address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl",
+    "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+    "hgroup", "hr", "li", "dt", "dd", "main", "menu", "nav", "ol", "p", "pre", "search", "section", "summary",
+    "table", "ul",
+]
+
+
+@pytest.mark.parametrize("tag", _ENDS_PARAGRAPH)
+def test_block_tag_ends_an_open_paragraph(tag):
+    assert extract_text(f"<p>A<{tag}>B").split("\n\n")[0] == "A"
+    assert extract_text(f"<p>A</{tag}>B") == "A"
+
+
+def test_only_paragraphs_are_kept_after_an_unclosed_one():
+    assert extract_text("<p>A<h2>Head</h2><ul><li>item</ul><p>B<div>loose</div>") == "A\n\nB"
+    assert extract_text("<p>A<nav><p>Menu</nav>tail") == "A"
+    assert extract_text("<p>A<script>x()</script>B<style>y{}</style>C") == "ABC"
+
+
+def test_unclosed_paragraph_in_an_article_stays_preferred():
+    assert extract_text("<p>Out<article><p>In</article>after<p>Tail") == "In"
+    assert extract_text("<main><p>In</main><p>Out") == "In"
+
+
+@pytest.mark.parametrize("error, printed", [(ConnectionAbortedError, False), (ValueError, True)])
+def test_the_test_server_is_silent_only_for_a_closed_connection(server, capsys, error, printed):
+    def reply(h):
+        raise error("from the reply")
+
+    server.reply = reply
+    assert refusal(server) == "network"
+    assert ("Exception occurred" in capsys.readouterr().err) is printed
+
+
+def certificate(folder, name):
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip("the openssl program is not there")
+    cert, key = folder / f"{name}.crt", folder / f"{name}.key"
+    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", f"/CN={name}",
+                    "-addext", f"subjectAltName=DNS:{name}", "-keyout", str(key), "-out", str(cert)],
+                   check=True, capture_output=True)
+    return cert, key
+
+
+@pytest.fixture
+def tls_server(tmp_path, request, monkeypatch):
+    """An HTTPS server for tls.example; the parameter is the name in its certificate."""
+    cert, key = certificate(tmp_path, getattr(request, "param", "tls.example"))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    httpd = _Server(("127.0.0.1", 0), _Handler)
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    httpd.cert = cert
+    resolve_as(monkeypatch, "tls.example", "127.0.0.1")
+    yield from _serve(httpd)
+
+
+def trust(monkeypatch, cert):
+    real = ssl.create_default_context
+
+    def trusting():
+        context = real()
+        context.load_verify_locations(cert)
+        return context
+
+    monkeypatch.setattr(ssl, "create_default_context", trusting)
+
+
+def https(server):
+    return {"url": f"https://tls.example:{server.port}/", "allowed_hosts": frozenset({"tls.example"})}
+
+
+def test_https_page_is_fetched(tls_server, monkeypatch):
+    trust(monkeypatch, tls_server.cert)
+    assert fetch(tls_server, **https(tls_server)) == Page(url=https(tls_server)["url"], html="<p>ok</p>")
+    assert tls_server.seen[0][1]["Host"] == f"tls.example:{tls_server.port}"
+
+
+def test_https_with_an_untrusted_certificate_is_refused(tls_server):
+    assert refusal(tls_server, **https(tls_server)) == "network"
+    assert tls_server.seen == []
+
+
+@pytest.mark.parametrize("tls_server", ["other.example"], indirect=True)
+def test_https_with_a_certificate_for_another_name_is_refused(tls_server, monkeypatch):
+    trust(monkeypatch, tls_server.cert)
+    assert refusal(tls_server, **https(tls_server)) == "network"
+    assert tls_server.seen == []
