@@ -488,7 +488,7 @@ def test_a_front_desk_that_does_not_stop_leaves_the_database_where_it_is(places,
 
 @pytest.mark.parametrize(("missing", "said"), [
     ("new database", "there is no database at"), ("not a database", "not a database"),
-    ("empty file", "schema version 0"), ("backup", "there is no Caddyfile backup at"),
+    ("empty file", "schema version 0"), ("cut file", "is damaged"), ("backup", "there is no Caddyfile backup at"),
     ("newsroom", "there is no checkout at"), ("unit", "there is no unit at"),
 ])
 def test_something_missing_changes_nothing_at_all(places, backup_file, missing, said):
@@ -500,6 +500,12 @@ def test_something_missing_changes_nothing_at_all(places, backup_file, missing, 
         for end in ("", "-wal", "-shm"):
             places.new_db.with_name(places.new_db.name + end).unlink(missing_ok=True)
         places.new_db.touch()
+    elif missing == "cut file":  # it opens, and gives its version
+        # inside the last page: SQLite notices a missing whole page by itself
+        _database(places.new_db, ["a" * 3000] * 9)
+        os.truncate(places.new_db, places.new_db.stat().st_size - 4000)
+        with closing(sqlite3.connect(f"{places.new_db.as_uri()}?mode=ro", uri=True)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
     elif missing == "backup":
         backup_file.unlink()
     elif missing == "newsroom":

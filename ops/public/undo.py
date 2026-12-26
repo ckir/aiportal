@@ -249,6 +249,10 @@ def _check(caddy_backup: Path, places: UndoPlaces, run) -> None:
         # An empty file opens too: the newsroom would build a new database in it, without a word.
         if _version(db) == 0:
             raise StepFailed(f"database {places.new_db} has schema version 0; there is nothing to move")
+        # A file cut short opens too, and the copy would find it out only when everything has stopped.
+        found = [row[0] for row in db.execute("PRAGMA integrity_check")]
+        if found != ["ok"]:
+            raise StepFailed(f"database {places.new_db} is damaged: {'; '.join(found)[:500]}")
     if not caddy_backup.is_file():
         raise StepFailed(f"there is no Caddyfile backup at {caddy_backup}")
     if not places.newsroom.is_dir():
