@@ -296,7 +296,9 @@ class DatabaseError(Exception):
 def error_text(error: Exception) -> str:
     """The error's text, unless it would quote what is stored: it is printed or logged."""
     # Python's sqlite3 puts the whole stored value into this message.
-    if isinstance(error, sqlite3.OperationalError) and str(error).startswith("Could not decode to UTF-8 column"):
+    if isinstance(error, UnicodeDecodeError) or (
+        isinstance(error, sqlite3.OperationalError) and str(error).startswith("Could not decode to UTF-8 column")
+    ):
         return "a stored text is not UTF-8"
     return str(error)
 

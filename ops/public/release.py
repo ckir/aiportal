@@ -216,7 +216,7 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         if full != other:
             raise StepFailed(f"{commit} is not the same commit in both checkouts: {full} and {other}; give its id")
         former = [run(["git", "-C", path, "rev-parse", "HEAD"]) for path in checkouts]
-    except StepFailed as error:
+    except (StepFailed, OSError) as error:  # OSError: progress that cannot be printed
         raise StepFailed(f"{error}\nnothing was stopped") from error
     except KeyboardInterrupt:
         raise Interrupted("interrupted\nnothing was stopped") from None
@@ -272,8 +272,11 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         if status != 200:
             raise StepFailed(f"{places.page} answered {status}")
         doing = "comparing the installed units"
-        _warn_of_other_units(places)
-        say(f"released {full}")
+        # The release stands: that these two cannot be printed must not call it failed.
+        with suppress(OSError):
+            _warn_of_other_units(places)
+        with suppress(OSError):
+            say(f"released {full}")
     except (StepFailed, OSError, KeyboardInterrupt) as error:  # OSError: progress that cannot be printed
         stopped_by_hand = isinstance(error, KeyboardInterrupt)
         backup = backup or None  # an empty path names nothing

@@ -878,6 +878,36 @@ def test_progress_that_cannot_be_printed_after_the_stop_gives_the_way_back(monke
     assert _printed_way_back(message) == _way_back(places, restore=True)
 
 
+@pytest.mark.parametrize("unprintable", ["warning: ", "released "])
+def test_a_release_that_stands_is_no_failure_when_its_last_words_cannot_be_printed(monkeypatch, places, unprintable):
+    (places.units / "aiportal-frontdesk.socket").write_text("[Unit]\n# another\n", encoding="utf-8")
+    real, refused = print, []
+
+    def gone(*given, **named):
+        if given[0].startswith(unprintable):
+            refused.append(given[0])
+            raise BrokenPipeError
+        real(*given, **named)
+
+    monkeypatch.setattr("builtins.print", gone)
+
+    assert _main(monkeypatch, places, Recorder(places)) == 0
+
+    assert refused
+    assert not places.reports.exists()
+
+
+def test_a_first_line_that_cannot_be_printed_stops_nothing(monkeypatch, places):
+    monkeypatch.setattr(sys, "stdout", _Gone(BrokenPipeError("gone")))
+    run = Recorder(places)
+
+    assert _main(monkeypatch, places, run) == 1
+
+    assert run.calls == []
+    (written,) = places.reports.iterdir()
+    assert written.read_text(encoding="utf-8") == "gone\nnothing was stopped\n"
+
+
 # The script's own `main` in a process of its own, with scratch places and a `run` that runs nothing.
 _CHILD = """
 import shutil, sys, time

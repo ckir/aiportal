@@ -850,6 +850,9 @@ def test_the_text_of_an_error_quotes_nothing_stored():
 
     assert error_text(raised.value) == "a stored text is not UTF-8"
     assert error_text(sqlite3.OperationalError("disk I/O error")) == "disk I/O error"
+    with pytest.raises(UnicodeDecodeError) as damaged:
+        b"\xff".decode()
+    assert error_text(damaged.value) == "a stored text is not UTF-8"
 
 
 def test_an_upgrade_that_meets_a_stored_text_that_is_not_utf_8_does_not_quote_it(tmp_path):

@@ -367,7 +367,7 @@ def test_a_damaged_schema_is_a_failed_check(source, folder, monkeypatch):
 
     monkeypatch.setattr(backup, "_problem", damage_then_check)
 
-    with pytest.raises(backup.BackupError, match="^the copy failed the check: .*can't decode byte"):
+    with pytest.raises(backup.BackupError, match="^the copy failed the check: a stored text is not UTF-8$"):
         backup.run(source, folder, NOW)
 
     assert names(folder) == []

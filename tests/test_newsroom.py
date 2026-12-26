@@ -1130,39 +1130,48 @@ def add_sound_rows(db):
     )
 
 
-# For each problem, one statement that changes one row of the sound database into a row that shows it.
-BREAKING = {
-    "a published matchup has fewer than two entries or two of one family": "DELETE FROM entry WHERE id = 1",
-    "an entry was added after publication": "UPDATE entry SET created_at = '2027-01-01' WHERE id = 1",
-    "a closed edition has an open matchup": "UPDATE edition SET closed_at = started_at WHERE id = 2",
-    "a closed edition has an unsettled assignment": "UPDATE assignment SET state = 'pending' WHERE id = 1",
-    "more than one edition is open": "UPDATE edition SET closed_at = NULL WHERE id = 1",
-    "an answer attempt has no assignment": "UPDATE attempt SET assignment_id = NULL WHERE purpose = 'answer'",
-    "a published matchup has no salt": "UPDATE matchup SET range_salt = NULL WHERE id = 1",
-    "a published interview has an answer without text": "UPDATE interview_answer SET text = NULL, accepted_at = NULL",
-    "an interview that is not published has a suggestion": (
-        "INSERT INTO question_suggestion (interview_id, question_id, text, created_at) VALUES (2, 'q', 'Why?', 'now')"
+# For each problem, and for each half of it, a statement that changes one row of the sound database into one that
+# shows it.
+BREAKING = [
+    ("a published matchup has fewer than two entries or two of one family", "DELETE FROM entry WHERE id = 1"),
+    ("an entry was added after publication", "UPDATE entry SET created_at = '2027-01-01' WHERE id = 1"),
+    ("a closed edition has an open matchup", "UPDATE edition SET closed_at = started_at WHERE id = 2"),
+    ("a closed edition has an unsettled assignment", "UPDATE assignment SET state = 'pending' WHERE id = 1"),
+    ("a closed edition has an unsettled assignment", "UPDATE assignment SET state = 'waiting' WHERE id = 1"),
+    ("more than one edition is open", "UPDATE edition SET closed_at = NULL WHERE id = 1"),
+    ("an answer attempt has no assignment", "UPDATE attempt SET assignment_id = NULL WHERE purpose = 'answer'"),
+    ("a published matchup has no salt", "UPDATE matchup SET range_salt = NULL WHERE id = 1"),
+    ("a published matchup has no salt", "UPDATE matchup SET range_v4_bits = NULL WHERE id = 1"),
+    ("a published interview has an answer without text", "UPDATE interview_answer SET text = NULL, accepted_at = NULL"),
+    (
+        "an interview that is not published has a suggestion",
+        "INSERT INTO question_suggestion (interview_id, question_id, text, created_at) VALUES (2, 'q', 'Why?', 'now')",
     ),
-    "an interview attempt has an assignment or an edition": (
-        "UPDATE attempt SET edition_id = 1 WHERE purpose = 'interview'"
+    (
+        "an interview attempt has an assignment or an edition",
+        "UPDATE attempt SET edition_id = 1 WHERE purpose = 'interview'",
     ),
-    "an interview has used more calls than it has attempts": "UPDATE interview SET calls_used = 2 WHERE id = 1",
-}
+    ("an interview has used more calls than it has attempts", "UPDATE interview SET calls_used = 2 WHERE id = 1"),
+    (
+        "an interview attempt has an assignment or an edition",
+        "UPDATE attempt SET assignment_id = 1 WHERE purpose = 'interview'",
+    ),
+]
 # The first check's other half, two entries of one family, has no case: the unique index `entry_matchup_family`
 # refuses such a row, so there the check is a second line only.
 
 
 def test_every_invariant_has_a_case():
-    assert BREAKING.keys() == INVARIANTS.keys()
+    assert {problem for problem, _ in BREAKING} == INVARIANTS.keys()
 
 
-@pytest.mark.parametrize("problem", BREAKING)
-def test_each_invariant_fails_for_a_row_that_breaks_it(tmp_path, problem):
+@pytest.mark.parametrize(("problem", "statement"), BREAKING)
+def test_each_invariant_fails_for_a_row_that_breaks_it(tmp_path, problem, statement):
     with closing(open_db(tmp_path / "a.db")) as db:
         add_sound_rows(db)
         check_invariants(db)
 
-        assert db.execute(BREAKING[problem]).rowcount == 1
+        assert db.execute(statement).rowcount == 1
 
         with pytest.raises(AssertionError) as failed:
             check_invariants(db)
