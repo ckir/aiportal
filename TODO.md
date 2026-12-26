@@ -156,7 +156,8 @@ Stale statements found while preparing plan N2:
   The gate in use is "no new finding in the files a task touches"; "All checks passed!" is not
   reachable until these are cleared or a ruff configuration is added.
 - [ ] The `rtk` output filter condenses `uv run ruff check` to rule counts per file, without line
-  numbers; a before-and-after comparison needs `rtk bypass` or `--output-format concise`.
+  numbers; with `--output-format concise` it still drops findings (1 of 4 shown for `tests/test_db.py`, 2026-12-26,
+  the exit code unchanged). Only `rtk bypass uv run ruff check` can be trusted.
 - [ ] The refusal wait is tested only with the default of 60 minutes, so a hardcoded 60 in place of
   `interview_refusal_wait_minutes` would pass (`src/aiportal/interview.py`, `_ask`).
 - [ ] `printable()` in `src/aiportal/interview_admin.py` is tested on answer and suggestion text
@@ -193,3 +194,9 @@ Tools:
   into "[x3]": use `rtk bypass` whenever the output is searched or stored.
 - [ ] Each `agy_ask` leaves about 50 files in `.clavity/scratch/agy-replies` and deletes the oldest, tracked ones too; the
   consult guard then reports a change by agy. Restore them by name with `git checkout`, or stop tracking that folder.
+
+## From building plan D2 (the installation), 2026-12-26
+
+- [ ] The served tests start gunicorn with `PYTHONPATH` naming only the test's folder (`environment` in `tests/served.py`), so
+  the server imports the installed `aiportal`. A changed copy of the source tree is then not what is tested, and a
+  mutation check on it passes falsely. Put the tree's own `src` on that path.
