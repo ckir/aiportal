@@ -217,6 +217,7 @@ Tools:
   The same as the first `rtk` item above.
 - [ ] Each `agy_ask` leaves about 50 files in `.clavity/scratch/agy-replies` and deletes the oldest, tracked ones too; the
   consult guard then reports a change by agy. Restore them by name with `git checkout`, or stop tracking that folder.
+  Reported 2026-12-26: https://github.com/ckir/clavity/issues/166
 
 ## From building plan D2 (the installation), 2026-12-26
 
@@ -239,5 +240,7 @@ Tools:
   backup that passes, with zeros in place of the missing bytes. `undo.py` looks at the database's length first.
 - [x] `move_back` in `ops/public/undo.py`, called alone, accepts a database cut short inside its last page; `undo` itself looks
   first (`_check`). Put the look at the length into `_copy`, so that every caller has it.
-- [ ] The `agy_ask` tool (clavity-ls 0.21.1) reports a stall after 600 seconds in all, although agy was still working (measured
-  twice, 78 to 110 new steps). Wait for its reply file; do not send the question again.
+- [ ] The `agy_ask` tool (clavity-ls 0.21.1) can report a stall although agy is still working: when no new step appears for 120
+  seconds after a finished tool step (seen twice, both times after 600 seconds in all, which is not the limit: other calls
+  took up to 1280). Wait for its reply file; do not send the question again.
+  Reported 2026-12-26: https://github.com/ckir/clavity/issues/166
