@@ -185,7 +185,7 @@ git -C N rev-parse HEAD
 git -C F rev-parse HEAD
 ```
 
-  Then `fetch(places.page)` must return status 200. Tests: the good run; a checkout with changes, or an unknown commit,
+  Then `fetch(places.page)`, which gives up after 15 seconds with `StepFailed`, must return status 200. Tests: the good run; a checkout with changes, or an unknown commit,
   or no `uv` on the PATH (`shutil.which`),
   stops before anything is stopped; for every command from the first `stop` on, a failure there means no later command
   runs, the exit code is 1, and the message holds the failed command, both former commits, the backup's path once one
@@ -335,8 +335,9 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
 
 ### Stage E: checks at the public address
 
-- [ ] Every page and the style sheet, the feed, `www` and http redirects with their paths kept (G1, G9, G10).
-- [ ] One real skip with a forged address header: the stored digest is the true range's (G2).
+- [ ] Every page and the style sheet, the feed, `www` and http redirects with their paths kept (G1, G9, G10): from this
+  machine, and from outside, for which the owner opens the site on a device on another network.
+- [ ] One real skip, which must enter no ranking, with a forged address header: the stored digest is the true range's (G2).
 - [ ] The marker test of design section 8, G3, including a host with a port, in other letters and with a final dot, a
   reader who leaves during a page, and a 502 with the front desk stopped: the marker and this machine's own address in
   none of the places the design names. `access-http.log` holds only requests that name neither aiportal name.
@@ -345,6 +346,8 @@ A copy of the live database, made with SQLite's backup, in a scratch folder unde
 
 ### Stage F: the old site
 
+- [ ] Nothing else serves or reads `/var/www/html`: no other web server's configuration, unit, scheduled job or open file
+  names it. The old access logs under `/var/log/caddy` are left alone.
 - [ ] The file list of `/var/www/html`; an archive in the owner's home, listed back and compared with the folder.
 - [ ] The owner looks at the new site and confirms. Only then are the folder's contents deleted.
 - [ ] `TODO.md`: on 2027-01-25 ask the owner whether the three kept things may go.
