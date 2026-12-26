@@ -28,6 +28,8 @@ from release import Interrupted, StepFailed, run, wait_until_at_rest
 _TIMERS = ["aiportal-newsroom.timer", "aiportal-backup.timer"]
 _SERVICES = ["aiportal-newsroom.service", "aiportal-backup.service"]
 _FRONTDESK = ["aiportal-frontdesk.socket", "aiportal-frontdesk.service"]
+# The user's own unit of the same name, which served the site before.
+_OLD_FRONTDESK = "aiportal-frontdesk.service"
 # What SQLite may put beside a database.
 _COMPANIONS = ("-journal", "-wal", "-shm")
 
@@ -64,24 +66,33 @@ def _stamp() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def _left_suffix(paths: list[Path]) -> str:
-    """One `.left-…` ending under which none of the files has a namesake yet."""
+def _left_suffix(path: Path, ends: tuple[str, ...] = ("",)) -> str:
+    """A `.left-…` ending under which none of the names `path` + ending + end is taken."""
     stamp = _stamp()
     suffix, number = f".left-{stamp}", 1
-    while any(os.path.lexists(path.with_name(path.name + suffix)) for path in paths):
+    while any(os.path.lexists(f"{path}{suffix}{end}") for end in ends):
         number += 1
         suffix = f".left-{stamp}.{number}"
     return suffix
 
 
-def _keep(paths: list[Path]) -> None:
-    """Give each file its `.left-…` name. A link, unlike a rename, never writes over a file."""
-    suffix = _left_suffix(paths)
-    for path in paths:
-        kept = path.with_name(path.name + suffix)
-        os.link(path, kept, follow_symlinks=False)
-        path.unlink()
-        print(f"kept {kept}", flush=True)
+def _keep(old: Path) -> None:
+    """Give the database at `old` and what stands beside it their `.left-…` names, one set that SQLite pairs.
+
+    All links are made before the first name goes: a break leaves either the old names or the kept set whole.
+    A link, unlike a rename, never writes over a file."""
+    # The companions before the database: one left at the old name would be replayed into the next database there.
+    ends = [end for end in (*_COMPANIONS, "") if os.path.lexists(f"{old}{end}")]
+    if not ends:
+        return
+    # All four names must be free, also of files that are not here: SQLite would take such a one for this database's.
+    kept = f"{old}{_left_suffix(old, ('', *_COMPANIONS))}"
+    for end in ends:
+        os.link(f"{old}{end}", f"{kept}{end}", follow_symlinks=False)
+        print(f"kept {kept}{end}", flush=True)
+    _sync(old.parent)  # the new names are on the disk before an old one goes
+    for end in ends:
+        Path(f"{old}{end}").unlink()
 
 
 def _sync(path: Path) -> None:
@@ -166,7 +177,9 @@ def _remove(partial: Path) -> None:
 
 def move_back(new: Path, old: Path) -> dict[str, int]:
     """Copy the database at `new` to `old` and give the rows per table. `new` is only read; what stands at
-    `old` or beside it is kept under a `.left-…` name, and only once the copy has passed the checks."""
+    `old` or beside it is kept under `.left-…` names, and only once the copy has passed the checks.
+
+    What breaks after that carries `checked_copy`, the path of the finished copy, while it is still there."""
     if not new.is_file():
         raise StepFailed(f"there is no database at {new}")
     old.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -184,15 +197,18 @@ def move_back(new: Path, old: Path) -> dict[str, int]:
         if isinstance(error, (OSError, sqlite3.Error, ValueError)):
             raise StepFailed(f"the copy of {new} failed: {error}") from error
         raise
-    # The companions first: one left at the old name would be replayed into the copy.
-    beside = [old.with_name(old.name + end) for end in _COMPANIONS]
-    _keep([path for path in [*beside, old] if os.path.lexists(path)])
-    there = [str(path) for path in beside if os.path.lexists(path)]
-    if there:
-        raise StepFailed(f"{', '.join(there)} appeared again; the checked copy is at {partial}")
-    os.link(partial, old)  # it fails if something took the name in the meantime
-    partial.unlink()
-    _sync(old.parent)
+    try:
+        _keep(old)
+        there = [f"{old}{end}" for end in _COMPANIONS if os.path.lexists(f"{old}{end}")]
+        if there:
+            raise StepFailed(f"{', '.join(there)} appeared again")
+        os.link(partial, old)  # it fails if something took the name in the meantime
+        partial.unlink()
+        _sync(old.parent)
+    except BaseException as error:
+        if partial.exists():
+            error.checked_copy = partial
+        raise
     return counts
 
 
@@ -211,13 +227,18 @@ def _write_settings(path: Path, database: Path) -> None:
             raise StepFailed(f"the new settings file does not name {database} when read back")
         if os.path.lexists(path):
             # Linked, not moved: there is a settings file at the place at every moment.
-            kept = path.with_name(path.name + _left_suffix([path]))
+            kept = path.with_name(path.name + _left_suffix(path))
             os.link(path, kept)
             print(f"kept {kept}", flush=True)
         os.replace(temporary, path)
         _sync(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _unit(places: UndoPlaces) -> Path:
+    """The old front desk's unit, in the newsroom's checkout."""
+    return places.newsroom / "ops" / "dev" / "aiportal-frontdesk.service"
 
 
 def _check(caddy_backup: Path, places: UndoPlaces, run) -> None:
@@ -232,6 +253,8 @@ def _check(caddy_backup: Path, places: UndoPlaces, run) -> None:
         raise StepFailed(f"there is no Caddyfile backup at {caddy_backup}")
     if not places.newsroom.is_dir():
         raise StepFailed(f"there is no checkout at {places.newsroom}")
+    if not _unit(places).is_file():
+        raise StepFailed(f"there is no unit at {_unit(places)}")
     run(["sudo", "test", "-f", str(places.web_secret)])
 
 
@@ -244,20 +267,27 @@ def _steps(caddy_backup: Path, places: UndoPlaces, run, sleep) -> list:
     def rest(unit: str):
         return f"wait until {unit} is at rest", lambda: wait_until_at_rest(unit, run, sleep)
 
+    def stop_old_frontdesk() -> None:
+        # From an earlier run it may be serving the database that is about to be moved away.
+        state = run(["systemctl", "--user", "show", _OLD_FRONTDESK, "-p", "ActiveState", "--value"])
+        if state not in ("inactive", "failed"):
+            run(["systemctl", "--user", "stop", _OLD_FRONTDESK])  # fails for a unit that is not loaded
+
     def move() -> None:
         counts = move_back(places.new_db, places.old_db)
         print(f"copied, rows per table: {counts}", flush=True)
 
-    unit = places.newsroom / "ops" / "dev" / "aiportal-frontdesk.service"
+    unit = _unit(places)
     return [
-        (f"check that {places.new_db} opens and that {caddy_backup}, {places.newsroom} and {places.web_secret} exist",
-         lambda: _check(caddy_backup, places, run)),
+        ((f"check that {places.new_db} opens and that {caddy_backup}, {places.newsroom}, {unit} and "
+          f"{places.web_secret} exist"), lambda: _check(caddy_backup, places, run)),
         command("sudo", "-u", "caddy", "caddy", "validate", "--adapter", "caddyfile", "--config", str(caddy_backup)),
         command("sudo", "install", "-o", "root", "-g", "root", "-m", "644", str(caddy_backup), str(places.caddyfile)),
         command("sudo", "systemctl", "reload", "caddy"),
         command("systemctl", "--user", "stop", *_TIMERS),
         *[rest(service) for service in _SERVICES],
         command("sudo", "systemctl", "disable", "--now", *_FRONTDESK),
+        (f"stop {_OLD_FRONTDESK} of the user, if it is running", stop_old_frontdesk),
         (f"copy {places.new_db} to {places.old_db}, keeping what is there under a .left- name", move),
         command("sudo", "install", "-o", places.owner, "-g", places.owner, "-m", "600", str(places.web_secret),
                 str(places.owner_secret)),
@@ -270,13 +300,19 @@ def _steps(caddy_backup: Path, places: UndoPlaces, run, sleep) -> list:
     ]
 
 
-def _report(steps: list, at: int, why: str, places: UndoPlaces) -> str:
+def _report(steps: list, at: int, why: str, places: UndoPlaces, error: BaseException) -> str:
     def listed(part: list) -> list[str]:
         return [f"  {description}" for description, _ in part] or ["  nothing"]
 
     new = (f"the new database is still at {places.new_db}, unchanged" if places.new_db.is_file()
            else f"there is no database at {places.new_db}")
-    return "\n".join([f"failed: {steps[at][0]}", why, "done:", *listed(steps[:at]),
+    old = []
+    if steps[at][1].__name__ == "move":  # the old place may be between two databases
+        old.append(f"now at {places.old_db}: {'a database' if places.old_db.is_file() else 'nothing'}")
+        if hasattr(error, "checked_copy"):
+            old.append(f"a finished, checked copy lies at {error.checked_copy}")
+        old.append(f"do not start {_OLD_FRONTDESK} before this script has run again to its end")
+    return "\n".join([f"failed: {steps[at][0]}", why, *old, "done:", *listed(steps[:at]),
                       "not done:", *listed(steps[at + 1:]), new])
 
 
@@ -286,10 +322,10 @@ def undo(caddy_backup: Path, places: UndoPlaces, run, sleep) -> None:
         try:
             print(description, flush=True)
             action()
-        except KeyboardInterrupt:
-            raise Interrupted(_report(steps, at, "interrupted", places)) from None
+        except KeyboardInterrupt as error:
+            raise Interrupted(_report(steps, at, "interrupted", places, error)) from None
         except Exception as error:  # whatever it is, the owner must hear how far this came
-            raise StepFailed(_report(steps, at, str(error), places)) from error
+            raise StepFailed(_report(steps, at, str(error), places, error)) from error
 
 
 def main(argv: list[str]) -> int:
@@ -310,6 +346,9 @@ def main(argv: list[str]) -> int:
         print("These steps will run, in this order:")
         for number, (description, _) in enumerate(_steps(caddy_backup, places, run, time.sleep), 1):
             print(f"{number:2}. {description}")
+        if places.old_db.is_file():
+            print(f"{places.old_db} holds a database. It will be kept under a .left- name and replaced by a copy of "
+                  f"{places.new_db}.\nVotes given since an earlier undo would be only in the kept file.")
         try:
             answer = input("Type undo to go on: ")
         except EOFError:

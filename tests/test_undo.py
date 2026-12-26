@@ -41,8 +41,10 @@ undo = _load()
 STAMP = "20261226T120000Z"
 LEFT = f".left-{STAMP}"
 SHOWS = 5, 6
-# Positions in the list of a good run: from the first the database is home, from the second the settings name it.
-SECRET, RELOAD_UNITS = 8, 9
+# Positions in the list of a good run: the question whether the old front desk runs, the first command with the
+# database home, the first with the settings naming it.
+FRONTDESK, SECRET, RELOAD_UNITS = 8, 9, 10
+ENDS = ("", "-wal", "-shm", "-journal")
 
 
 @pytest.fixture(autouse=True)
@@ -119,6 +121,11 @@ def test_the_copy_holds_what_was_written_after_the_cutover(new, old, after_cutov
         assert db.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
+def _kept(name: str, left: str = LEFT) -> str:
+    """The kept name of a file at the old place: a companion's end stays last, so that SQLite pairs the two."""
+    return f"aiportal.db{left}{name.removeprefix('aiportal.db')}"
+
+
 def _old_files(old: Path) -> dict[str, bytes]:
     old.parent.mkdir(parents=True)
     files = {old.name + end: f"old{end}".encode() for end in ("", "-wal", "-shm", "-journal")}
@@ -132,23 +139,133 @@ def test_what_stands_at_the_old_name_and_beside_it_is_kept(new, old, capsys):
 
     undo.move_back(new, old)
 
-    assert _listing(old.parent) == sorted(["aiportal.db", *[name + LEFT for name in files]])
-    assert {name: (old.parent / (name + LEFT)).read_bytes() for name in files} == files
+    assert _listing(old.parent) == sorted(["aiportal.db", *map(_kept, files)])
+    assert {name: (old.parent / _kept(name)).read_bytes() for name in files} == files
     assert _votes(old) == ["copied before the cutover"]
     out = capsys.readouterr().out
-    assert all(str(old.parent / (name + LEFT)) in out for name in files)
+    assert all(f"kept {old.parent / _kept(name)}\n" in out for name in files)
 
 
-@pytest.mark.parametrize("taken", ["aiportal.db", "aiportal.db-wal"])
+@pytest.mark.parametrize("taken", ENDS)
 def test_a_kept_name_that_exists_is_not_written_over(new, old, taken):
     files = _old_files(old)
-    (old.parent / (taken + LEFT)).write_bytes(b"from an earlier run")
+    (old.parent / f"aiportal.db{LEFT}{taken}").write_bytes(b"from an earlier run")
 
     undo.move_back(new, old)
 
-    assert (old.parent / (taken + LEFT)).read_bytes() == b"from an earlier run"
-    assert {name: (old.parent / f"{name}{LEFT}.2").read_bytes() for name in files} == files
+    assert (old.parent / f"aiportal.db{LEFT}{taken}").read_bytes() == b"from an earlier run"
+    assert {name: (old.parent / _kept(name, f"{LEFT}.2")).read_bytes() for name in files} == files
     assert len(_listing(old.parent)) == 6
+
+
+@pytest.mark.parametrize("taken", ENDS[1:])
+def test_a_kept_database_gets_no_companion_that_is_not_its_own(new, old, taken):
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"old, without companions")
+    (old.parent / f"aiportal.db{LEFT}{taken}").write_bytes(b"from an earlier run")
+
+    undo.move_back(new, old)
+
+    assert (old.parent / f"aiportal.db{LEFT}.2").read_bytes() == b"old, without companions"
+    assert _listing(old.parent) == sorted(["aiportal.db", f"aiportal.db{LEFT}{taken}", f"aiportal.db{LEFT}.2"])
+
+
+def _killed_old_database(old: Path) -> list[str]:
+    """An old database as a killed service leaves it: the later vote stands in its -wal only."""
+    made = old.parent.parent / "made" / old.name
+    _database(made, ["in the file"])
+    old.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(made)) as writer:
+        with writer:
+            writer.execute("INSERT INTO vote VALUES ('in the -wal only')")
+        for end in ("", "-wal", "-shm"):
+            shutil.copy(f"{made}{end}", f"{old}{end}")
+    Path(f"{old}-journal").touch()
+    return ["in the file", "in the -wal only"]
+
+
+def _readable(old: Path, scratch: Path) -> list[list[str]]:
+    """The votes SQLite shows for the old name and for each kept one, read from copies of the files."""
+    found = []
+    for path in old.parent.iterdir():
+        if path.name.endswith((*ENDS[1:], ".partial")):
+            continue
+        shutil.rmtree(scratch, ignore_errors=True)
+        scratch.mkdir()
+        for end in ENDS:
+            if os.path.lexists(f"{path}{end}"):
+                shutil.copy(f"{path}{end}", scratch / f"{path.name}{end}")
+        with closing(sqlite3.connect(scratch / path.name)) as db:
+            found.append([row[0] for row in db.execute("SELECT name FROM vote ORDER BY rowid")])
+    return found
+
+
+@pytest.mark.parametrize("call", ["link", "unlink"])
+@pytest.mark.parametrize("at", range(4))
+def test_a_break_at_any_link_or_unlink_loses_nothing(monkeypatch, tmp_path, new, old, call, at):
+    votes = _killed_old_database(old)
+    keep = undo._keep
+    owner, name = (undo.os, "link") if call == "link" else (Path, "unlink")
+    real, calls = getattr(owner, name), []
+
+    def stop_after(*arguments, **named):
+        real(*arguments, **named)
+        calls.append(arguments)
+        if len(calls) == at + 1:
+            raise KeyboardInterrupt
+
+    def keep_and_stop(*arguments):
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, name, stop_after)
+            keep(*arguments)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(undo, "_keep", keep_and_stop)
+        with pytest.raises(KeyboardInterrupt):
+            undo.move_back(new, old)
+
+    assert votes in _readable(old, tmp_path / "read")
+
+    undo.move_back(new, old)
+
+    assert _votes(old) == ["copied before the cutover"]
+    assert votes in _readable(old, tmp_path / "read")
+
+
+def test_the_companions_leave_the_old_name_before_the_database(monkeypatch, new, old):
+    _old_files(old)
+    unlink, gone = Path.unlink, []
+
+    def record(path, *arguments, **named):
+        gone.append(path.name)
+        unlink(path, *arguments, **named)
+
+    monkeypatch.setattr(Path, "unlink", record)
+
+    undo.move_back(new, old)
+
+    ours = [name for name in gone if name in {f"aiportal.db{end}" for end in ENDS}]
+    assert sorted(ours) == sorted(f"aiportal.db{end}" for end in ENDS)
+    assert ours[-1] == "aiportal.db"
+
+
+@pytest.mark.parametrize("end", ENDS[1:])
+def test_a_companion_that_appears_again_keeps_the_copy_from_its_name(monkeypatch, new, old, end):
+    _old_files(old)
+    keep = undo._keep
+
+    def keep_then_appear(*arguments):
+        keep(*arguments)
+        Path(f"{old}{end}").write_bytes(b"new again")
+
+    monkeypatch.setattr(undo, "_keep", keep_then_appear)
+
+    with pytest.raises(undo.StepFailed, match="appeared again"):
+        undo.move_back(new, old)
+
+    assert not old.exists()
+    (partial,) = old.parent.glob("*.partial")
+    assert _votes(partial) == ["copied before the cutover"]
 
 
 def test_a_missing_new_database_creates_nothing(tmp_path, old):
@@ -257,7 +374,8 @@ def places(tmp_path, new, old):
                            owner_secret=tmp_path / "config" / "cookie.secret",
                            owner_settings=tmp_path / "config" / "settings.toml",
                            newsroom=tmp_path / "newsroom", owner="someone")
-    made.newsroom.mkdir()
+    (made.newsroom / "ops" / "dev").mkdir(parents=True)
+    (made.newsroom / "ops" / "dev" / "aiportal-frontdesk.service").write_text("[Unit]\n", encoding="utf-8")
     made.owner_settings.parent.mkdir()
     made.owner_settings.write_text('AIPORTAL_DB_FILE = "/var/lib/aiportal/aiportal.db"\n', encoding="utf-8")
     return made
@@ -280,6 +398,7 @@ def _expected(places, backup_file) -> list[list[str]]:
         ["systemctl", "--user", "show", "aiportal-newsroom.service", "-p", "ActiveState", "--value"],
         ["systemctl", "--user", "show", "aiportal-backup.service", "-p", "ActiveState", "--value"],
         ["sudo", "systemctl", "disable", "--now", "aiportal-frontdesk.socket", "aiportal-frontdesk.service"],
+        ["systemctl", "--user", "show", "aiportal-frontdesk.service", "-p", "ActiveState", "--value"],
         ["sudo", "install", "-o", places.owner, "-g", places.owner, "-m", "600", str(places.web_secret),
          str(places.owner_secret)],
         ["systemctl", "--user", "daemon-reload"],
@@ -336,8 +455,43 @@ def test_a_firing_that_is_under_way_is_waited_for(places, backup_file, show):
     assert run.calls == good[:show + 1] + [["sleep", 5]] + good[show:]
 
 
-@pytest.mark.parametrize("missing", ["new database", "not a database", "empty file", "backup", "newsroom"])
-def test_something_missing_changes_nothing_at_all(places, backup_file, missing):
+@pytest.mark.parametrize("state", ["active", "activating", "reloading", "deactivating"])
+def test_an_old_front_desk_that_runs_is_stopped_before_the_database_moves(places, backup_file, state):
+    run = Recorder(places, answers={FRONTDESK: state})
+
+    undo.undo(backup_file, places, run, _never_sleep)
+
+    good = _expected(places, backup_file)
+    stop = ["systemctl", "--user", "stop", "aiportal-frontdesk.service"]
+    assert run.calls == good[:FRONTDESK + 1] + [stop] + good[FRONTDESK + 1:]
+    assert run.home[FRONTDESK + 1] is False
+
+
+@pytest.mark.parametrize("state", ["inactive", "failed"])
+def test_an_old_front_desk_at_rest_is_left_alone(places, backup_file, state):
+    run = Recorder(places, answers={FRONTDESK: state})
+
+    undo.undo(backup_file, places, run, _never_sleep)
+
+    assert run.calls == _expected(places, backup_file)
+
+
+def test_a_front_desk_that_does_not_stop_leaves_the_database_where_it_is(places, backup_file):
+    run = Recorder(places, answers={FRONTDESK: "active"}, fail_at=FRONTDESK + 1)
+
+    with pytest.raises(undo.StepFailed, match="it broke"):
+        undo.undo(backup_file, places, run, _never_sleep)
+
+    assert len(run.calls) == FRONTDESK + 2
+    assert not places.old_db.parent.exists()
+
+
+@pytest.mark.parametrize(("missing", "said"), [
+    ("new database", "there is no database at"), ("not a database", "not a database"),
+    ("empty file", "schema version 0"), ("backup", "there is no Caddyfile backup at"),
+    ("newsroom", "there is no checkout at"), ("unit", "there is no unit at"),
+])
+def test_something_missing_changes_nothing_at_all(places, backup_file, missing, said):
     if missing == "new database":
         places.new_db.unlink()
     elif missing == "not a database":
@@ -348,8 +502,10 @@ def test_something_missing_changes_nothing_at_all(places, backup_file, missing):
         places.new_db.touch()
     elif missing == "backup":
         backup_file.unlink()
+    elif missing == "newsroom":
+        shutil.rmtree(places.newsroom)
     else:
-        places.newsroom.rmdir()
+        (places.newsroom / "ops" / "dev" / "aiportal-frontdesk.service").unlink()
     settings = places.owner_settings.read_bytes()
     run = Recorder(places)
 
@@ -361,11 +517,12 @@ def test_something_missing_changes_nothing_at_all(places, backup_file, missing):
     assert places.owner_settings.read_bytes() == settings
     lines = str(raised.value).split("\n")
     assert lines[lines.index("done:") + 1] == "  nothing"
-    said = "there is no database at" if missing == "new database" else "the new database is still at"
-    assert any(line.startswith(said) for line in lines)
+    assert said in lines[1]
+    last = "there is no database at" if missing == "new database" else "the new database is still at"
+    assert lines[-1].startswith(last)
 
 
-@pytest.mark.parametrize("at", range(12))
+@pytest.mark.parametrize("at", range(13))
 @pytest.mark.parametrize("interrupted", [False, True], ids=["failure", "ctrl-c"])
 def test_a_failure_runs_nothing_more_and_says_how_far_it_came(places, backup_file, at, interrupted):
     run = Recorder(places, fail_at=at, error=KeyboardInterrupt() if interrupted else None)
@@ -393,14 +550,16 @@ def test_a_failure_runs_nothing_more_and_says_how_far_it_came(places, backup_fil
 
 
 def _described(places, backup_file) -> list[str]:
-    """The fourteen steps: the check, the eleven other commands, the move and the settings file."""
+    """The fifteen steps: the check, the twelve other commands, the move and the settings file."""
     commands = [shlex.join(command) for command in _expected(places, backup_file)]
     commands[5:7] = ["wait until aiportal-newsroom.service is at rest", "wait until aiportal-backup.service is at rest"]
-    return [f"check that {places.new_db} opens and that {backup_file}, {places.newsroom} and {places.web_secret} exist",
-            *commands[1:8],
-            f"copy {places.new_db} to {places.old_db}, keeping what is there under a .left- name", commands[8],
+    unit = places.newsroom / "ops" / "dev" / "aiportal-frontdesk.service"
+    return [(f"check that {places.new_db} opens and that {backup_file}, {places.newsroom}, {unit} and "
+             f"{places.web_secret} exist"),
+            *commands[1:8], "stop aiportal-frontdesk.service of the user, if it is running",
+            f"copy {places.new_db} to {places.old_db}, keeping what is there under a .left- name", commands[9],
             f"write {places.owner_settings} naming {places.old_db}, keeping the present file under a .left- name",
-            *commands[9:]]
+            *commands[10:]]
 
 
 @pytest.mark.parametrize("step", ["move_back", "_write_settings"])
@@ -416,6 +575,60 @@ def test_a_failure_of_a_step_that_is_no_command_stops_there(monkeypatch, places,
 
     calls = SECRET if step == "move_back" else SECRET + 1
     assert run.calls == _expected(places, backup_file)[:calls]
+
+
+WARNING = "do not start aiportal-frontdesk.service before this script has run again to its end"
+
+
+def _break_the_move(monkeypatch, places, backup_file, patch_of, error):
+    """Run with `patch_of` = (owner, name, replacement) and give the lines of the report."""
+    with monkeypatch.context() as patch:
+        patch.setattr(*patch_of)
+        with pytest.raises(error) as raised:
+            undo.undo(backup_file, places, Recorder(places), _never_sleep)
+    return str(raised.value).split("\n")
+
+
+def _stop(*arguments, **named):
+    raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize("there", [True, False], ids=["a database", "nothing"])
+def test_a_break_during_the_copy_says_what_stands_at_the_old_name(monkeypatch, places, backup_file, there):
+    if there:
+        _database(places.old_db, ["old"])
+
+    lines = _break_the_move(monkeypatch, places, backup_file, (undo, "_copied", _stop), undo.Interrupted)
+
+    assert f"now at {places.old_db}: {'a database' if there else 'nothing'}" in lines
+    assert WARNING in lines
+    assert not any("checked copy" in line for line in lines)
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), OSError("disk full")], ids=["ctrl-c", "failure"])
+def test_a_break_after_the_copy_says_where_the_checked_copy_lies(monkeypatch, places, backup_file, error):
+    _database(places.old_db, ["old"])
+    keep = undo._keep
+
+    def keep_then_break(*arguments):
+        keep(*arguments)
+        raise error
+
+    kind = undo.Interrupted if isinstance(error, KeyboardInterrupt) else undo.StepFailed
+    lines = _break_the_move(monkeypatch, places, backup_file, (undo, "_keep", keep_then_break), kind)
+
+    (partial,) = places.old_db.parent.glob("*.partial")
+    assert f"now at {places.old_db}: nothing" in lines
+    assert f"a finished, checked copy lies at {partial}" in lines
+    assert WARNING in lines
+
+
+def test_a_break_at_another_step_does_not_speak_of_the_old_name(places, backup_file):
+    with pytest.raises(undo.StepFailed) as raised:
+        undo.undo(backup_file, places, Recorder(places, fail_at=SECRET), _never_sleep)
+
+    message = str(raised.value)
+    assert WARNING not in message and "now at " not in message
 
 
 def test_the_settings_name_the_old_place_also_with_a_space_and_a_quote(places, backup_file, tmp_path):
@@ -467,12 +680,12 @@ def test_a_second_run_keeps_what_the_old_service_wrote_in_the_meantime(places, b
     assert (places.owner_settings.parent / f"settings.toml{LEFT}.2").read_bytes() == first
 
 
-def test_a_run_broken_off_between_the_names_is_completed_by_the_next(monkeypatch, places, backup_file):
+def test_a_run_broken_off_after_the_old_files_were_kept_is_completed_by_the_next(monkeypatch, places, backup_file):
     files = _old_files(places.old_db)
     keep = undo._keep
 
-    def keep_then_stop(paths):
-        keep(paths)
+    def keep_then_stop(*arguments):
+        keep(*arguments)
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
@@ -484,7 +697,7 @@ def test_a_run_broken_off_between_the_names_is_completed_by_the_next(monkeypatch
 
     assert _votes(places.old_db) == ["copied before the cutover"]
     for name, content in files.items():
-        assert (places.old_db.parent / (name + LEFT)).read_bytes() == content
+        assert (places.old_db.parent / _kept(name)).read_bytes() == content
 
 
 def _main(monkeypatch, places, backup_file, run, typed="undo\n") -> int:
@@ -524,6 +737,21 @@ def test_anything_but_the_word_changes_nothing(monkeypatch, places, backup_file,
     assert run.calls == []
     assert not places.old_db.parent.exists()
     assert "nothing was changed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("there", [True, False], ids=["a database", "nothing"])
+def test_before_the_word_is_asked_it_is_said_what_becomes_of_the_old_database(monkeypatch, places, backup_file,
+                                                                            capsys, there):
+    if there:
+        _database(places.old_db, ["old"])
+
+    assert _main(monkeypatch, places, backup_file, Recorder(places), "no\n") == 1
+
+    shown = capsys.readouterr().out
+    said = (f"{places.old_db} holds a database. It will be kept under a .left- name and replaced by a copy of "
+            f"{places.new_db}.\nVotes given since an earlier undo would be only in the kept file.\n")
+    assert (said in shown[:shown.index("Type undo")]) == there
+    assert ("holds a database" in shown) == there
 
 
 def test_ctrl_c_at_the_question_changes_nothing(monkeypatch, places, backup_file, capsys):
