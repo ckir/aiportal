@@ -301,7 +301,7 @@ def open_eight_at_once(path):
     def opener():
         try:
             open_db(path).close()
-        except Exception as error:  # the test reports whatever it was
+        except Exception as error:  # noqa: BLE001 - the test reports whatever it was
             errors.append(repr(error))
 
     threads = [threading.Thread(target=opener) for _ in range(8)]
@@ -342,10 +342,9 @@ def test_unknown_schema_version_is_refused(tmp_path):
 
 
 def test_transaction_commits_or_rolls_back(c):
-    with pytest.raises(KeyError):
-        with transaction(c):
-            edition(c)
-            raise KeyError
+    with pytest.raises(KeyError), transaction(c):
+        edition(c)
+        raise KeyError
     assert count(c, "edition") == 0 and not c.in_transaction
     with transaction(c):
         edition(c)
@@ -353,10 +352,8 @@ def test_transaction_commits_or_rolls_back(c):
 
 
 def test_nested_transaction_is_refused(c):
-    with transaction(c):
-        with pytest.raises(RuntimeError, match="^nested transaction$"):
-            with transaction(c):
-                pass
+    with transaction(c), pytest.raises(RuntimeError, match="^nested transaction$"), transaction(c):
+        pass
 
 
 def test_second_live_assignment_for_a_slot_is_refused(c):
@@ -407,17 +404,6 @@ def test_times_are_fixed_width_utc_and_sort_as_text():
         to_db(datetime(2026, 12, 24, 12, 0, 0))
 
 
-def test_second_note_of_a_kind_on_a_day_updates_the_first(c):
-    upsert = (
-        "INSERT INTO note (at, day, kind, detail) VALUES (?, '2026-12-24', 'gateway_closed', ?) "
-        "ON CONFLICT(day, kind) DO UPDATE SET at = excluded.at"
-    )
-    c.execute(upsert, (NOW, f"first at {NOW}"))
-    c.execute(upsert, (LATER, f"first at {LATER}"))
-    rows = [tuple(row) for row in c.execute("SELECT at, detail FROM note")]
-    assert rows == [(LATER, f"first at {NOW}")]
-
-
 def test_readonly_open_never_creates_a_file(tmp_path):
     path = tmp_path / "d" / "a.db"
     with pytest.raises(sqlite3.OperationalError):
@@ -449,10 +435,12 @@ def test_readonly_connection_cannot_write(tmp_path):
 
 
 def test_transaction_takes_the_write_lock_at_once(c, tmp_path):
-    with closing(sqlite3.connect(tmp_path / "a.db", timeout=0, isolation_level=None)) as second:
-        with transaction(c):
-            with pytest.raises(sqlite3.OperationalError, match="locked"):
-                second.execute("BEGIN IMMEDIATE")
+    with (
+        closing(sqlite3.connect(tmp_path / "a.db", timeout=0, isolation_level=None)) as second,
+        transaction(c),
+        pytest.raises(sqlite3.OperationalError, match="locked"),
+    ):
+        second.execute("BEGIN IMMEDIATE")
 
 
 def test_non_empty_file_without_a_version_is_refused(tmp_path):

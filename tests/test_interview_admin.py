@@ -230,6 +230,27 @@ def test_model_text_cannot_move_the_cursor(db):
         assert "\r" not in output
 
 
+@pytest.mark.parametrize(
+    ("table", "column", "line"),
+    [
+        ("interview", "display_name", 0),
+        ("interview", "maker", 0),
+        ("interview", "group_title", 0),
+        ("interview_answer", "question", 2),
+    ],
+    ids=["display-name", "maker", "group-title", "question"],
+)
+def test_the_heading_and_the_questions_cannot_move_the_cursor(db, table, column, line):
+    add_interview(db, 1)
+    add_answer(db, 1, 1, "Q?", "An answer.")
+    db.execute(f"UPDATE {table} SET {column} = ?", ("zq\x1b[2J\rqz",))
+
+    shown = show_interview(db, 1)
+
+    assert "zq[2J qz" in shown[line]
+    assert not [text for text in shown if "\x1b" in text or "\r" in text]
+
+
 @pytest.mark.parametrize("number", [2**63, -(2**63) - 1])
 def test_an_id_the_database_cannot_hold_is_unknown(db, number):
     for refused, message in [

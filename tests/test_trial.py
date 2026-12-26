@@ -568,7 +568,7 @@ def test_trial_script_passes_the_check_limits(monkeypatch, tmp_path, capsys, arg
 
     for error in (OSError("disk"), ValueError("disk")):
 
-        def fail(**kwargs):
+        def fail(error=error, **kwargs):
             raise error
 
         monkeypatch.setattr(script, "run_trial", fail)

@@ -35,13 +35,17 @@ from aiportal.interview_admin import (
 )
 from aiportal.interview_config import InterviewConfig, load_interview_config
 from aiportal.newsroom import Newsroom, run_once
-from aiportal.newsroom_config import ConfigError, NewsroomConfig, load_newsroom_config, load_prompts
+from aiportal.newsroom_config import (
+    ConfigError,
+    NewsroomConfig,
+    load_newsroom_config,
+    load_prompts,
+)
 from aiportal.page_totals import KINDS, Totals, TotalsError, read_totals, totals_file
 from aiportal.poll import authorship_or_none, poll_once, poll_report
 from aiportal.readers import by_day, returning
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
-
 
 # The database of the settings last loaded: SQLite's errors do not say which file they are about.
 _database: Path | None = None
@@ -111,7 +115,11 @@ def _probe(settings: Settings, roster: Roster, model_id: str) -> int:
 def _gateway_version() -> str | None:
     try:
         result = subprocess.run(
-            ["dpkg-query", "-W", "-f=${Version}", "freellmapi-desktop"], capture_output=True, text=True, timeout=5
+            ["dpkg-query", "-W", "-f=${Version}", "freellmapi-desktop"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
         )
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -444,16 +452,15 @@ def _newsroom_status() -> int:
             answer = "answered"
     except SettingsError as error:
         key_error = error
+        silence = "not asked: no usable key"
+        answer = "not asked (no usable key)"
     except GatewayUnreachable as error:
         # It did respond, though not with a list: say what it answered.
         if error.reason in ("status", "malformed"):
             silence = answer = str(error)
-    # Without a key the gateway cannot be asked: the two lines about it are left out.
-    if key_error is None:
-        lines.append(f"roster on duty by the ready flag: {f'unknown ({silence})' if on_duty is None else on_duty}")
+    lines.append(f"roster on duty by the ready flag: {f'unknown ({silence})' if on_duty is None else on_duty}")
     lines.append(f"roster answered in the last 24 hours: {answering}")
-    if key_error is None:
-        lines.append(f"gateway: {answer}")
+    lines.append(f"gateway: {answer}")
     lines.append(f"gateway version: {_gateway_version() or 'unknown'}")
     # The value is the gateway's header: nothing in it may move the cursor or forge a line.
     via = "none" if routed is None else "".join(filter(str.isprintable, routed["routed_via"]))
@@ -614,6 +621,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as error:
         print(error, file=sys.stderr)
         return 1
+    except (sqlite3.IntegrityError, sqlite3.ProgrammingError):
+        raise  # faults of this program, not of the file: the traceback is wanted
     except sqlite3.DatabaseError as error:  # a file that is not a database, and `OperationalError`
         print(f"cannot use database {_database}: {error_text(error)}", file=sys.stderr)
         return 1

@@ -28,8 +28,10 @@ def chief_messages(prompts: Sequence[Prompt], on_duty: Sequence[Editor], size: i
         "Editors on duty:",
         *(f"- {editor.id} (family {editor.family})" for editor in on_duty),
         "",
-        f"Pick one prompt and up to {size} editors of different families. "
-        "You may also suggest new prompts for later.",
+        (
+            f"Pick one prompt and up to {size} editors of different families. "
+            "You may also suggest new prompts for later."
+        ),
         "Use this form:",
         '{"prompt": <number>, "editors": ["<id>", ...], "suggest": ["<new prompt>", ...]}',
         "Answer with exactly one JSON object and nothing else.",

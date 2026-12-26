@@ -571,6 +571,14 @@ def test_a_refusal_without_a_retry_time_waits_sixty_minutes(newsroom, g):
     waits_until(newsroom, g, until)
 
 
+def test_the_refusal_wait_follows_the_setting(newsroom, g):
+    newsroom = replace(newsroom, interview=replace(newsroom.interview, interview_refusal_wait_minutes=90))
+    on_duty(g, A)
+    g.refuse(A)
+    fire(newsroom)
+    assert interview(newsroom)["wait_until"] == to_db(newsroom.clock.now + timedelta(minutes=90))
+
+
 @pytest.mark.parametrize(("behaviour", "outcome"), [("hang", "timeout"), ("server_error", "error")])
 def test_a_timeout_counts_and_is_asked_again_at_the_next_firing(newsroom, g, behaviour, outcome):
     on_duty(g, A)

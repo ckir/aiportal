@@ -18,7 +18,7 @@ def test_defaults():
     assert s.gateway_url == "http://127.0.0.1:31415"
     assert s.gateway_key_file == Path.home() / ".config/aiportal/gateway.key"
     assert s.data_dir == Path.home() / ".local/share/aiportal"
-    assert s.roster_file.name == "roster.toml" and s.roster_file.parent.name == "config" and s.roster_file.is_absolute()
+    assert s.roster_file == Path(__file__).resolve().parents[1] / "config" / "roster.toml"
 
 def test_environment_overrides_and_expands_home():
     s = load_settings({"AIPORTAL_GATEWAY_URL": "http://h:1", "AIPORTAL_GATEWAY_KEY_FILE": "~/k",

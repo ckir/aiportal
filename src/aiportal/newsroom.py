@@ -9,10 +9,10 @@ import sqlite3
 from collections.abc import Callable, Collection
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
-from aiportal.chief import Choice, chief_messages, fallback_choice, read_choice
 from aiportal.checks import check_answer
+from aiportal.chief import Choice, chief_messages, fallback_choice, read_choice
 from aiportal.db import from_db, to_db, transaction
 from aiportal.gateway import Attempt, GatewayClient, GatewayUnreachable
 from aiportal.interview_config import InterviewConfig
@@ -180,6 +180,8 @@ def _close_attempt(
 
 def start_edition(newsroom: Newsroom) -> int | None:
     """A new edition with its matchup and assignments; None, with a note, when none can be."""
+    # Read before any call: one that crosses local midnight must not take the next day's edition.
+    day = newsroom.clock().astimezone(newsroom.config.timezone).date()
     try:
         on_duty = _on_duty(newsroom)
     except GatewayUnreachable as error:
@@ -221,20 +223,22 @@ def start_edition(newsroom: Newsroom) -> int | None:
 
     started_at = newsroom.clock()
     with transaction(newsroom.db):
-        edition_id = _insert_edition(newsroom, choice, started_at, calls_used=0 if chief is None else 1)
+        edition_id = _insert_edition(newsroom, choice, day, started_at, calls_used=0 if chief is None else 1)
         if chief is not None:
             _close_attempt(newsroom, attempt_id, reply)
             newsroom.db.execute("UPDATE attempt SET edition_id = ? WHERE id = ?", (edition_id, attempt_id))
     return edition_id
 
 
-def _insert_edition(newsroom: Newsroom, choice: Choice, started_at: datetime, *, calls_used: int) -> int:
+def _insert_edition(
+    newsroom: Newsroom, choice: Choice, day: date, started_at: datetime, *, calls_used: int
+) -> int:
     """The edition, its matchup, assignments and suggestions, inside the caller's transaction."""
     deadline_at = started_at + timedelta(minutes=newsroom.config.deadline_minutes)
     edition_id = newsroom.db.execute(
         "INSERT INTO edition (day, started_at, deadline_at, planned_by, calls_used) VALUES (?, ?, ?, ?, ?)",
         (
-            started_at.astimezone(newsroom.config.timezone).date().isoformat(),
+            day.isoformat(),
             to_db(started_at),
             to_db(deadline_at),
             choice.planned_by,

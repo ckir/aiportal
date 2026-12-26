@@ -5,7 +5,12 @@ from zoneinfo import ZoneInfo
 import pytest
 from conftest import FROZEN_ENV
 
-from aiportal.newsroom_config import ConfigError, Prompt, load_newsroom_config, load_prompts
+from aiportal.newsroom_config import (
+    ConfigError,
+    Prompt,
+    load_newsroom_config,
+    load_prompts,
+)
 from aiportal.settings import load_settings
 
 NUMBERS = (

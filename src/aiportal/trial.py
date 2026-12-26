@@ -403,15 +403,17 @@ def _section(number: int, article: _Article) -> str:
     else:
         codes = ", ".join(article.codes) or "none"
     parts = [
-        f"\n## Article {number}\n\n"
-        f"- Source: {article.source.url}\n"
-        f"- Writer: {article.writer.id}\n"
-        f"- Routed via: {_inline(attempt.routed_via_raw)}\n"
-        f"- Outcome: {attempt.outcome}, finish reason {_inline(attempt.finish_reason)}\n"
-        f"- Authorship: {'ok' if article.authorship else 'fail'}\n"
-        f"- Check codes: {codes}\n"
-        "- Subtle claim for this source:\n\n"
-        f"{_fenced(_clean(article.source.subtle_claim))}\n",
+        (
+            f"\n## Article {number}\n\n"
+            f"- Source: {article.source.url}\n"
+            f"- Writer: {article.writer.id}\n"
+            f"- Routed via: {_inline(attempt.routed_via_raw)}\n"
+            f"- Outcome: {attempt.outcome}, finish reason {_inline(attempt.finish_reason)}\n"
+            f"- Authorship: {'ok' if article.authorship else 'fail'}\n"
+            f"- Check codes: {codes}\n"
+            "- Subtle claim for this source:\n\n"
+            f"{_fenced(_clean(article.source.subtle_claim))}\n"
+        ),
         "(no text)\n" if attempt.text is None else _fenced(attempt.text),
     ]
     for check in article.checks:

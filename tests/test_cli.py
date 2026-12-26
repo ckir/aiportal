@@ -26,7 +26,6 @@ from aiportal.frontdesk.server import SilentRequestHandler
 from aiportal.gateway import GatewayClient
 from aiportal.settings import load_settings
 
-
 FRONTDESK_TOML = """\
 host = "127.0.0.1"
 port = 31420
@@ -100,6 +99,20 @@ def test_probe_prints_outcome_and_authorship(standin_cli, roster, capsys):
     assert "authorship=fail" in capsys.readouterr().out.splitlines()
 
 
+def test_probe_sends_one_short_request_and_logs_it_as_a_probe(standin_cli, tmp_path, capsys):
+    standin_cli.answer("gpt-oss-120b", "ready", routed_via="groq/x")
+
+    assert cli.main(["probe", "gpt-oss-120b"]) == 0
+
+    [request] = standin_cli.requests
+    body = json.loads(request.content)
+    assert body["model"] == "gpt-oss-120b"
+    assert body["messages"] == [{"role": "user", "content": "Reply with the single word: ready"}]
+    assert body["max_tokens"] == 512
+    [line] = (tmp_path / "data" / "calls.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(line)["purpose"] == "probe"
+
+
 def test_models_prints_counts(standin_cli, capsys):
     standin_cli.set_models(
         [
@@ -121,6 +134,71 @@ def test_missing_key_file_exits_1_without_traceback(tmp_path, capsys):
     assert str(tmp_path / "gateway.key") in captured.err
     assert "Traceback" not in captured.err
     assert captured.out == ""
+
+
+def test_a_roster_that_cannot_be_used_is_one_line(monkeypatch, standin_cli, tmp_path, capsys):
+    path = tmp_path / "no-roster.toml"
+    monkeypatch.setenv("AIPORTAL_ROSTER_FILE", str(path))
+
+    assert cli.main(["models"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    [line] = captured.err.splitlines()
+    assert str(path) in line
+
+
+def test_a_gateway_that_cannot_be_reached_is_one_line(standin_cli, capsys):
+    standin_cli.down()
+
+    assert cli.main(["models"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "cannot get the model list from the gateway\n"
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "version"),
+    [(0, "1.2.3\n", "1.2.3"), (0, "", None), (1, "1.2.3", None)],
+    ids=["a-version", "empty-output", "non-zero-exit"],
+)
+def test_the_gateway_version_is_what_the_package_manager_says(monkeypatch, returncode, stdout, version):
+    def run(args, **options):
+        return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+
+    assert cli._gateway_version() == version
+
+
+@pytest.mark.parametrize(
+    "error", [FileNotFoundError("dpkg-query"), subprocess.TimeoutExpired("dpkg-query", 5)],
+    ids=["missing-program", "time-out"],
+)
+def test_the_gateway_version_is_unknown_when_the_program_fails(monkeypatch, error):
+    def run(args, **options):
+        raise error
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+
+    assert cli._gateway_version() is None
+
+
+def test_models_and_the_poll_commands_do_not_print_the_key(monkeypatch, standin_cli, tmp_path, capsys):
+    # The key is where the settings say, so that a command reading it for itself could leak it too.
+    key_file = tmp_path / "gateway.key"
+    key_file.write_text(KEY, encoding="utf-8")
+    key_file.chmod(0o600)
+    monkeypatch.delenv("AIPORTAL_POLL_UNTIL", raising=False)
+    monkeypatch.setattr(cli, "_gateway_version", lambda: "9.9.9")
+    standin_cli.set_models([{"id": "glm-5.3", "execution_status": "ready"}])
+
+    for command, start in (("models", "entries=1\n"), ("poll-once", "gateway="), ("poll-report", "")):
+        assert cli.main([command]) == 0, command
+        captured = capsys.readouterr()
+        assert captured.out.startswith(start) and captured.out.strip(), command
+        assert KEY not in captured.out + captured.err, command
 
 
 def test_unwritable_data_dir_exits_1_without_traceback(monkeypatch, g, tmp_path, capsys):
@@ -251,8 +329,10 @@ def test_newsroom_status_after_an_edition(newsroom_cli, roster, capsys):
     assert lines == [
         f"last run: {at}",
         f"last edition: day=2026-12-25 state=closed matchup=published planned_by={CHIEF} calls=5/16",
-        "last published matchup: prompt=meet-a-person entries=4 voting_closes_at=2026-12-26T08:00:00.000000Z"
-        f" published_at={at}",
+        (
+            "last published matchup: prompt=meet-a-person entries=4 voting_closes_at=2026-12-26T08:00:00.000000Z"
+            f" published_at={at}"
+        ),
         "attempts in the last edition: answered=5",
         "check codes: none",
         "last interview: none",
@@ -445,7 +525,9 @@ def test_newsroom_status_without_a_key_still_reports_the_database(monkeypatch, t
         "last interview: none",
         "next interview: none (interviews are switched off)",
         "new suggestions: 0",
+        "roster on duty by the ready flag: unknown (not asked: no usable key)",
         "roster answered in the last 24 hours: 1",
+        "gateway: not asked (no usable key)",
         "gateway version: 9.9.9",
         "last routed via: host/model",
     ]
@@ -614,7 +696,7 @@ import aiportal.cli
 assert not [name for name in sys.modules if name.startswith("aiportal.frontdesk")]
 aiportal.cli.main(["newsroom-run", "--help"])
 """
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("usage: aiportal newsroom-run")
 
@@ -1126,6 +1208,21 @@ def test_a_backup_into_a_folder_whose_name_is_not_utf_8_prints_it(tmp_path):
     assert result.returncode == 0, result.stderr
     [copy] = folder.iterdir()
     assert result.stdout == b"backed up to " + os.fsencode(copy) + b"\n"
+
+
+@pytest.mark.parametrize("error", [sqlite3.IntegrityError, sqlite3.ProgrammingError])
+def test_a_fault_of_this_program_keeps_its_traceback(monkeypatch, tmp_path, error):
+    path = tmp_path / "other.db"
+    open_db(path).close()
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    def fail(*args):
+        raise error("a fault")
+
+    monkeypatch.setattr(cli.backup, "run", fail)
+
+    with pytest.raises(error, match="a fault"):
+        cli.main(["db-backup"])
 
 
 def test_an_error_that_escapes_the_application_is_logged_without_its_text(capfd, caplog):

@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
+from itertools import pairwise
 
 import pytest
 from conftest import FROZEN_ENV
@@ -34,6 +35,7 @@ from newsroom_data import (
 
 from aiportal import newsroom as newsroom_module
 from aiportal.db import from_db, open_db, to_db, transaction
+from aiportal.gateway import GatewayUnreachable
 from aiportal.newsroom import (
     ANSWER_INSTRUCTIONS,
     GatewayClosed,
@@ -48,10 +50,10 @@ from aiportal.newsroom import (
     start_edition,
     unused_prompts,
 )
-from aiportal.gateway import GatewayUnreachable
 from aiportal.newsroom_config import Prompt, load_newsroom_config, load_prompts
 from aiportal.roster import Roster
 from aiportal.settings import load_settings
+
 
 @pytest.fixture
 def newsroom(client, roster, tmp_path):
@@ -113,6 +115,23 @@ def test_edition_is_started_from_the_chiefs_choice(newsroom, g):
     assert from_db(attempt["started_at"]) == START
     suggestion = one(newsroom, "SELECT * FROM suggestion")
     assert (suggestion["text"], suggestion["suggested_by"]) == ("A new prompt?", CHIEF)
+
+
+def test_an_edition_is_dated_the_day_its_start_began(newsroom, g):
+    on_duty(g, CHIEF, *WRITERS[:2])
+    chooses(g, CHIEF, WRITERS[:2])
+    newsroom.clock.now = datetime(2026, 12, 25, 21, 59, tzinfo=UTC)  # 23:59 in Athens
+    answered_at = datetime(2026, 12, 25, 22, 1, tzinfo=UTC)
+
+    def cross_midnight(request):
+        newsroom.clock.now = answered_at
+
+    g.on_request(CHIEF, cross_midnight)
+    assert start_edition(newsroom) is not None
+    edition = one(newsroom, "SELECT * FROM edition")
+    assert edition["day"] == "2026-12-25"
+    assert from_db(edition["started_at"]) == answered_at
+    assert from_db(edition["deadline_at"]) == answered_at + timedelta(hours=3)
 
 
 def test_unusable_chief_answer_falls_back(newsroom, g):
@@ -211,7 +230,7 @@ def test_eligible_order_prefers_recent_success(newsroom, g):
 
 
 def test_unreachable_and_interrupted_attempts_do_not_change_the_order(newsroom, g):
-    accepted, untried, unreachable, interrupted, running = WRITERS
+    accepted, _untried, unreachable, interrupted, running = WRITERS
     add_attempt(newsroom, accepted, 1)
     matchup_id = add_matchup(newsroom, newsroom.prompts[0].id, "returned")
     for slot, (editor_id, outcome, codes) in enumerate(
@@ -276,7 +295,7 @@ def test_a_prompt_that_keeps_being_returned_does_not_block_the_bank(newsroom, g)
         assert run_once(newsroom)["matchup"] == "returned"
         ran.append(one(newsroom, "SELECT prompt_id FROM matchup ORDER BY id DESC LIMIT 1")["prompt_id"])
     assert ran[1] == bank[2]
-    assert all(earlier != later for earlier, later in zip(ran, ran[1:])), ran
+    assert all(earlier != later for earlier, later in pairwise(ran)), ran
 
 
 # Commissioning

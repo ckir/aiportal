@@ -1,6 +1,12 @@
 import pytest
 
-from aiportal.checks import check_answer, check_article, links_in, longest_shared_run, names_found
+from aiportal.checks import (
+    check_answer,
+    check_article,
+    links_in,
+    longest_shared_run,
+    names_found,
+)
 
 
 def words(n):

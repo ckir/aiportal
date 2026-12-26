@@ -27,7 +27,7 @@ against the code; four were checked a second time by hand (marked *). None was r
 by the S0 code review.
 
 Settings and roster
-- [ ] `tests/test_settings.py::test_defaults` does not pin the exact default roster path.*
+- [x] `tests/test_settings.py::test_defaults` does not pin the exact default roster path.*
 - [x] `authorship_ok` (`src/aiportal/roster.py`) compares with `casefold()`, not an ASCII-only comparison.
 - [x] The roster refusal tests use no `match=`, and have no fault-free control case.
 - [x] `load_roster` has untested refusals: an editor entry that is not a table; a non-text `display_name` or `maker`.
@@ -36,10 +36,10 @@ Settings and roster
 Gateway client and commands
 - [x] `GatewayClient.complete`: a call-log write that fails after the request discards the result.*
 - [x] No test asserts directly that `complete` sends `messages` unchanged.
-- [ ] No test pins the prompt, `max_tokens=512` or purpose of the `probe` command's request.
+- [x] No test pins the prompt, `max_tokens=512` or purpose of the `probe` command's request.
 - [x] `test_client_ignores_proxy_environment` reads the private `client._http.trust_env`.
-- [ ] No test covers `main` exiting 1 on `RosterError` or `GatewayUnreachable`.
-- [ ] No test covers `_gateway_version`, or that `models`, `poll-once` and `poll-report` output is free of the key.
+- [x] No test covers `main` exiting 1 on `RosterError` or `GatewayUnreachable`.
+- [x] No test covers `_gateway_version`, or that `models`, `poll-once` and `poll-report` output is free of the key.
 - [x] `_send` does not enforce the overall time limit while waiting for headers; the worst case (about twice the limit) is unmeasured.
   Closed 2026-12-26, accepted: it can only make one call last about twice its limit, and the edition's deadline is hours.
 - [x] No test covers the time-limit check made after the body is read in `_send`.
@@ -74,16 +74,16 @@ Found by the task reviews, the whole-branch review and the capstone; none blocks
   as a call that reached it.
 - [x] `load_roster` accepts a whitespace-only `id` or `upstream_ids` entry (`_is_text` in
   `src/aiportal/roster.py` rejects only the empty string).
-- [ ] An editor-in-chief call that crosses local midnight dates the edition the next day
+- [x] An editor-in-chief call that crosses local midnight dates the edition the next day
   (`start_edition` reads the day after the call; `run_once` checks it before).
 - [x] `complete()` failing to open its call log after the attempt row is committed leaves one
   counted call and an attempt the next firing closes as interrupted.
   Closed 2026-12-26, accepted: rare, nothing is lost but one counted call.
-- [ ] `tests/test_db.py::test_second_note_of_a_kind_on_a_day_updates_the_first` runs its own copy
+- [x] `tests/test_db.py::test_second_note_of_a_kind_on_a_day_updates_the_first` runs its own copy
   of an older upsert; the real writer is tested in `tests/test_newsroom.py`.
-- [ ] `main` turns every `sqlite3.DatabaseError` from the newsroom commands into one line, so a
+- [x] `main` turns every `sqlite3.DatabaseError` from the newsroom commands into one line, so a
   programming error (an integrity or SQL error) shows no traceback.
-- [ ] Without a usable key, `newsroom-status` leaves out its two gateway lines rather than
+- [x] Without a usable key, `newsroom-status` leaves out its two gateway lines rather than
   printing "not asked".
 - [ ] The fixture's consistency checks in `tests/test_newsroom.py` are themselves tested for one
   of six checks.
@@ -173,9 +173,9 @@ Stale statements found while preparing plan N2:
   numbers; with `--output-format concise` it still drops findings (1 of 4 shown for `tests/test_db.py`, 2026-12-26,
   the exit code unchanged). Only `rtk bypass uv run ruff check` can be trusted.
   The same as the first `rtk` item above.
-- [ ] The refusal wait is tested only with the default of 60 minutes, so a hardcoded 60 in place of
+- [x] The refusal wait is tested only with the default of 60 minutes, so a hardcoded 60 in place of
   `interview_refusal_wait_minutes` would pass (`src/aiportal/interview.py`, `_ask`).
-- [ ] `printable()` in `src/aiportal/interview_admin.py` is tested on answer and suggestion text
+- [x] `printable()` in `src/aiportal/interview_admin.py` is tested on answer and suggestion text
   only, not on a display name, maker, group title or question.
 
 ## From building plan I2 (interview pages), 2026-12-25. Before the site is public (plan D2)
