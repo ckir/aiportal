@@ -33,6 +33,7 @@ def test_messages_name_the_prompt_and_every_editor(roster):
         assert f"{editor.id} (family {editor.family})" in text
     assert "up to 4 editors" in text
     assert "different families" in text
+    assert "You may also suggest new prompts for later." in text
     assert '{"editors": ["<id>", ...], "suggest": ["<new prompt>", ...]}' in text
     assert text.endswith("Answer with exactly one JSON object and nothing else.")
 

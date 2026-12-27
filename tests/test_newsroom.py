@@ -161,6 +161,19 @@ def test_chief_is_offered_only_the_longest_rested_prompt(newsroom, g, ran):
     assert tuple(edition) == (CHIEF, longest_rested.id)
 
 
+def test_chief_is_shown_the_eligible_editors_and_the_matchup_size(newsroom, g):
+    barred, *others = WRITERS[:3]
+    blank = replace(newsroom.roster.get(barred), upstream_ids=())
+    editors = tuple(blank if editor.id == barred else editor for editor in newsroom.roster.editors)
+    config = replace(newsroom.config, matchup_size=3)
+    on_duty(g, CHIEF, barred, *others)
+    chooses(g, CHIEF, others)
+    assert start_edition(replace(newsroom, roster=Roster(editors), config=config)) is not None
+    shown = json.loads(completions(g)[0].content)["messages"][1]["content"]
+    assert {line.split()[1] for line in shown.splitlines() if line.startswith("- ")} == {CHIEF, *others}
+    assert "up to 3 editors" in shown
+
+
 @pytest.mark.parametrize(("behaviour", "outcome"), [("hang", "timeout"), ("refuse", "refused")])
 def test_chief_that_times_out_or_is_refused_falls_back(newsroom, g, behaviour, outcome):
     on_duty(g, CHIEF, *WRITERS[:2])
