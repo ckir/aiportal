@@ -853,6 +853,21 @@ def test_interview_commands_read_and_write_the_database(monkeypatch, tmp_path, c
         assert (captured.out, captured.err) == (out, ""), argv
 
 
+def test_done_and_all_together_are_refused_and_mark_nothing(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "a.db"
+    interview_file(path)
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["suggestions", "--all", "--done", "i1"])
+
+    captured = capsys.readouterr()
+    assert (stopped.value.code, captured.out) == (2, "")
+    assert "not allowed with argument" in captured.err
+    with closing(open_db(path)) as db:
+        assert db.execute("SELECT handled_at FROM question_suggestion").fetchone()[0] is None
+
+
 def test_every_done_on_the_line_counts(monkeypatch, tmp_path, capsys):
     path = tmp_path / "a.db"
     interview_file(path)

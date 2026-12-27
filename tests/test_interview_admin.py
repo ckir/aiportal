@@ -219,6 +219,17 @@ def test_list_suggestions_of_both_kinds(db):
     ]
 
 
+def test_each_part_lists_the_oldest_first_within_new_and_done(db):
+    add_interview(db, 1)
+    for number in (4, 3, 2, 1):
+        handled_at = AT if number in (1, 3) else None
+        add_suggestion(db, number, 1, "Why?", handled_at=handled_at)
+        add_prompt_suggestion(db, number, "What?", handled_at=handled_at)
+
+    numbers = [line.split()[0] for line in list_suggestions(db, with_done=True) if line.endswith(("  new", "  done"))]
+    assert numbers == ["i2", "i4", "i1", "i3", "p2", "p4", "p1", "p3"]
+
+
 def test_list_suggestions_when_all_are_done(db):
     add_prompt_suggestion(db, 1, "Read.", handled_at=AT)
     assert list_suggestions(db) == ["no new suggestions", "(1 done; --all shows them)"]
@@ -292,12 +303,13 @@ def test_model_text_cannot_move_the_cursor(db):
     add_interview(db, 1)
     add_answer(db, 1, 1, "Q?", hostile)
     add_suggestion(db, 1, 1, hostile)
+    add_prompt_suggestion(db, 1, hostile)
 
     shown = show_interview(db, 1)
     suggested = list_suggestions(db)
 
     assert shown[3:5] == ["   a[2Jb c d", "   e f gh"]
-    assert suggested[2:] == ["  a[2Jb c d", "  e f gh"]
+    assert suggested[2:4] == suggested[7:] == ["  a[2Jb c d", "  e f gh"]
     for output in ("\n".join(shown), "\n".join(suggested)):
         assert "\x1b" not in output
         assert "\r" not in output

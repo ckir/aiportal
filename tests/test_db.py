@@ -945,6 +945,32 @@ def test_open_tries_again_while_the_database_is_locked(tmp_path, monkeypatch, fa
     assert fake_time.sleeps == [0.05, 0.05]
 
 
+def test_a_second_try_drops_what_the_first_left_half_done(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "a.db", isolation_level=None)) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("CREATE TABLE half_done (x)")
+        db_module._prepare(connection, tmp_path / "a.db")
+        assert not connection.in_transaction
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert connection.execute("SELECT count(*) FROM sqlite_master WHERE name = 'half_done'").fetchone()[0] == 0
+
+
+def test_an_upgrade_that_meets_a_lock_is_tried_again(tmp_path, monkeypatch, fake_time):
+    version_3_file(tmp_path / "a.db")
+    real, tries = db_module.transaction, []
+
+    def locked_once(connection):
+        tries.append(1)
+        if len(tries) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(connection)
+
+    monkeypatch.setattr(db_module, "transaction", locked_once)
+    with closing(open_db(tmp_path / "a.db")) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert len(tries) == 2
+
+
 def test_open_gives_up_after_5_seconds_and_retries_nothing_else(tmp_path, monkeypatch, fake_time):
     locked = sqlite3.OperationalError("database is locked")
     failing_prepare(monkeypatch, locked, times=1000)  # far more than 5 seconds hold
