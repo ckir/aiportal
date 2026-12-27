@@ -853,6 +853,18 @@ def test_interview_commands_read_and_write_the_database(monkeypatch, tmp_path, c
         assert (captured.out, captured.err) == (out, ""), argv
 
 
+def test_every_done_on_the_line_counts(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "a.db"
+    interview_file(path)
+    with closing(open_db(path)) as db:
+        db.execute("INSERT INTO question_suggestion (interview_id, question_id, text, created_at)"
+                   " VALUES (1, 'r', 'How?', 'x')")
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+
+    assert cli.main(["suggestions", "--done", "i1", "--done", "i2"]) == 0
+    assert capsys.readouterr().out == "suggestion i1 marked done\nsuggestion i2 marked done\n"
+
+
 def test_interview_command_refusals_go_to_standard_error(monkeypatch, tmp_path, capsys):
     path = tmp_path / "a.db"
     interview_file(path)

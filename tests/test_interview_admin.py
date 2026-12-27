@@ -255,13 +255,24 @@ def test_suggestions_are_marked_done_one_by_one_and_by_range(suggested):
     ]
 
 
+def test_marking_again_does_no_harm_and_keeps_the_first_time(suggested):
+    assert mark_suggestions_done(suggested, ["p2", "p2-p2", "p1-p3", "p3", "i1", "i1"], NOW) == [
+        "suggestion p2 was already done",
+        "suggestions p2-p2: 0 marked done",
+        "suggestions p1-p3: 2 marked done",
+        "suggestion p3 was already done",
+        "suggestion i1 marked done",
+        "suggestion i1 was already done",
+    ]
+    assert handled(suggested) == [{1: NOW_TEXT}, {1: NOW_TEXT, 2: AT, 3: NOW_TEXT}]
+
+
 @pytest.mark.parametrize(("item", "message"), [
     ("p9", "no suggestion p9"),
     ("i9", "no suggestion i9"),
     ("p0", "no suggestion p0"),
-    ("p2", "suggestion p2 is already done"),
-    ("p2-p2", "no new suggestion in p2-p2"),
-    ("p4-p1", "no new suggestion in p4-p1"),
+    ("p6-p9", "no suggestions in p6-p9"),
+    ("p4-p1", "no suggestions in p4-p1"),
     ("1", "say i1 (for interviews) or p1 (for the daily edition)"),
     ("p1-i3", "'p1-i3' is not a suggestion's number (p7) or a range (p1-p7)"),
     ("x1", "'x1' is not a suggestion's number (p7) or a range (p1-p7)"),

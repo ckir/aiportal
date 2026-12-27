@@ -589,7 +589,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         commands.add_parser(name, help=text).add_argument("interview_id", type=int)
     suggestions = commands.add_parser("suggestions", help="list the questions the models suggested")
     which = suggestions.add_mutually_exclusive_group()
-    which.add_argument("--done", nargs="+", metavar="ID", help="mark suggestions as handled: p7, i2 or p1-p7")
+    which.add_argument("--done", action="extend", nargs="+", metavar="ID",
+                       help="mark suggestions as handled: p7, i2 or p1-p7")
     which.add_argument("--all", action="store_true", help="list the handled ones too")
     args = parser.parse_args(argv)
     try:

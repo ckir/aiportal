@@ -139,7 +139,8 @@ _SUGGESTION_IDS = re.compile(r"([ip])([0-9]{1,18})(?:-([ip])?([0-9]{1,18}))?")
 def mark_suggestions_done(db: sqlite3.Connection, wanted: Sequence[str], now: datetime) -> list[str]:
     """Marks each `p7`, `i2` or range `p1-p7`: all that was asked for, or nothing when any part is refused.
 
-    In a range, those already done and numbers never used are passed over.
+    One already done is no reason to refuse, so overlapping parts do no harm. In a range, numbers
+    never used are passed over.
     """
     with transaction(db):
         return [_mark_done(db, item, now) for item in wanted]
@@ -153,16 +154,12 @@ def _mark_done(db: sqlite3.Connection, item: str, now: datetime) -> str:
         raise ValueError(f"{item!r} is not a suggestion's number (p7) or a range (p1-p7)")
     table = _SUGGESTION_TABLES[found[1]]
     first, last = int(found[2]), int(found[4] or found[2])
+    if db.execute(f"SELECT 1 FROM {table} WHERE id BETWEEN ? AND ?", (first, last)).fetchone() is None:
+        raise ValueError(f"no suggestion {item}" if found[4] is None else f"no suggestions in {item}")
     changed = db.execute(
         f"UPDATE {table} SET handled_at = ? WHERE id BETWEEN ? AND ? AND handled_at IS NULL",
         (to_db(now), first, last),
     ).rowcount
     if found[4] is not None:
-        if not changed:
-            raise ValueError(f"no new suggestion in {item}")
         return f"suggestions {item}: {changed} marked done"
-    if not changed:
-        if db.execute(f"SELECT 1 FROM {table} WHERE id = ?", (first,)).fetchone() is None:
-            raise ValueError(f"no suggestion {item}")
-        raise ValueError(f"suggestion {item} is already done")
-    return f"suggestion {item} marked done"
+    return f"suggestion {item} {'marked' if changed else 'was already'} done"

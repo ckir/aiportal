@@ -119,7 +119,7 @@ application into a file; reading a Caddy access log with the address fields remo
 **[call]**: no schema change. Returning readers are computed from stored reactions; page totals
 are counted in the application and written to a small file. A Caddy log was rejected because a
 log that is one configuration slip from recording addresses is the anti-goal waiting to happen.
-Version 4 stays free for N2a.
+Version 4 stayed free for N2a until `suggestion.handled_at` took it on 2026-12-27.
 
 **One plan or two.** Chosen **[owner, 2026-12-25]**: two. D1 changes code and is tested without
 root. D2 installs and cuts over on this machine; every change that needs root is shown to the
