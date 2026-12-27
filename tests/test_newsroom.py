@@ -187,6 +187,40 @@ def test_an_edition_goes_on_without_the_chiefs_suggestions(newsroom, g, behaviou
     assert note_kinds(newsroom) == []
 
 
+def test_the_chief_is_asked_on_a_day_it_does_not_write_and_within_its_own_limits(newsroom, g, monkeypatch):
+    add_attempt(newsroom, CHIEF, 1)
+    on_duty(g, CHIEF, *WRITERS[:2])
+    suggests(g, CHIEF, "One?")
+    limits = []
+    complete = newsroom.client.complete
+
+    def watched(*args, **kwargs):
+        limits.append((kwargs["purpose"], kwargs["max_tokens"], kwargs["timeout_s"]))
+        return complete(*args, **kwargs)
+
+    monkeypatch.setattr(newsroom.client, "complete", watched)
+    config = replace(newsroom.config, matchup_size=2, chief_max_tokens=77, chief_timeout_s=7)
+    edition_id = start_edition(replace(newsroom, config=config))
+    made = rows(newsroom, "SELECT editor_id FROM assignment WHERE state = 'pending' ORDER BY slot")
+    assert [row["editor_id"] for row in made] == list(WRITERS[:2])
+    suggestion = one(newsroom, "SELECT * FROM suggestion")
+    assert (suggestion["edition_id"], suggestion["suggested_by"]) == (edition_id, CHIEF)
+    assert limits == [("chief", 77, 7)]
+
+
+def test_an_edition_never_takes_an_editor_without_upstream_ids(newsroom, g):
+    blank = replace(newsroom.roster.get(WRITERS[0]), upstream_ids=())
+    editors = tuple(blank if editor.id == blank.id else editor for editor in newsroom.roster.editors)
+    barred = replace(newsroom, roster=Roster(editors))
+    on_duty(g, *WRITERS[:2])
+    assert start_edition(barred) is None
+    assert note_kinds(newsroom) == ["too_few_editors"]
+    on_duty(g, *WRITERS[:3])
+    assert start_edition(barred) is not None
+    made = rows(newsroom, "SELECT editor_id FROM assignment ORDER BY slot")
+    assert [row["editor_id"] for row in made] == list(WRITERS[1:3])
+
+
 def test_chief_off_duty_goes_to_the_next_then_nobody_is_asked(newsroom, g):
     on_duty(g, SECOND_CHIEF, THIRD_CHIEF, *WRITERS[:2])
     suggests(g, SECOND_CHIEF, "One?")
@@ -322,6 +356,16 @@ def test_everyone_asked_in_the_last_edition_sits_out_when_it_had_a_standby(newsr
     # d, e and f were asked; g stood in for f. All were met less than a, b and c.
     matchup_id = add_published(newsroom, d, e, g)
     add_assignment(newsroom, matchup_id, 4, f, "failed")
+    assert ids(pick_writers(newsroom, bench(newsroom, a, b, c, d, e, f, g, h), 3)) == [a, b, c]
+
+
+def test_those_asked_in_a_returned_edition_sit_out_too(newsroom):
+    a, b, c, d, e, f, g, h = ids(newsroom.roster.editors)[:8]
+    for _ in range(2):
+        add_published(newsroom, a, b, c, d, e)
+    matchup_id = add_matchup(newsroom, "p", "returned")
+    for slot, editor_id in enumerate((f, g, h), 1):
+        add_assignment(newsroom, matchup_id, slot, editor_id, "failed")
     assert ids(pick_writers(newsroom, bench(newsroom, a, b, c, d, e, f, g, h), 3)) == [a, b, c]
 
 
@@ -672,6 +716,24 @@ def test_standby_is_never_an_editor_already_asked(newsroom, g):
     g.server_error(WRITERS[2])
     assert commission(newsroom, standby) == "failed"
     assert appoint_standby(newsroom, standby) is None
+
+
+def test_the_longest_rested_stands_in_and_one_that_failed_last_only_when_alone(newsroom, g):
+    first, second, failed_last, latest, rested = WRITERS
+    add_attempt(newsroom, failed_last, 0)
+    add_attempt(newsroom, rested, 1)
+    add_attempt(newsroom, latest, 1)
+    on_duty(g, first, second)
+    start_edition(two_slots(newsroom))
+    slot = one(newsroom, "SELECT id FROM assignment WHERE editor_id = ?", first)["id"]
+    on_duty(g, *WRITERS)
+    fails(g, *WRITERS)
+    stood_in = []
+    for _ in range(3):
+        assert commission(newsroom, slot) == "failed"
+        slot = appoint_standby(newsroom, slot)
+        stood_in.append(assignment(newsroom, slot)["editor_id"])
+    assert stood_in == [rested, latest, failed_last]
 
 
 def test_standby_takes_the_failed_slot_and_records_what_it_replaces(newsroom, g):
