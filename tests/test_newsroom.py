@@ -52,7 +52,7 @@ from aiportal.newsroom import (
     start_edition,
     unused_prompts,
 )
-from aiportal.newsroom_config import Prompt, load_newsroom_config, load_prompts
+from aiportal.newsroom_config import load_newsroom_config, load_prompts
 from aiportal.roster import Roster
 from aiportal.settings import load_settings
 
@@ -92,7 +92,7 @@ def test_second_note_of_a_kind_on_a_day_keeps_one_row_and_the_first_time(newsroo
 def test_edition_is_started_from_the_chiefs_choice(newsroom, g):
     on_duty(g, CHIEF, *WRITERS[:3])
     chosen = [WRITERS[2], WRITERS[0], CHIEF, WRITERS[1]]
-    chooses(g, CHIEF, chosen, prompt=2, suggest=["A new prompt?"])
+    chooses(g, CHIEF, chosen, suggest=["A new prompt?"])
     answered_at = START + timedelta(minutes=2)
 
     def take_time(request):
@@ -107,7 +107,7 @@ def test_edition_is_started_from_the_chiefs_choice(newsroom, g):
     assert from_db(edition["deadline_at"]) == from_db(edition["started_at"]) + timedelta(hours=3)
     assert edition["calls_used"] == 1
     matchup = one(newsroom, "SELECT * FROM matchup")
-    assert (matchup["state"], matchup["prompt_id"]) == ("open", newsroom.prompts[1].id)
+    assert (matchup["state"], matchup["prompt_id"]) == ("open", newsroom.prompts[0].id)
     assert matchup["instructions"] == ANSWER_INSTRUCTIONS
     made = rows(newsroom, "SELECT editor_id, slot, state FROM assignment ORDER BY slot")
     assert [tuple(row) for row in made] == [(id, slot, "pending") for slot, id in enumerate(chosen, 1)]
@@ -145,13 +145,20 @@ def test_unusable_chief_answer_falls_back(newsroom, g):
     assert calls_used(newsroom) == 1
 
 
-def test_chief_is_offered_at_most_twenty_prompts(newsroom, g):
-    bank = tuple(Prompt(f"p-{number}", f"Question {number:02}?") for number in range(1, 26))
+@pytest.mark.parametrize("ran", [(0, 2), (3, 1, 0, 5, 2, 4)])
+def test_chief_is_offered_only_the_longest_rested_prompt(newsroom, g, ran):
+    bank = newsroom.prompts
+    for days, index in enumerate(ran):
+        add_matchup(newsroom, bank[index].id, "published", START - timedelta(days=len(ran) - days))
+    longest_rested = bank[1] if len(ran) == 2 else bank[3]
     on_duty(g, CHIEF, *WRITERS[:2])
     chooses(g, CHIEF, WRITERS[:2])
-    assert start_edition(replace(newsroom, prompts=bank)) is not None
+    assert start_edition(newsroom) is not None
     offered = json.loads(completions(g)[0].content)["messages"][1]["content"]
-    assert [prompt.text for prompt in bank if prompt.text in offered] == [prompt.text for prompt in bank[:20]]
+    assert [prompt for prompt in bank if prompt.text in offered] == [longest_rested]
+    edition = one(newsroom, "SELECT edition.planned_by, matchup.prompt_id FROM edition"
+                            " JOIN matchup ON matchup.edition_id = edition.id ORDER BY edition.id DESC LIMIT 1")
+    assert tuple(edition) == (CHIEF, longest_rested.id)
 
 
 @pytest.mark.parametrize(("behaviour", "outcome"), [("hang", "timeout"), ("refuse", "refused")])

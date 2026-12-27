@@ -26,7 +26,6 @@ ANSWER_INSTRUCTIONS = (
     "and do not name any AI model, family or company. "
     "Use no headings, no lists and no links."
 )
-_CHIEF_PROMPT_LIMIT = 20
 _LIVE_STATES = ("pending", "waiting", "delivered")
 # The kinds of the notes the current firing has written; None outside `run_once`. The table
 # cannot tell: writing a kind a second time on a day changes no more than the row's `at`.
@@ -192,7 +191,8 @@ def start_edition(newsroom: Newsroom) -> int | None:
     if len({editor.family for editor in eligible}) < 2:
         _write_note(newsroom, "too_few_editors", "fewer than two families can be asked")
         return None
-    prompts = unused_prompts(newsroom)[:_CHIEF_PROMPT_LIMIT]
+    # One only: a chief with a choice repeats some prompts and never takes others.
+    prompts = unused_prompts(newsroom)[:1]
     if not prompts:
         _write_note(newsroom, "no_prompts", "the prompt bank is empty")
         return None
