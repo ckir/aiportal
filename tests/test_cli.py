@@ -260,7 +260,7 @@ def answers(g, roster, id, text=GOOD):
 
 def full_edition(g, roster):
     ready(g, CHIEF, *WRITERS)
-    answers(g, roster, CHIEF, json.dumps({"prompt": 1, "editors": list(WRITERS), "suggest": []}))
+    answers(g, roster, CHIEF, json.dumps({"editors": list(WRITERS), "suggest": []}))
     for id in WRITERS:
         answers(g, roster, id)
 

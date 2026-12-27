@@ -188,9 +188,9 @@ raised once real throughput is known.
    on duty when its entry has `execution_status` equal to `ready`. The list is asked for again
    before each standby choice, because it changes within minutes.
 4. **Ask the editor-in-chief.** The orchestrator model receives a numbered list of candidate
-   stories, a numbered list of candidate prompts (6.5), and the names of the editors on duty.
+   stories, the prompt that plain code took (6.5), and the names of the editors on duty.
    It returns its choices as numbers and names taken from those lists: which stories to cover,
-   which one is the head-to-head, which prompt to run, and which editor gets which assignment.
+   which one is the head-to-head, and which editor gets which assignment.
    Plain code validates the answer against the lists it supplied. Anything not on a list is
    ignored. The orchestrator therefore cannot invent a model, a story, a prompt or a URL.
    Story titles come from outside and are handed to it marked as quoted material, titles only.

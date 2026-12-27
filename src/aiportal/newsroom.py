@@ -191,9 +191,9 @@ def start_edition(newsroom: Newsroom) -> int | None:
     if len({editor.family for editor in eligible}) < 2:
         _write_note(newsroom, "too_few_editors", "fewer than two families can be asked")
         return None
-    # One only: a chief with a choice repeats some prompts and never takes others.
-    prompts = unused_prompts(newsroom)[:1]
-    if not prompts:
+    # Not the chief's choice: a chief repeats some prompts and never takes others.
+    prompt = next(iter(unused_prompts(newsroom)), None)
+    if prompt is None:
         _write_note(newsroom, "no_prompts", "the prompt bank is empty")
         return None
 
@@ -205,7 +205,7 @@ def start_edition(newsroom: Newsroom) -> int | None:
             attempt_id = _open_attempt(newsroom, chief, "chief")
         reply = newsroom.client.complete(
             chief,
-            chief_messages(prompts, eligible, newsroom.config.matchup_size),
+            chief_messages(prompt, eligible, newsroom.config.matchup_size),
             purpose="chief",
             max_tokens=newsroom.config.chief_max_tokens,
             timeout_s=newsroom.config.chief_timeout_s,
@@ -215,11 +215,11 @@ def start_edition(newsroom: Newsroom) -> int | None:
                 _close_attempt(newsroom, attempt_id, reply)
                 _write_note(newsroom, "gateway_closed", "the gateway closed before the editor-in-chief answered")
             return None
-        choice = read_choice(reply.text, prompts, eligible, newsroom.config.matchup_size)
+        choice = read_choice(reply.text, prompt, eligible, newsroom.config.matchup_size)
         if choice is not None:
             choice = replace(choice, planned_by=chief)
     if choice is None:
-        choice = fallback_choice(prompts, eligible, newsroom.config.matchup_size)
+        choice = fallback_choice(prompt, eligible, newsroom.config.matchup_size)
 
     started_at = newsroom.clock()
     with transaction(newsroom.db):

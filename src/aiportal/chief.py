@@ -19,21 +19,21 @@ class Choice:
     planned_by: str  # the chief's editor id, or "fallback"
 
 
-def chief_messages(prompts: Sequence[Prompt], on_duty: Sequence[Editor], size: int) -> list[dict[str, str]]:
+def chief_messages(prompt: Prompt, on_duty: Sequence[Editor], size: int) -> list[dict[str, str]]:
     system = "You are the editor-in-chief of a newsroom where several writers answer the same prompt."
     user = "\n".join([
-        "Prompts:",
-        *(f"{number}. {prompt.text}" for number, prompt in enumerate(prompts, 1)),
+        "Prompt:",
+        prompt.text,
         "",
         "Editors on duty:",
         *(f"- {editor.id} (family {editor.family})" for editor in on_duty),
         "",
         (
-            f"Pick one prompt and up to {size} editors of different families. "
+            f"Pick up to {size} editors of different families to answer this prompt. "
             "You may also suggest new prompts for later."
         ),
         "Use this form:",
-        '{"prompt": <number>, "editors": ["<id>", ...], "suggest": ["<new prompt>", ...]}',
+        '{"editors": ["<id>", ...], "suggest": ["<new prompt>", ...]}',
         "Answer with exactly one JSON object and nothing else.",
     ])
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -47,15 +47,12 @@ def _one_per_family(editors: Iterable[Editor], size: int) -> tuple[Editor, ...]:
     return tuple(taken.values())[:size]
 
 
-def read_choice(text: str | None, prompts: Sequence[Prompt], eligible: Sequence[Editor], size: int) -> Choice | None:
+def read_choice(text: str | None, prompt: Prompt, eligible: Sequence[Editor], size: int) -> Choice | None:
     """The chief's choice, repaired to fit what was offered, else None. `planned_by` is left empty."""
     found = read_one_object(text)
-    if found is None or found.keys() != {"prompt", "editors", "suggest"}:
+    if found is None or found.keys() != {"editors", "suggest"}:
         return None
-    number, named, suggest = found["prompt"], found["editors"], found["suggest"]
-    # `type`, not `isinstance`: a bool is an int to Python.
-    if type(number) is not int or not 1 <= number <= len(prompts):
-        return None
+    named, suggest = found["editors"], found["suggest"]
     if not isinstance(named, list) or not isinstance(suggest, list):
         return None
     by_id = {editor.id: editor for editor in eligible}
@@ -66,12 +63,12 @@ def read_choice(text: str | None, prompts: Sequence[Prompt], eligible: Sequence[
         return None
     stripped = (item.strip() for item in suggest if isinstance(item, str))
     suggestions = [item[:_SUGGESTION_LIMIT] for item in stripped if item]
-    return Choice(prompts[number - 1], editors, tuple(suggestions[:_SUGGESTIONS_KEPT]), "")
+    return Choice(prompt, editors, tuple(suggestions[:_SUGGESTIONS_KEPT]), "")
 
 
-def fallback_choice(prompts: Sequence[Prompt], eligible: Sequence[Editor], size: int) -> Choice | None:
-    """The choice made without a chief: the first prompt and the first eligible families."""
+def fallback_choice(prompt: Prompt, eligible: Sequence[Editor], size: int) -> Choice | None:
+    """The choice made without a chief: the first eligible families."""
     editors = _one_per_family(eligible, size)
-    if not prompts or len(editors) < 2:
+    if len(editors) < 2:
         return None
-    return Choice(prompts[0], editors, (), "fallback")
+    return Choice(prompt, editors, (), "fallback")

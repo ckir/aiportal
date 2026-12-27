@@ -90,8 +90,8 @@ def answers(g, editor_id, text=GOOD, **extra):
     g.answer(editor_id, text, routed_via=f"host/up/{editor_id}", **extra)
 
 
-def chooses(g, chief_id, editors, *, prompt=1, suggest=()):
-    content = json.dumps({"prompt": prompt, "editors": list(editors), "suggest": list(suggest)})
+def chooses(g, chief_id, editors, *, suggest=()):
+    content = json.dumps({"editors": list(editors), "suggest": list(suggest)})
     g.answer(chief_id, content, routed_via=f"host/up/{chief_id}")
 
 
