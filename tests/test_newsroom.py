@@ -315,6 +315,25 @@ def test_the_last_writers_sit_out_even_when_they_were_met_least(newsroom):
     assert ids(pick_writers(newsroom, bench(newsroom, a, f, g), 3)) == [a, f, g]
 
 
+def test_everyone_asked_in_the_last_edition_sits_out_when_it_had_a_standby(newsroom):
+    a, b, c, d, e, f, g, h = ids(newsroom.roster.editors)[:8]
+    for _ in range(2):
+        add_published(newsroom, a, b, c, h)
+    # d, e and f were asked; g stood in for f. All were met less than a, b and c.
+    matchup_id = add_published(newsroom, d, e, g)
+    add_assignment(newsroom, matchup_id, 4, f, "failed")
+    assert ids(pick_writers(newsroom, bench(newsroom, a, b, c, d, e, f, g, h), 3)) == [a, b, c]
+
+
+def test_with_few_on_duty_the_last_place_still_goes_to_the_least_met(newsroom):
+    a, b, c, d, e = ids(newsroom.roster.editors)[:5]
+    add_published(newsroom, a, c)
+    add_published(newsroom, d, e)
+    add_published(newsroom, c, d, e)
+    # c is the longest-rested of the last three, but it has met a.
+    assert ids(pick_writers(newsroom, bench(newsroom, a, b, c, d, e), 3)) == [b, a, d]
+
+
 def test_writers_are_never_two_of_a_family(newsroom):
     first, twin, third = bench(newsroom, *WRITERS[:3])
     twin = replace(twin, family=first.family)

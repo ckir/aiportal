@@ -225,9 +225,8 @@ raised once real throughput is known.
    published; the rest is recorded as missed.
 
 **If the orchestrator is unavailable or returns nothing usable**, the matchup on a prompt loses only
-the suggestions. For stories, plain code takes over for that
-edition: the newest uncovered stories, the next prompt in the bank, editors in rotation. The
-edition still goes out. **[call]**
+the suggestions. For stories, plain code takes over for that edition: the newest uncovered stories,
+editors in rotation. The edition still goes out. **[call]**
 
 **Which model is the orchestrator** is a setting: an ordered preference list of roster ids, the
 first available one serving. It may also write as an editor in the same edition; it chooses
@@ -276,8 +275,9 @@ operator or for another program on the machine. It is not a public URL. **[call]
 - Plain code picks the writers too (**[owner, 2026-12-27]**; before, the orchestrator did, and
   picked `gpt-oss-120b` for each of the first three editions). The longest-rested writer comes first;
   each other place goes to the one that has met those already picked least often in published
-  matchups, the longest-rested among equals. The writers of the last edition sit out while enough
-  others are on duty. Being asked is a turn, as a standby too and whatever came of it; otherwise a
+  matchups, the longest-rested among equals. All who were asked in the last edition, its standbys
+  too, sit out while others are on duty (with exactly six on duty and no failures the same two trios
+  then take turns; accepted, since a failure or a return to duty mixes them again). Being asked is a turn, as a standby too and whatever came of it; otherwise a
   writer that always fails would be picked every day. For eight writers and three places a simulated
   year gave each a turn every two to four editions, and all 28 pairs met within about three weeks;
   by rest alone only 17 pairs ever met, and votes compare only models that share a matchup.

@@ -111,9 +111,9 @@ def _rank(
 def pick_writers(newsroom: Newsroom, eligible: Sequence[Editor], size: int) -> list[Editor]:
     """Up to `size` editors of different families: the longest-rested, then those least met.
 
-    Editors have met when a published matchup holds an entry of each. The last `size` to have had
-    a turn sit out while enough others are left. A failed answer does not move an editor back here,
-    or it would never get another turn.
+    Editors have met when a published matchup holds an entry of each. Those asked in the last
+    edition, its standbys too, sit out while others are left. A failed answer does not move an
+    editor back here, or it would never get another turn.
     """
     turns = _last_turns(newsroom)
     rested = sorted(eligible, key=lambda editor: turns.get(editor.id, 0))
@@ -126,13 +126,19 @@ def pick_writers(newsroom: Newsroom, eligible: Sequence[Editor], size: int) -> l
             " GROUP BY a.editor_id, b.editor_id"
         )
     }
+    last_asked = {
+        row["editor_id"]
+        for row in newsroom.db.execute(
+            "SELECT editor_id FROM assignment WHERE matchup_id = (SELECT max(id) FROM matchup)"
+        )
+    }
     picked: list[Editor] = []
     while len(picked) < size:
         families = {editor.family for editor in picked}
         left = [editor for editor in rested if editor.family not in families]
         if not left:
             break
-        bench = left[: max(1, len(rested) - size - len(picked))]
+        bench = [editor for editor in left if editor.id not in last_asked] or left
         # `min` keeps the first of equals: the longest-rested.
         picked.append(min(bench, key=lambda editor: sum(met.get((editor.id, other.id), 0) for other in picked)))
     return picked
