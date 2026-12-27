@@ -28,7 +28,7 @@ from aiportal.interview import _eligible, _longest_ago, current_group, owing, we
 from aiportal.interview_admin import (
     list_interviews,
     list_suggestions,
-    mark_suggestion_done,
+    mark_suggestions_done,
     restore,
     show_interview,
     withdraw,
@@ -406,8 +406,11 @@ def _status_of_database(
         if interview is None
         else _next_interview_line(db, roster, interview, config, now)
     )
-    unhandled = db.execute("SELECT count(*) FROM question_suggestion WHERE handled_at IS NULL").fetchone()[0]
-    lines.append(f"new suggestions: {unhandled}")
+    for_editions, for_interviews = db.execute(
+        "SELECT (SELECT count(*) FROM suggestion WHERE handled_at IS NULL),"
+        " (SELECT count(*) FROM question_suggestion WHERE handled_at IS NULL)"
+    ).fetchone()
+    lines.append(f"new suggestions: {for_editions} for the daily edition, {for_interviews} for interviews")
     return lines
 
 
@@ -550,9 +553,9 @@ def _interview_command(args: argparse.Namespace) -> int:
             elif args.command == "interview-restore":
                 lines = [restore(db, args.interview_id)]
             elif writes:
-                lines = [mark_suggestion_done(db, args.done, _now())]
+                lines = mark_suggestions_done(db, args.done, _now())
             else:
-                lines = list_suggestions(db)
+                lines = list_suggestions(db, with_done=args.all)
         except ValueError as error:
             print(error, file=sys.stderr)
             return 1
@@ -585,7 +588,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ):
         commands.add_parser(name, help=text).add_argument("interview_id", type=int)
     suggestions = commands.add_parser("suggestions", help="list the questions the models suggested")
-    suggestions.add_argument("--done", type=int, metavar="ID", help="mark one suggestion as handled")
+    which = suggestions.add_mutually_exclusive_group()
+    which.add_argument("--done", nargs="+", metavar="ID", help="mark suggestions as handled: p7, i2 or p1-p7")
+    which.add_argument("--all", action="store_true", help="list the handled ones too")
     args = parser.parse_args(argv)
     try:
         if args.command == "poll-once":

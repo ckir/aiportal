@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _LOCK_WAIT_S = 5.0
 _LOCK_PAUSE_S = 0.05
@@ -95,7 +95,8 @@ CREATE TABLE IF NOT EXISTS suggestion (
     edition_id INTEGER NOT NULL REFERENCES edition,
     text TEXT NOT NULL,
     suggested_by TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    handled_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS note (
@@ -288,6 +289,12 @@ _UPGRADE_FROM_2 = (
     "ALTER TABLE attempt ADD COLUMN position INTEGER",
 )
 
+# The addition for a version 3 file.
+_UPGRADE_FROM_3 = ("ALTER TABLE suggestion ADD COLUMN handled_at TEXT",)
+
+# Each step with the version it makes, oldest first.
+_UPGRADES = ((2, _UPGRADE_FROM_1), (3, _UPGRADE_FROM_2), (4, _UPGRADE_FROM_3))
+
 
 class DatabaseError(Exception):
     """The database file cannot be used by this program."""
@@ -355,16 +362,15 @@ def _prepare(connection: sqlite3.Connection, path: Path) -> None:
     if connection.in_transaction:  # a schema script stopped halfway
         connection.execute("ROLLBACK")
     # Look before changing anything: a refused file must stay as it was.
-    version = _version_of(connection, path, 1, 2, SCHEMA_VERSION)
+    version = _version_of(connection, path, *range(1, SCHEMA_VERSION + 1))
     connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA foreign_keys = ON")
     if version == 0:
         connection.executescript(_SCHEMA)
     else:
-        if version == 1:
-            _upgrade(connection, path, _UPGRADE_FROM_1, 2)
-        if version < SCHEMA_VERSION:
-            _upgrade(connection, path, _UPGRADE_FROM_2, 3)
+        for target, statements in _UPGRADES:
+            if version < target:
+                _upgrade(connection, path, statements, target)
 
 
 def open_db(path: Path) -> sqlite3.Connection:

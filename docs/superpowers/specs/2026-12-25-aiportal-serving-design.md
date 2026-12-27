@@ -85,7 +85,8 @@ Anti-goals: outcomes that would make this a failure even if the site answers.
   `github.com/caddyserver/caddy`).
 - The stored reactions already hold what "readers who acted on more than one day" needs: a
   reader's identifier and the time of each vote or skip (table `reaction`, `src/aiportal/db.py`).
-- Parked plan N2a expects to take schema version 4.
+- Parked plan N2a expects to take schema version 4 (taken on 2026-12-27 by `suggestion.handled_at`; N2a
+  takes the next one).
 
 ## 4. Approaches
 

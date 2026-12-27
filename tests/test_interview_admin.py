@@ -7,7 +7,7 @@ from aiportal.db import open_db
 from aiportal.interview_admin import (
     list_interviews,
     list_suggestions,
-    mark_suggestion_done,
+    mark_suggestions_done,
     restore,
     show_interview,
     withdraw,
@@ -176,42 +176,104 @@ def test_no_suggestions(db):
     assert list_suggestions(db) == ["no suggestions yet"]
 
 
-def test_list_suggestions_unhandled_first(db):
+def add_prompt_suggestion(db, suggestion_id, text, *, handled_at=None, created_at=AT):
+    """One of the chief's, for the daily edition."""
+    db.execute(
+        "INSERT OR IGNORE INTO edition (id, day, started_at, deadline_at, planned_by) VALUES (1, 'd', ?, ?, 'x')",
+        (AT, AT),
+    )
+    db.execute(
+        "INSERT INTO suggestion (id, edition_id, text, suggested_by, created_at, handled_at)"
+        " VALUES (?, 1, ?, 'chief-1', ?, ?)",
+        (suggestion_id, text, created_at, handled_at),
+    )
+
+
+def test_list_suggestions_of_both_kinds(db):
     add_interview(db, 1)
     add_interview(db, 2, withdrawn_at=AT)
     add_suggestion(db, 1, 1, "Handled.", handled_at=AT)
     add_suggestion(db, 2, 2, "From a withdrawn one.", created_at="2027-01-05T23:59:59.000000Z")
     add_suggestion(db, 3, 1, "1. A list?\n2. Of questions?")
+    add_prompt_suggestion(db, 1, "Read.", handled_at=AT)
+    add_prompt_suggestion(db, 2, "What is salt?", created_at="2027-01-06T01:00:00.000000Z")
 
-    assert list_suggestions(db) == [
-        "2  2027-01-05  editor-2  new  (interview withdrawn)",
+    interviews = [
+        "for interviews (config/interview.toml):",
+        "i2  2027-01-05  editor-2  new  (interview withdrawn)",
         "  From a withdrawn one.",
-        "3  2027-01-04  editor-1  new",
+        "i3  2027-01-04  editor-1  new",
         "  1. A list?",
         "  2. Of questions?",
-        "1  2027-01-04  editor-1  done",
+    ]
+    prompts = ["for the daily edition (config/prompts.toml):", "p2  2027-01-06  chief-1  new", "  What is salt?"]
+    assert list_suggestions(db) == [*interviews, "", *prompts, "", "(2 done; --all shows them)"]
+    assert list_suggestions(db, with_done=True) == [
+        *interviews,
+        "i1  2027-01-04  editor-1  done",
         "  Handled.",
+        "",
+        *prompts,
+        "p1  2027-01-04  chief-1  done",
+        "  Read.",
     ]
 
 
-def test_mark_suggestion_done(db):
+def test_list_suggestions_when_all_are_done(db):
+    add_prompt_suggestion(db, 1, "Read.", handled_at=AT)
+    assert list_suggestions(db) == ["no new suggestions", "(1 done; --all shows them)"]
+
+
+def handled(db):
+    """The handled ones of each kind, with their time."""
+    return [
+        {row[0]: row[1] for row in db.execute(f"SELECT id, handled_at FROM {table} WHERE handled_at IS NOT NULL")}
+        for table in ("question_suggestion", "suggestion")
+    ]
+
+
+@pytest.fixture
+def suggested(db):
+    """Interview suggestions 1 to 3 and the chief's 1 to 5, of which the chief's 2 is done."""
     add_interview(db, 1)
-    add_suggestion(db, 1, 1, "Why?")
+    for number in (1, 2, 3):
+        add_suggestion(db, number, 1, "Why?")
+    for number in (1, 2, 3, 4, 5):
+        add_prompt_suggestion(db, number, "What?", handled_at=AT if number == 2 else None)
+    return db
 
-    assert mark_suggestion_done(db, 1, NOW) == "suggestion 1 marked done"
-    assert db.execute("SELECT handled_at FROM question_suggestion").fetchone()[0] == NOW_TEXT
+
+def test_suggestions_are_marked_done_one_by_one_and_by_range(suggested):
+    assert mark_suggestions_done(suggested, ["i2", "p1-p4"], NOW) == [
+        "suggestion i2 marked done",
+        "suggestions p1-p4: 3 marked done",
+    ]
+    assert handled(suggested) == [{2: NOW_TEXT}, {1: NOW_TEXT, 2: AT, 3: NOW_TEXT, 4: NOW_TEXT}]
+    # The second letter may be left out, and a range may reach past the last one.
+    assert mark_suggestions_done(suggested, ["p5-999999999999999999"], NOW) == [
+        "suggestions p5-999999999999999999: 1 marked done"
+    ]
 
 
-@pytest.mark.parametrize(
-    ("suggestion_id", "message"), [(9, "no suggestion 9"), (1, "suggestion 1 is already done")]
-)
-def test_mark_suggestion_done_refusals(db, suggestion_id, message):
-    add_interview(db, 1)
-    add_suggestion(db, 1, 1, "Why?", handled_at=AT)
-
-    with pytest.raises(ValueError, match=f"^{message}$"):
-        mark_suggestion_done(db, suggestion_id, NOW)
-    assert db.execute("SELECT handled_at FROM question_suggestion").fetchone()[0] == AT
+@pytest.mark.parametrize(("item", "message"), [
+    ("p9", "no suggestion p9"),
+    ("i9", "no suggestion i9"),
+    ("p0", "no suggestion p0"),
+    ("p2", "suggestion p2 is already done"),
+    ("p2-p2", "no new suggestion in p2-p2"),
+    ("p4-p1", "no new suggestion in p4-p1"),
+    ("1", "say i1 (for interviews) or p1 (for the daily edition)"),
+    ("p1-i3", "'p1-i3' is not a suggestion's number (p7) or a range (p1-p7)"),
+    ("x1", "'x1' is not a suggestion's number (p7) or a range (p1-p7)"),
+    ("p", "'p' is not a suggestion's number (p7) or a range (p1-p7)"),
+    ("p" + "9" * 20, f"'p{'9' * 20}' is not a suggestion's number (p7) or a range (p1-p7)"),
+])
+def test_a_refused_suggestion_marks_none(suggested, item, message):
+    before = handled(suggested)
+    with pytest.raises(ValueError) as error:
+        mark_suggestions_done(suggested, ["p1", item], NOW)
+    assert str(error.value) == message
+    assert handled(suggested) == before
 
 
 def test_model_text_cannot_move_the_cursor(db):
@@ -224,7 +286,7 @@ def test_model_text_cannot_move_the_cursor(db):
     suggested = list_suggestions(db)
 
     assert shown[3:5] == ["   a[2Jb c d", "   e f gh"]
-    assert suggested[1:] == ["  a[2Jb c d", "  e f gh"]
+    assert suggested[2:] == ["  a[2Jb c d", "  e f gh"]
     for output in ("\n".join(shown), "\n".join(suggested)):
         assert "\x1b" not in output
         assert "\r" not in output
@@ -257,7 +319,6 @@ def test_an_id_the_database_cannot_hold_is_unknown(db, number):
         (lambda: show_interview(db, number), f"no interview {number}"),
         (lambda: withdraw(db, number, NOW), f"no interview {number}"),
         (lambda: restore(db, number), f"no interview {number}"),
-        (lambda: mark_suggestion_done(db, number, NOW), f"no suggestion {number}"),
     ]:
         with pytest.raises(ValueError, match=f"^{message}$"):
             refused()

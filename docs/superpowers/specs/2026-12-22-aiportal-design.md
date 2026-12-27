@@ -282,8 +282,8 @@ operator or for another program on the machine. It is not a public URL. **[call]
   year gave each a turn every two to four editions, and all 28 pairs met within about three weeks;
   by rest alone only 17 pairs ever met, and votes compare only models that share a matchup.
 - The orchestrator is shown the bank and only suggests new prompts (**[owner, 2026-12-27]**);
-  suggestions are stored for the operator to approve into the bank and are never run or shown
-  unapproved. The newsroom never writes to the operator's files.
+  suggestions are stored for the operator to approve into the bank (`aiportal suggestions` lists
+  them) and are never run or shown to readers unapproved. The newsroom never writes to the operator's files.
 - **[owner, 2026-12-24]** "Unused" is read as an order, not a set: every prompt is always in
   the running, longest-rested first (never run, then by the last time it ran, published or
   returned), and the most recently run one is left out. A prompt that keeps being returned

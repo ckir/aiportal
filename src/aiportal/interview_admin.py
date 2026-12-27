@@ -1,14 +1,16 @@
 """What the owner reads and does about interviews and suggested questions.
 
 Each function takes an open connection and returns the lines to print; a refusal is a `ValueError`
-with the message to print. Each write is one statement whose WHERE clause holds its condition, so
+with the message to print. Each change is one statement whose WHERE clause holds its condition, so
 that a newsroom run cannot come between the check and the change.
 """
 
+import re
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
 
-from aiportal.db import to_db
+from aiportal.db import to_db, transaction
 
 
 def printable(text: str) -> str:
@@ -95,30 +97,72 @@ def restore(db: sqlite3.Connection, interview_id: int) -> str:
     return f"interview {interview_id} restored"
 
 
-def list_suggestions(db: sqlite3.Connection) -> list[str]:
-    lines = []
-    for row in db.execute(
-        "SELECT s.id, s.text, s.created_at, s.handled_at, interview.editor_id, interview.withdrawn_at"
-        " FROM question_suggestion AS s JOIN interview ON interview.id = s.interview_id"
-        " ORDER BY s.handled_at IS NOT NULL, s.id"
+def list_suggestions(db: sqlite3.Connection, *, with_done: bool = False) -> list[str]:
+    """The questions models suggested, those for interviews first; the done ones are only counted, unless asked for."""
+    lines: list[str] = []
+    done = 0
+    for letter, heading, rows in (
+        ("i", "for interviews (config/interview.toml):", db.execute(
+            "SELECT s.id, s.text, s.created_at, s.handled_at, interview.editor_id, interview.withdrawn_at"
+            " FROM question_suggestion AS s JOIN interview ON interview.id = s.interview_id"
+            " ORDER BY s.handled_at IS NOT NULL, s.id"
+        )),
+        ("p", "for the daily edition (config/prompts.toml):", db.execute(
+            "SELECT id, text, created_at, handled_at, suggested_by AS editor_id, NULL AS withdrawn_at"
+            " FROM suggestion ORDER BY handled_at IS NOT NULL, id"
+        )),
     ):
-        state = "new" if row["handled_at"] is None else "done"
-        line = f"{row['id']}  {row['created_at'][:10]}  {row['editor_id']}  {state}"
-        if row["withdrawn_at"] is not None:
-            line += "  (interview withdrawn)"
-        lines.append(line)
-        lines += _indented(row["text"], "  ")
+        section: list[str] = []
+        for row in rows:
+            if row["handled_at"] is not None:
+                done += 1
+                if not with_done:
+                    continue
+            state = "new" if row["handled_at"] is None else "done"
+            line = f"{letter}{row['id']}  {row['created_at'][:10]}  {row['editor_id']}  {state}"
+            if row["withdrawn_at"] is not None:
+                line += "  (interview withdrawn)"
+            section.append(line)
+            section += _indented(row["text"], "  ")
+        if section:
+            lines += [*([""] if lines else []), heading, *section]
+    if done and not with_done:
+        lines += ["" if lines else "no new suggestions", f"({done} done; --all shows them)"]
     return lines or ["no suggestions yet"]
 
 
-def mark_suggestion_done(db: sqlite3.Connection, suggestion_id: int, now: datetime) -> str:
-    _check_id("suggestion", suggestion_id)
+_SUGGESTION_TABLES = {"i": "question_suggestion", "p": "suggestion"}
+# Eighteen digits always fit in SQLite's integer.
+_SUGGESTION_IDS = re.compile(r"([ip])([0-9]{1,18})(?:-([ip])?([0-9]{1,18}))?")
+
+
+def mark_suggestions_done(db: sqlite3.Connection, wanted: Sequence[str], now: datetime) -> list[str]:
+    """Marks each `p7`, `i2` or range `p1-p7`: all that was asked for, or nothing when any part is refused.
+
+    In a range, those already done and numbers never used are passed over.
+    """
+    with transaction(db):
+        return [_mark_done(db, item, now) for item in wanted]
+
+
+def _mark_done(db: sqlite3.Connection, item: str, now: datetime) -> str:
+    found = _SUGGESTION_IDS.fullmatch(item)
+    if found is None and item.isascii() and item.isdigit():
+        raise ValueError(f"say i{item} (for interviews) or p{item} (for the daily edition)")
+    if found is None or found[3] not in (None, found[1]):
+        raise ValueError(f"{item!r} is not a suggestion's number (p7) or a range (p1-p7)")
+    table = _SUGGESTION_TABLES[found[1]]
+    first, last = int(found[2]), int(found[4] or found[2])
     changed = db.execute(
-        "UPDATE question_suggestion SET handled_at = ? WHERE id = ? AND handled_at IS NULL",
-        (to_db(now), suggestion_id),
+        f"UPDATE {table} SET handled_at = ? WHERE id BETWEEN ? AND ? AND handled_at IS NULL",
+        (to_db(now), first, last),
     ).rowcount
+    if found[4] is not None:
+        if not changed:
+            raise ValueError(f"no new suggestion in {item}")
+        return f"suggestions {item}: {changed} marked done"
     if not changed:
-        if db.execute("SELECT 1 FROM question_suggestion WHERE id = ?", (suggestion_id,)).fetchone() is None:
-            raise ValueError(f"no suggestion {suggestion_id}")
-        raise ValueError(f"suggestion {suggestion_id} is already done")
-    return f"suggestion {suggestion_id} marked done"
+        if db.execute(f"SELECT 1 FROM {table} WHERE id = ?", (first,)).fetchone() is None:
+            raise ValueError(f"no suggestion {item}")
+        raise ValueError(f"suggestion {item} is already done")
+    return f"suggestion {item} marked done"

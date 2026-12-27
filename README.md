@@ -92,8 +92,8 @@ file only and is never printed or logged.
 | `uv run aiportal interview-show <id>` | prints one interview |
 | `uv run aiportal interview-withdraw <id>` | takes a published interview down |
 | `uv run aiportal interview-restore <id>` | puts a withdrawn interview back |
-| `uv run aiportal suggestions` | lists the questions the models suggested |
-| `uv run aiportal suggestions --done <id>` | marks one suggestion as handled |
+| `uv run aiportal suggestions` | lists the new questions the models suggested, for interviews (`i1`) and for the daily edition (`p1`); `--all` adds those already handled |
+| `uv run aiportal suggestions --done <id> ...` | marks suggestions as handled, one by one (`p7 i2`) or a range (`p1-p7`) |
 
 Settings, each an environment variable with a default:
 
@@ -126,7 +126,7 @@ The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`
 machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
 would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes
 are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that the newsroom has not yet moved to
-schema version 3.
+schema version 4.
 
 The unit files in `ops/dev/` are for development on one machine. They run a frozen checkout
 under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a

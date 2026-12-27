@@ -346,7 +346,7 @@ def test_newsroom_status_after_an_edition(newsroom_cli, roster, capsys):
         "check codes: none",
         "last interview: none",
         "next interview: none (interviews are switched off)",
-        "new suggestions: 0",
+        "new suggestions: 0 for the daily edition, 0 for interviews",
         "roster on duty by the ready flag: 5",
         "roster answered in the last 24 hours: 4",
         "gateway: answered",
@@ -533,7 +533,7 @@ def test_newsroom_status_without_a_key_still_reports_the_database(monkeypatch, t
         "check codes: none",
         "last interview: none",
         "next interview: none (interviews are switched off)",
-        "new suggestions: 0",
+        "new suggestions: 0 for the daily edition, 0 for interviews",
         "roster on duty by the ready flag: unknown (not asked: no usable key)",
         "roster answered in the last 24 hours: 1",
         "gateway: not asked (no usable key)",
@@ -606,13 +606,13 @@ def test_newsroom_run_refuses_a_database_of_another_version(newsroom_cli, tmp_pa
     path = tmp_path / "data" / "aiportal.db"
     path.parent.mkdir()
     with closing(sqlite3.connect(path)) as db:
-        db.execute("PRAGMA user_version = 4")
+        db.execute("PRAGMA user_version = 5")
 
     assert cli.main(["newsroom-run"]) == 1
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"database {path} has schema version 4; this program knows 3\n"
+    assert captured.err == f"database {path} has schema version 5; this program knows 4\n"
     assert newsroom_cli.requests == []
 
 
@@ -624,10 +624,10 @@ def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
     assert cli.main(["db-upgrade"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == f"database {path} is at schema version 3\n"
+    assert captured.out == f"database {path} is at schema version 4\n"
     assert captured.err == ""
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_db_upgrade_refuses_while_a_newsroom_run_holds_the_lock(monkeypatch, tmp_path, capsys):
@@ -843,9 +843,10 @@ def test_interview_commands_read_and_write_the_database(monkeypatch, tmp_path, c
         (["interview-show", "1"], "Interview 1: GLM (Z.ai), WORK, week 2027-01-03, published\n\n"),
         (["interview-withdraw", "1"], "interview 1 withdrawn\n"),
         (["interview-restore", "1"], "interview 1 restored\n"),
-        (["suggestions"], "1  2027-01-04  glm-5.3  new\n  Why?\n"),
-        (["suggestions", "--done", "1"], "suggestion 1 marked done\n"),
-        (["suggestions"], "1  2027-01-04  glm-5.3  done\n  Why?\n"),
+        (["suggestions"], "for interviews (config/interview.toml):\ni1  2027-01-04  glm-5.3  new\n  Why?\n"),
+        (["suggestions", "--done", "i1"], "suggestion i1 marked done\n"),
+        (["suggestions"], "no new suggestions\n(1 done; --all shows them)\n"),
+        (["suggestions", "--all"], "for interviews (config/interview.toml):\ni1  2027-01-04  glm-5.3  done\n  Why?\n"),
     ]:
         assert cli.main(argv) == 0, argv
         captured = capsys.readouterr()
@@ -861,9 +862,8 @@ def test_interview_command_refusals_go_to_standard_error(monkeypatch, tmp_path, 
         (["interview-show", "9"], "no interview 9\n"),
         (["interview-withdraw", "9"], "no interview 9\n"),
         (["interview-restore", "1"], "interview 1 is not withdrawn\n"),
-        (["suggestions", "--done", "0"], "no suggestion 0\n"),
+        (["suggestions", "--done", "i1", "p1"], "no suggestion p1\n"),
         (["interview-show", "99999999999999999999"], "no interview 99999999999999999999\n"),
-        (["suggestions", "--done", "99999999999999999999"], "no suggestion 99999999999999999999\n"),
     ]:
         assert cli.main(argv) == 1, argv
         captured = capsys.readouterr()
@@ -884,7 +884,7 @@ def test_interview_withdraw_runs_while_the_newsroom_lock_is_held(monkeypatch, tm
 
 
 READING = [["interviews"], ["interview-show", "1"], ["suggestions"]]
-WRITING = [["interview-withdraw", "1"], ["interview-restore", "1"], ["suggestions", "--done", "1"]]
+WRITING = [["interview-withdraw", "1"], ["interview-restore", "1"], ["suggestions", "--done", "i1"]]
 
 
 def test_interview_commands_without_a_database(tmp_path, capsys):
@@ -956,7 +956,7 @@ def test_newsroom_status_with_no_interview_names_the_next_one(newsroom_cli, inte
     assert interview_lines(status(capsys)) == [
         "last interview: none",
         "next interview: model=glm-5.3 group=existence",
-        "new suggestions: 0",
+        "new suggestions: 0 for the daily edition, 0 for interviews",
     ]
 
 
@@ -994,7 +994,7 @@ def test_newsroom_status_with_an_open_interview(newsroom_cli, interviews_on, ros
         "check codes: none",
         interview_line,
         "next interview: this week's is made",
-        "new suggestions: 0",
+        "new suggestions: 0 for the daily edition, 0 for interviews",
         "roster on duty by the ready flag: 5",
         "roster answered in the last 24 hours: 4",
         "gateway: answered",
@@ -1021,6 +1021,12 @@ def test_newsroom_status_with_a_withdrawn_interview_and_a_suggestion(newsroom_cl
         )
         add_suggestion(db, interview_id, "q01")
         add_suggestion(db, interview_id, "q02", handled=True)
+        db.execute("INSERT INTO edition (id, day, started_at, deadline_at, planned_by) VALUES (1, 'd', 'x', 'x', 'x')")
+        db.execute("INSERT INTO matchup (edition_id, kind, prompt_id, prompt_text, instructions, state)"
+                   " VALUES (1, 'prompt', 'p', 't', 'i', 'open')")
+        for handled_at in (None, "x", None):
+            db.execute("INSERT INTO suggestion (edition_id, text, suggested_by, created_at, handled_at)"
+                       " VALUES (1, 'Why?', 'chief', 'x', ?)", (handled_at,))
 
     lines = interview_lines(status(capsys))
 
@@ -1028,7 +1034,7 @@ def test_newsroom_status_with_a_withdrawn_interview_and_a_suggestion(newsroom_cl
         "last interview: id=2 week=2026-12-13 model=glm-5.3 group=existence state=published answers=2/2 calls=2/5"
         " withdrawn"
     )
-    assert lines[2] == "new suggestions: 1"
+    assert lines[2] == "new suggestions: 2 for the daily edition, 1 for interviews"
 
 
 def test_newsroom_status_with_interviews_switched_off(newsroom_cli, tmp_path, capsys):
@@ -1107,7 +1113,7 @@ def test_status_names_a_bad_interview_file(newsroom_cli, bad_interview_file, tmp
     )
     assert lines[1].startswith("interview settings: ")
     assert str(bad_interview_file) in lines[1]
-    assert lines[2] == "new suggestions: 1"
+    assert lines[2] == "new suggestions: 0 for the daily edition, 1 for interviews"
 
 
 def test_newsroom_status_names_no_next_interview_while_one_is_open(newsroom_cli, interviews_on, tmp_path, capsys):
