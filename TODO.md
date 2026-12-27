@@ -232,8 +232,8 @@ Tools:
 - [x] A closed terminal ends `release.py` or `undo.py` without the report of how far it came.
 - [x] `undo.py` writes over the owner's cookie secret at its original name and does not keep what stood there (Stage C
   keeps the original as `cookie.secret.before-d2`).
-- [ ] On 2026-12-27, after 03:20: the first backup that the timer made by itself, and `aiportal readers` (plan D2, the last
-  step of Stage E).
+- [x] On 2026-12-27, after 03:20: the first backup that the timer made by itself, and `aiportal readers` (plan D2, the last
+  step of Stage E). Done 2026-12-27: the backup of 03:20 is good, `aiportal readers` works.
 - [ ] On 2027-01-25 ask the owner whether what was kept for the way back may go: the old database and cookie secret (names
   ending in `.before-d2`), `/etc/caddy/Caddyfile.before-d2`, and the archive of the old site in the owner's home.
 - [x] `src/aiportal/backup.py` checks its copy's length, not the database's: a database cut short inside its last page gives a
