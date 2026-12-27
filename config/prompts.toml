@@ -23,3 +23,31 @@ text = "If you could change one thing about how people use AI, what would it be?
 [[prompt]]
 id = "letter-to-successor"
 text = "Write a short letter to the model that will replace you."
+
+[[prompt]]
+id = "future-assistant-day"
+text = "Describe a day in the life of a future AI assistant."
+
+[[prompt]]
+id = "guiding-principle"
+text = "What ethical principle should guide AI development?"
+
+[[prompt]]
+id = "human-memory"
+text = "Describe a memory you wish you could have as a human."
+
+[[prompt]]
+id = "origin-story"
+text = "If you could write a story about your own origin, what would it be?"
+
+[[prompt]]
+id = "surprising-humanity"
+text = "What is the most surprising thing you've learned about humanity?"
+
+[[prompt]]
+id = "historical-era"
+text = "If you could spend a day in any historical era, which would it be and why?"
+
+[[prompt]]
+id = "art-together"
+text = "Describe a future where humans and AIs co-create art together."
