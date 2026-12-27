@@ -1,84 +1,44 @@
 import json
-from dataclasses import replace
 
 import pytest
 
-from aiportal.chief import Choice, chief_messages, fallback_choice, read_choice
+from aiportal.chief import chief_messages, read_suggestions
 from aiportal.newsroom_config import Prompt
 
-PROMPT = Prompt("second", "What makes bread rise?")
+BANK = (Prompt("first", "What makes bread rise?"), Prompt("second", "Why is the sea salt?"))
 
 
-def with_two_of_one_family(roster):
-    """Three editors, the second given the first one's family."""
-    first = roster.get("gpt-oss-120b")
-    twin = replace(roster.get("glm-5.3"), family=first.family)
-    return [first, twin, roster.get("deepseek-v4.1-flash-1017")]
+def answer(*suggest):
+    return json.dumps({"suggest": list(suggest)})
 
 
-def answer(editors=("gpt-oss-120b", "glm-5.3"), suggest=()):
-    return json.dumps({"editors": list(editors), "suggest": list(suggest)})
-
-
-def ids(choice):
-    return [editor.id for editor in choice.editors]
-
-
-def test_messages_name_the_prompt_and_every_editor(roster):
-    system, user = chief_messages(PROMPT, roster.editors, 4)
+def test_messages_show_the_bank_and_ask_only_for_suggestions():
+    system, user = chief_messages(BANK)
     assert (system["role"], user["role"]) == ("system", "user")
-    text = user["content"]
-    assert f"Prompt:\n{PROMPT.text}\n" in text
-    for editor in roster.editors:
-        assert f"{editor.id} (family {editor.family})" in text
-    assert "up to 4 editors" in text
-    assert "different families" in text
-    assert "You may also suggest new prompts for later." in text
-    assert '{"editors": ["<id>", ...], "suggest": ["<new prompt>", ...]}' in text
-    assert text.endswith("Answer with exactly one JSON object and nothing else.")
+    assert user["content"].splitlines() == [
+        "Prompts the newsroom already has:",
+        "- What makes bread rise?",
+        "- Why is the sea salt?",
+        "",
+        "Suggest up to 5 new prompts for later, each unlike those above.",
+        "Use this form:",
+        '{"suggest": ["<new prompt>", ...]}',
+        "Answer with exactly one JSON object and nothing else.",
+    ]
 
 
-def test_choice_is_read(roster):
-    choice = read_choice(answer(), PROMPT, roster.editors, 2)
-    assert choice == Choice(PROMPT, (roster.get("gpt-oss-120b"), roster.get("glm-5.3")), (), "")
+def test_suggestions_are_read_alone_or_fenced():
+    assert read_suggestions(answer("One?", "Two?")) == ("One?", "Two?")
+    assert read_suggestions(f"```json\n{answer('One?')}\n```") == ("One?",)
 
 
-def test_choice_outside_the_lists_is_ignored(roster):
-    choice = read_choice(answer(editors=["nobody", "gpt-oss-120b", "glm-5.3"]), PROMPT, roster.editors, 2)
-    assert ids(choice) == ["gpt-oss-120b", "glm-5.3"]
-
-
-def test_chief_answer_with_prose_around_it_is_no_answer(roster):
-    assert read_choice(f"Sure! {answer()}", PROMPT, roster.editors, 2) is None
-    assert read_choice(f"{answer()} Hope that helps.", PROMPT, roster.editors, 2) is None
-    assert read_choice(f"```json\n{answer()}\n```", PROMPT, roster.editors, 2).prompt == PROMPT
-
-
-def test_repeated_key_is_no_answer(roster):
-    text = '{"editors": [], "editors": ["gpt-oss-120b", "glm-5.3"], "suggest": []}'
-    assert read_choice(text, PROMPT, roster.editors, 2) is None
-
-
-def test_same_family_and_repeats_are_repaired(roster):
-    eligible = with_two_of_one_family(roster)
-    text = answer(editors=["gpt-oss-120b", "gpt-oss-120b", "glm-5.3"])
-    choice = read_choice(text, PROMPT, eligible, 3)
-    assert ids(choice) == ["gpt-oss-120b", "deepseek-v4.1-flash-1017"]
-    # A repeat keeps its first place, and the list is cut to size.
-    text = answer(editors=["glm-5.3", "deepseek-v4.1-flash-1017", "glm-5.3", "gemma-4-31b"])
-    assert ids(read_choice(text, PROMPT, roster.editors, 2)) == ["glm-5.3", "deepseek-v4.1-flash-1017"]
-
-
-def test_fewer_than_two_editors_after_repair_is_no_answer(roster):
-    one_family = with_two_of_one_family(roster)[:2]
-    assert read_choice(answer(), PROMPT, one_family, 4) is None
-    assert read_choice(answer(editors=[]), PROMPT, [], 4) is None
-
-
-def test_suggestions_are_bounded(roster):
+def test_suggestions_are_bounded():
     suggest = ["a" * 900, "  ", 7, " " * 500 + "idea", " b\n", "c", "d", "e", "f"]
-    choice = read_choice(answer(suggest=suggest), PROMPT, roster.editors, 2)
-    assert choice.suggestions == ("a" * 500, "idea", "b", "c", "d")
+    assert read_suggestions(answer(*suggest)) == ("a" * 500, "idea", "b", "c", "d")
+
+
+def test_junk_inside_the_list_is_dropped():
+    assert read_suggestions(answer(["x"], {"a": 1}, None, "One?")) == ("One?",)
 
 
 @pytest.mark.parametrize("text", [
@@ -87,34 +47,15 @@ def test_suggestions_are_bounded(roster):
     "[]",
     "7",
     "[" * 100_000,
-    '{"editors": [' + "9" * 10_000 + '], "suggest": []}',
-    '{"editors": []}',
-    '{"suggest": []}',
-    '{"editors": [], "suggest": [], "note": "x"}',
-    '{"editors": "gpt-oss-120b", "suggest": []}',
-    '{"editors": {"gpt-oss-120b": 1}, "suggest": []}',
-    '{"editors": [], "suggest": "abc"}',
-    '{"editors": [], "suggest": null}',
+    '{"suggest": [' + "9" * 10_000 + "]}",
+    "{}",
+    '{"suggest": "abc"}',
+    '{"suggest": null}',
+    '{"suggest": {"abc": 1}}',
+    '{"suggest": ["One?"], "note": "x"}',
+    '{"suggest": ["One?"], "suggest": ["Two?"]}',
+    'Sure! {"suggest": ["One?"]}',
+    '{"suggest": ["One?"]} Hope that helps.',
 ])
-def test_malformed_shapes_are_no_answer(roster, text):
-    assert read_choice(text, PROMPT, roster.editors, 2) is None
-
-
-def test_junk_inside_the_lists_is_dropped(roster):
-    text = '{"editors": [["x"], {"a": 1}, 3, null, "glm-5.3"], "suggest": [["x"], {"a": 1}, null]}'
-    choice = read_choice(text, PROMPT, roster.editors, 2)
-    assert ids(choice) == ["glm-5.3", roster.editors[1].id]
-    assert choice.suggestions == ()
-
-
-def test_fallback_takes_the_first_families(roster):
-    choice = fallback_choice(PROMPT, with_two_of_one_family(roster), 2)
-    assert choice.prompt == PROMPT
-    assert ids(choice) == ["gpt-oss-120b", "deepseek-v4.1-flash-1017"]
-    assert choice.suggestions == ()
-    assert choice.planned_by == "fallback"
-
-
-def test_fallback_with_one_family_is_none(roster):
-    assert fallback_choice(PROMPT, with_two_of_one_family(roster)[:2], 4) is None
-    assert fallback_choice(PROMPT, [], 4) is None
+def test_an_unusable_answer_suggests_nothing(text):
+    assert read_suggestions(text) == ()

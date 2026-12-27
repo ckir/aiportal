@@ -15,12 +15,12 @@ from newsroom_data import (
     Clock,
     answers,
     check_invariants,
-    chooses,
     completions,
     note_kinds,
     on_duty,
     one,
     rows,
+    suggests,
 )
 
 from aiportal.db import from_db, open_db, to_db
@@ -826,7 +826,7 @@ def test_the_interview_call_follows_the_editions_with_its_row_written_and_no_tra
     on_duty(g, A)
     start_interview(newsroom)
     on_duty(g, CHIEF, *WRITERS[:2])
-    chooses(g, CHIEF, WRITERS[:2])
+    suggests(g, CHIEF)
     for writer in WRITERS[:2]:
         answers(g, writer)
     seen = []

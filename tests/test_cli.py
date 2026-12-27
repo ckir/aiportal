@@ -24,6 +24,7 @@ from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import load_frontdesk_config
 from aiportal.frontdesk.server import SilentRequestHandler
 from aiportal.gateway import GatewayClient
+from aiportal.newsroom import ANSWER_INSTRUCTIONS
 from aiportal.settings import load_settings
 
 FRONTDESK_TOML = """\
@@ -260,7 +261,14 @@ def answers(g, roster, id, text=GOOD):
 
 def full_edition(g, roster):
     ready(g, CHIEF, *WRITERS)
-    answers(g, roster, CHIEF, json.dumps({"editors": list(WRITERS), "suggest": []}))
+
+    def behave(request):
+        # The chief writes too: only as chief is it asked for suggestions.
+        writes = json.loads(request.content)["messages"][0]["content"] == ANSWER_INSTRUCTIONS
+        answers(g, roster, CHIEF, GOOD if writes else '{"suggest": []}')
+
+    answers(g, roster, CHIEF)
+    g.on_request(CHIEF, behave)
     for id in WRITERS:
         answers(g, roster, id)
 
@@ -325,10 +333,11 @@ def test_newsroom_status_after_an_edition(newsroom_cli, roster, capsys):
     lines = status(capsys)
 
     at = "2026-12-25T08:00:00.000000Z"
-    last_model = roster.get(WRITERS[-1]).upstream_ids[0]
+    # Five are on duty for four places: the fifth on the roster sits out.
+    last_model = roster.get(WRITERS[-2]).upstream_ids[0]
     assert lines == [
         f"last run: {at}",
-        f"last edition: day=2026-12-25 state=closed matchup=published planned_by={CHIEF} calls=5/16",
+        "last edition: day=2026-12-25 state=closed matchup=published planned_by=rotation calls=5/16",
         (
             "last published matchup: prompt=meet-a-person entries=4 voting_closes_at=2026-12-26T08:00:00.000000Z"
             f" published_at={at}"
@@ -967,7 +976,7 @@ def test_newsroom_status_with_an_open_interview(newsroom_cli, interviews_on, ros
     capsys.readouterr()
 
     at = "2026-12-25T08:00:00.000000Z"
-    edition_line = f"last edition: day=2026-12-25 state=closed matchup=published planned_by={CHIEF} calls=5/16"
+    edition_line = "last edition: day=2026-12-25 state=closed matchup=published planned_by=rotation calls=5/16"
     published_line = (
         "last published matchup: prompt=meet-a-person entries=4 voting_closes_at=2026-12-26T08:00:00.000000Z"
         f" published_at={at}"

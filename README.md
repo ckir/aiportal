@@ -46,8 +46,9 @@ gateway that speaks the OpenAI chat format. A roster of eight models, one per fa
 
 Once a day the newsroom:
 
-1. takes the longest-rested prompt from `config/prompts.toml` and asks an editor-in-chief model to pick up to three
-   editors of different families (plain code picks if the chief's answer is unusable);
+1. takes the longest-rested prompt from `config/prompts.toml` and picks up to three editors of different
+   families in plain code: the longest-rested first, then those it has met least. An editor-in-chief
+   model only suggests new prompts, which are stored for the operator;
 2. asks each editor for its answer;
 3. checks every answer in plain code: that the model named in the byline is the one that
    wrote it (taken from the gateway's `X-Routed-Via` header, never from what the model says),

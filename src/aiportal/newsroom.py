@@ -6,13 +6,13 @@ No gateway call is made inside a transaction: each call sits between two short o
 import json
 import secrets
 import sqlite3
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from aiportal.checks import check_answer
-from aiportal.chief import Choice, chief_messages, fallback_choice, read_choice
+from aiportal.chief import chief_messages, read_suggestions
 from aiportal.db import from_db, to_db, transaction
 from aiportal.gateway import Attempt, GatewayClient, GatewayUnreachable
 from aiportal.interview_config import InterviewConfig
@@ -75,37 +75,67 @@ def _on_duty(newsroom: Newsroom) -> list[Editor]:
     return newsroom.roster.on_duty(newsroom.client.list_models())
 
 
+def _last_turns(newsroom: Newsroom) -> dict[str, int]:
+    """Each editor's newest assignment id. A turn is being asked, as a standby too, whatever came of it."""
+    return dict(newsroom.db.execute("SELECT editor_id, max(id) FROM assignment GROUP BY editor_id").fetchall())
+
+
 def _rank(
     newsroom: Newsroom,
     on_duty: list[Editor],
     exclude_ids: Collection[str] = (),
     exclude_families: Collection[str] = (),
 ) -> list[Editor]:
-    """Those who may be commissioned: recent success first, then the untried, then the failed."""
+    """Those who may be commissioned, longest-rested first; those whose last answer failed come last."""
     # Only calls that reached a model count. `IS NOT`: most failures have no check codes.
-    latest = {
-        row["editor_id"]: (row["id"], row["accepted"])
+    accepted = {
+        row["editor_id"]: row["accepted"]
         for row in newsroom.db.execute(
-            "SELECT editor_id, id, accepted FROM attempt WHERE purpose = 'answer'"
+            "SELECT editor_id, accepted FROM attempt WHERE purpose = 'answer'"
             " AND outcome IS NOT NULL AND outcome != 'unreachable' AND check_codes IS NOT ? ORDER BY id",
             (json.dumps(["interrupted"]),),
         )
     }
-
-    def standing(editor: Editor) -> tuple[int, int]:
-        if editor.id not in latest:
-            return 1, 0
-        attempt_id, accepted = latest[editor.id]
-        return (0, -attempt_id) if accepted else (2, attempt_id)
-
+    turns = _last_turns(newsroom)
     return sorted(
         (
             editor
             for editor in on_duty
             if editor.upstream_ids and editor.id not in exclude_ids and editor.family not in exclude_families
         ),
-        key=standing,
+        # Assignment ids start at 1, and the sort keeps roster order among equals.
+        key=lambda editor: (not accepted.get(editor.id, True), turns.get(editor.id, 0)),
     )
+
+
+def pick_writers(newsroom: Newsroom, eligible: Sequence[Editor], size: int) -> list[Editor]:
+    """Up to `size` editors of different families: the longest-rested, then those least met.
+
+    Editors have met when a published matchup holds an entry of each. The last `size` to have had
+    a turn sit out while enough others are left. A failed answer does not move an editor back here,
+    or it would never get another turn.
+    """
+    turns = _last_turns(newsroom)
+    rested = sorted(eligible, key=lambda editor: turns.get(editor.id, 0))
+    met = {
+        (row["one"], row["other"]): row["times"]
+        for row in newsroom.db.execute(
+            "SELECT a.editor_id AS one, b.editor_id AS other, count(*) AS times FROM entry AS a"
+            " JOIN entry AS b ON b.matchup_id = a.matchup_id AND b.id != a.id"
+            " JOIN matchup ON matchup.id = a.matchup_id WHERE matchup.state = 'published'"
+            " GROUP BY a.editor_id, b.editor_id"
+        )
+    }
+    picked: list[Editor] = []
+    while len(picked) < size:
+        families = {editor.family for editor in picked}
+        left = [editor for editor in rested if editor.family not in families]
+        if not left:
+            break
+        bench = left[: max(1, len(rested) - size - len(picked))]
+        # `min` keeps the first of equals: the longest-rested.
+        picked.append(min(bench, key=lambda editor: sum(met.get((editor.id, other.id), 0) for other in picked)))
+    return picked
 
 
 def eligible_editors(
@@ -191,73 +221,61 @@ def start_edition(newsroom: Newsroom) -> int | None:
     if len({editor.family for editor in eligible}) < 2:
         _write_note(newsroom, "too_few_editors", "fewer than two families can be asked")
         return None
-    # Not the chief's choice: a chief repeats some prompts and never takes others.
+    # Neither is a model's choice: a chief repeats some prompts and writers and never takes others.
     prompt = next(iter(unused_prompts(newsroom)), None)
     if prompt is None:
         _write_note(newsroom, "no_prompts", "the prompt bank is empty")
         return None
-
-    ready = {editor.id for editor in on_duty}
-    chief = next((id for id in newsroom.config.chiefs if id in ready), None)
-    attempt_id = reply = choice = None
-    if chief is not None:
-        with transaction(newsroom.db):
-            attempt_id = _open_attempt(newsroom, chief, "chief")
-        reply = newsroom.client.complete(
-            chief,
-            chief_messages(prompt, eligible, newsroom.config.matchup_size),
-            purpose="chief",
-            max_tokens=newsroom.config.chief_max_tokens,
-            timeout_s=newsroom.config.chief_timeout_s,
-        )
-        if reply.outcome == "unreachable":
-            with transaction(newsroom.db):
-                _close_attempt(newsroom, attempt_id, reply)
-                _write_note(newsroom, "gateway_closed", "the gateway closed before the editor-in-chief answered")
-            return None
-        choice = read_choice(reply.text, prompt, eligible, newsroom.config.matchup_size)
-        if choice is not None:
-            choice = replace(choice, planned_by=chief)
-    if choice is None:
-        choice = fallback_choice(prompt, eligible, newsroom.config.matchup_size)
-
-    started_at = newsroom.clock()
+    writers = pick_writers(newsroom, eligible, newsroom.config.matchup_size)
     with transaction(newsroom.db):
-        edition_id = _insert_edition(newsroom, choice, day, started_at, calls_used=0 if chief is None else 1)
-        if chief is not None:
-            _close_attempt(newsroom, attempt_id, reply)
-            newsroom.db.execute("UPDATE attempt SET edition_id = ? WHERE id = ?", (edition_id, attempt_id))
+        edition_id = _insert_edition(newsroom, prompt, writers, day)
+    _ask_for_suggestions(newsroom, edition_id, {editor.id for editor in on_duty})
     return edition_id
 
 
-def _insert_edition(
-    newsroom: Newsroom, choice: Choice, day: date, started_at: datetime, *, calls_used: int
-) -> int:
-    """The edition, its matchup, assignments and suggestions, inside the caller's transaction."""
+def _ask_for_suggestions(newsroom: Newsroom, edition_id: int, ready: Collection[str]) -> None:
+    """At most one call to a chief for new prompts; the edition does not depend on what comes of it."""
+    chief = next((id for id in newsroom.config.chiefs if id in ready), None)
+    if chief is None:
+        return
+    with transaction(newsroom.db):
+        attempt_id = _open_attempt(newsroom, chief, "chief", edition_id=edition_id)
+        _add_calls(newsroom, edition_id, 1)
+    reply = newsroom.client.complete(
+        chief,
+        chief_messages(newsroom.prompts),
+        purpose="chief",
+        max_tokens=newsroom.config.chief_max_tokens,
+        timeout_s=newsroom.config.chief_timeout_s,
+    )
+    with transaction(newsroom.db):
+        _close_attempt(newsroom, attempt_id, reply)
+        if reply.outcome == "unreachable":
+            # As for an answer: no model was reached, so the call is not counted.
+            _add_calls(newsroom, edition_id, -1)
+        for text in read_suggestions(reply.text):
+            newsroom.db.execute(
+                "INSERT INTO suggestion (edition_id, text, suggested_by, created_at) VALUES (?, ?, ?, ?)",
+                (edition_id, _clean(text), chief, to_db(newsroom.clock())),
+            )
+
+
+def _insert_edition(newsroom: Newsroom, prompt: Prompt, writers: Sequence[Editor], day: date) -> int:
+    """The edition, its matchup and assignments, inside the caller's transaction."""
+    started_at = newsroom.clock()
     deadline_at = started_at + timedelta(minutes=newsroom.config.deadline_minutes)
+    # `planned_by` held the chief's id, or "fallback", while a chief picked the writers.
     edition_id = newsroom.db.execute(
-        "INSERT INTO edition (day, started_at, deadline_at, planned_by, calls_used) VALUES (?, ?, ?, ?, ?)",
-        (
-            day.isoformat(),
-            to_db(started_at),
-            to_db(deadline_at),
-            choice.planned_by,
-            calls_used,
-        ),
+        "INSERT INTO edition (day, started_at, deadline_at, planned_by) VALUES (?, ?, ?, 'rotation')",
+        (day.isoformat(), to_db(started_at), to_db(deadline_at)),
     ).lastrowid
     matchup_id = newsroom.db.execute(
         "INSERT INTO matchup (edition_id, kind, prompt_id, prompt_text, instructions, state)"
         " VALUES (?, 'prompt', ?, ?, ?, 'open')",
-        (edition_id, choice.prompt.id, choice.prompt.text, ANSWER_INSTRUCTIONS),
+        (edition_id, prompt.id, prompt.text, ANSWER_INSTRUCTIONS),
     ).lastrowid
-    for slot, editor in enumerate(choice.editors, 1):
+    for slot, editor in enumerate(writers, 1):
         _insert_assignment(newsroom, matchup_id, slot, editor)
-    # Only a chief suggests, so `planned_by` is then the chief's id.
-    for text in choice.suggestions:
-        newsroom.db.execute(
-            "INSERT INTO suggestion (edition_id, text, suggested_by, created_at) VALUES (?, ?, ?, ?)",
-            (edition_id, _clean(text), choice.planned_by, to_db(started_at)),
-        )
     return edition_id
 
 

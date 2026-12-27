@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 from aiportal.db import to_db, transaction
-from aiportal.newsroom import start_edition
+from aiportal.newsroom import ANSWER_INSTRUCTIONS, start_edition
 
 START = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
 CHIEF, SECOND_CHIEF, THIRD_CHIEF = "gpt-oss-120b", "nemotron-3-ultra-550b", "deepseek-v4.1-flash-1017"
@@ -90,13 +90,19 @@ def answers(g, editor_id, text=GOOD, **extra):
     g.answer(editor_id, text, routed_via=f"host/up/{editor_id}", **extra)
 
 
-def chooses(g, chief_id, editors, *, suggest=()):
-    content = json.dumps({"editors": list(editors), "suggest": list(suggest)})
-    g.answer(chief_id, content, routed_via=f"host/up/{chief_id}")
+def suggests(g, chief_id, *suggest, text=GOOD):
+    """The chief may also be a writer of the edition: what it says depends on what it is asked."""
+
+    def behave(request):
+        writes = json.loads(request.content)["messages"][0]["content"] == ANSWER_INSTRUCTIONS
+        answers(g, chief_id, text if writes else json.dumps({"suggest": suggest}))
+
+    answers(g, chief_id)
+    g.on_request(chief_id, behave)
 
 
 def started(newsroom, g, *ids):
-    """An edition with the given writers, made without a chief; its assignment ids by slot."""
+    """An edition with the given writers, no chief among them; its assignment ids by slot."""
     on_duty(g, *(ids or WRITERS[:2]))
     edition_id = start_edition(newsroom)
     assert edition_id is not None
@@ -157,6 +163,30 @@ def add_assignment(newsroom, matchup_id, slot, editor_id, state):
         "INSERT INTO assignment (matchup_id, slot, editor_id, family, state) VALUES (?, ?, ?, ?, ?)",
         (matchup_id, slot, editor_id, editor_id, state),
     ).lastrowid
+
+
+def add_published(newsroom, *editor_ids):
+    """A closed edition whose published matchup holds an entry of each of these editors."""
+    number = one(newsroom, "SELECT count(*) AS n FROM edition")["n"]
+    at = to_db(START)
+    with transaction(newsroom.db):
+        edition_id = newsroom.db.execute(
+            "INSERT INTO edition (day, started_at, deadline_at, closed_at, planned_by) VALUES (?, ?, ?, ?, 'rotation')",
+            (f"2025-01-{number + 1:02}", at, at, at),
+        ).lastrowid
+        matchup_id = newsroom.db.execute(
+            "INSERT INTO matchup (edition_id, kind, prompt_id, prompt_text, instructions, state, published_at,"
+            " range_salt, range_v4_bits) VALUES (?, 'prompt', 'p', 'text', 'instructions', 'published', ?, 's', 24)",
+            (edition_id, at),
+        ).lastrowid
+        for slot, editor_id in enumerate(editor_ids, 1):
+            assignment_id = add_assignment(newsroom, matchup_id, slot, editor_id, "delivered")
+            newsroom.db.execute(
+                "INSERT INTO entry (matchup_id, assignment_id, editor_id, family, text, routed_via, created_at)"
+                " VALUES (?, ?, ?, ?, 'text', 'host/up', ?)",
+                (matchup_id, assignment_id, editor_id, editor_id, at),
+            )
+    return matchup_id
 
 
 def add_attempt(newsroom, editor_id, accepted):

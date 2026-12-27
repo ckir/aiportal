@@ -4,7 +4,7 @@ from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
-from itertools import pairwise
+from itertools import combinations, pairwise
 from types import SimpleNamespace
 
 import pytest
@@ -21,18 +21,19 @@ from newsroom_data import (
     add_assignment,
     add_attempt,
     add_matchup,
+    add_published,
     answers,
     assignment,
     attempts,
     calls_used,
     check_invariants,
-    chooses,
     completions,
     note_kinds,
     on_duty,
     one,
     rows,
     started,
+    suggests,
 )
 
 from aiportal import newsroom as newsroom_module
@@ -47,6 +48,7 @@ from aiportal.newsroom import (
     close_interrupted,
     commission,
     eligible_editors,
+    pick_writers,
     run_once,
     settle,
     start_edition,
@@ -89,109 +91,107 @@ def test_second_note_of_a_kind_on_a_day_keeps_one_row_and_the_first_time(newsroo
 # Starting an edition
 
 
-def test_edition_is_started_from_the_chiefs_choice(newsroom, g):
+def test_edition_is_started_and_the_chief_asked_for_suggestions(newsroom, g):
     on_duty(g, CHIEF, *WRITERS[:3])
-    chosen = [WRITERS[2], WRITERS[0], CHIEF, WRITERS[1]]
-    chooses(g, CHIEF, chosen, suggest=["A new prompt?"])
-    answered_at = START + timedelta(minutes=2)
+    before = []
 
     def take_time(request):
-        newsroom.clock.now = answered_at
+        # The edition stands before the chief is asked, so nothing the chief does can stop it.
+        before.append((len(rows(newsroom, "SELECT id FROM assignment")), calls_used(newsroom)))
+        newsroom.clock.now = START + timedelta(minutes=2)
 
+    answers(g, CHIEF, json.dumps({"suggest": ["A new prompt?"]}))
     g.on_request(CHIEF, take_time)
     edition_id = start_edition(newsroom)
+    assert before == [(4, 1)]
     edition = one(newsroom, "SELECT * FROM edition")
-    assert (edition["id"], edition["day"], edition["planned_by"]) == (edition_id, "2026-12-25", CHIEF)
-    # The deadline runs from when the chief had answered, not from when it was asked.
-    assert from_db(edition["started_at"]) == answered_at
-    assert from_db(edition["deadline_at"]) == from_db(edition["started_at"]) + timedelta(hours=3)
+    assert (edition["id"], edition["day"], edition["planned_by"]) == (edition_id, "2026-12-25", "rotation")
+    assert from_db(edition["started_at"]) == START
+    assert from_db(edition["deadline_at"]) == START + timedelta(hours=3)
     assert edition["calls_used"] == 1
     matchup = one(newsroom, "SELECT * FROM matchup")
     assert (matchup["state"], matchup["prompt_id"]) == ("open", newsroom.prompts[0].id)
     assert matchup["instructions"] == ANSWER_INSTRUCTIONS
     made = rows(newsroom, "SELECT editor_id, slot, state FROM assignment ORDER BY slot")
-    assert [tuple(row) for row in made] == [(id, slot, "pending") for slot, id in enumerate(chosen, 1)]
+    # Nobody has had a turn: the roster's order.
+    first = [editor.id for editor in newsroom.roster.editors if editor.id in (CHIEF, *WRITERS[:3])]
+    assert [tuple(row) for row in made] == [(id, slot, "pending") for slot, id in enumerate(first, 1)]
     attempt = one(newsroom, "SELECT * FROM attempt")
     assert (attempt["purpose"], attempt["editor_id"], attempt["edition_id"]) == ("chief", CHIEF, edition_id)
     assert (attempt["outcome"], attempt["routed_via"]) == ("answered", f"host/up/{CHIEF}")
-    assert from_db(attempt["started_at"]) == START
     suggestion = one(newsroom, "SELECT * FROM suggestion")
     assert (suggestion["text"], suggestion["suggested_by"]) == ("A new prompt?", CHIEF)
+    assert suggestion["edition_id"] == edition_id
+    shown = json.loads(completions(g)[0].content)["messages"][1]["content"]
+    assert all(prompt.text in shown for prompt in newsroom.prompts)
 
 
-def test_an_edition_is_dated_the_day_its_start_began(newsroom, g):
-    on_duty(g, CHIEF, *WRITERS[:2])
-    chooses(g, CHIEF, WRITERS[:2])
+def test_an_edition_is_dated_the_day_its_start_began(newsroom, g, monkeypatch):
+    on_duty(g, *WRITERS[:2])
     newsroom.clock.now = datetime(2026, 12, 25, 21, 59, tzinfo=UTC)  # 23:59 in Athens
-    answered_at = datetime(2026, 12, 25, 22, 1, tzinfo=UTC)
+    started_at = datetime(2026, 12, 25, 22, 1, tzinfo=UTC)
+    read = newsroom.client.list_models
 
-    def cross_midnight(request):
-        newsroom.clock.now = answered_at
+    def cross_midnight():
+        newsroom.clock.now = started_at
+        return read()
 
-    g.on_request(CHIEF, cross_midnight)
+    monkeypatch.setattr(newsroom.client, "list_models", cross_midnight)
     assert start_edition(newsroom) is not None
     edition = one(newsroom, "SELECT * FROM edition")
     assert edition["day"] == "2026-12-25"
-    assert from_db(edition["started_at"]) == answered_at
-    assert from_db(edition["deadline_at"]) == answered_at + timedelta(hours=3)
-
-
-def test_unusable_chief_answer_falls_back(newsroom, g):
-    on_duty(g, CHIEF, *WRITERS[:2])
-    answers(g, CHIEF, "I would pick the first prompt.")
-    assert start_edition(newsroom) is not None
-    assert one(newsroom, "SELECT planned_by FROM edition")["planned_by"] == "fallback"
-    assert one(newsroom, "SELECT prompt_id FROM matchup")["prompt_id"] == newsroom.prompts[0].id
-    assert calls_used(newsroom) == 1
+    assert from_db(edition["started_at"]) == started_at
+    assert from_db(edition["deadline_at"]) == started_at + timedelta(hours=3)
 
 
 @pytest.mark.parametrize("ran", [(0, 2), (3, 1, 0, 5, 2, 4)])
-def test_chief_is_offered_only_the_longest_rested_prompt(newsroom, g, ran):
+def test_an_edition_takes_the_longest_rested_prompt(newsroom, g, ran):
     bank = newsroom.prompts
     for days, index in enumerate(ran):
         add_matchup(newsroom, bank[index].id, "published", START - timedelta(days=len(ran) - days))
-    longest_rested = bank[1] if len(ran) == 2 else bank[3]
+    on_duty(g, *WRITERS[:2])
+    edition_id = start_edition(newsroom)
+    taken = one(newsroom, "SELECT prompt_id FROM matchup WHERE edition_id = ?", edition_id)["prompt_id"]
+    assert taken == (bank[1] if len(ran) == 2 else bank[3]).id
+
+
+def test_an_edition_is_written_by_the_rested_even_after_a_failure(newsroom, g):
+    a, b, c, d, e = WRITERS
+    add_attempt(newsroom, c, 0)
+    for editor_id in (a, e, b, d):
+        add_attempt(newsroom, editor_id, 1)
+    on_duty(g, *WRITERS)
+    edition_id = start_edition(two_slots(newsroom))
+    made = rows(newsroom, "SELECT editor_id FROM assignment JOIN matchup ON matchup.id = matchup_id"
+                          " WHERE edition_id = ? ORDER BY slot", edition_id)
+    # As a standby c would come last: its last answer failed.
+    assert [row["editor_id"] for row in made] == [c, a]
+
+
+@pytest.mark.parametrize(("behaviour", "outcome", "counted"), [
+    ("prose", "answered", 1), ("hang", "timeout", 1), ("refuse", "refused", 1), ("disconnect", "unreachable", 0),
+])
+def test_an_edition_goes_on_without_the_chiefs_suggestions(newsroom, g, behaviour, outcome, counted):
     on_duty(g, CHIEF, *WRITERS[:2])
-    chooses(g, CHIEF, WRITERS[:2])
-    assert start_edition(newsroom) is not None
-    offered = json.loads(completions(g)[0].content)["messages"][1]["content"]
-    assert [prompt for prompt in bank if prompt.text in offered] == [longest_rested]
-    edition = one(newsroom, "SELECT edition.planned_by, matchup.prompt_id FROM edition"
-                            " JOIN matchup ON matchup.edition_id = edition.id ORDER BY edition.id DESC LIMIT 1")
-    assert tuple(edition) == (CHIEF, longest_rested.id)
-
-
-def test_chief_is_shown_the_eligible_editors_and_the_matchup_size(newsroom, g):
-    barred, *others = WRITERS[:3]
-    blank = replace(newsroom.roster.get(barred), upstream_ids=())
-    editors = tuple(blank if editor.id == barred else editor for editor in newsroom.roster.editors)
-    config = replace(newsroom.config, matchup_size=3)
-    on_duty(g, CHIEF, barred, *others)
-    chooses(g, CHIEF, others)
-    assert start_edition(replace(newsroom, roster=Roster(editors), config=config)) is not None
-    shown = json.loads(completions(g)[0].content)["messages"][1]["content"]
-    assert {line.split()[1] for line in shown.splitlines() if line.startswith("- ")} == {CHIEF, *others}
-    assert "up to 3 editors" in shown
-
-
-@pytest.mark.parametrize(("behaviour", "outcome"), [("hang", "timeout"), ("refuse", "refused")])
-def test_chief_that_times_out_or_is_refused_falls_back(newsroom, g, behaviour, outcome):
-    on_duty(g, CHIEF, *WRITERS[:2])
-    getattr(g, behaviour)(CHIEF)
+    if behaviour == "prose":
+        answers(g, CHIEF, "I would ask about bread.")
+    else:
+        getattr(g, behaviour)(CHIEF)
     edition_id = start_edition(newsroom)
     assert edition_id is not None
-    assert one(newsroom, "SELECT planned_by FROM edition")["planned_by"] == "fallback"
     (attempt,) = attempts(newsroom, "chief")
     assert (attempt["outcome"], attempt["edition_id"]) == (outcome, edition_id)
-    assert calls_used(newsroom) == 1
+    assert calls_used(newsroom) == counted
+    assert len(rows(newsroom, "SELECT id FROM assignment WHERE state = 'pending'")) == 3
+    assert rows(newsroom, "SELECT id FROM suggestion") == []
+    assert note_kinds(newsroom) == []
 
 
-def test_chief_off_duty_goes_to_the_next_then_falls_back(newsroom, g):
+def test_chief_off_duty_goes_to_the_next_then_nobody_is_asked(newsroom, g):
     on_duty(g, SECOND_CHIEF, THIRD_CHIEF, *WRITERS[:2])
-    chooses(g, SECOND_CHIEF, WRITERS[:2])
+    suggests(g, SECOND_CHIEF, "One?")
     first = start_edition(newsroom)
-    assert first is not None
-    assert one(newsroom, "SELECT planned_by FROM edition")["planned_by"] == SECOND_CHIEF
+    assert one(newsroom, "SELECT suggested_by FROM suggestion")["suggested_by"] == SECOND_CHIEF
     assert len(completions(g)) == 1
 
     newsroom.clock.now += timedelta(days=1)
@@ -199,7 +199,7 @@ def test_chief_off_duty_goes_to_the_next_then_falls_back(newsroom, g):
     on_duty(g, *WRITERS[:2])
     edition_id = start_edition(newsroom)
     edition = one(newsroom, "SELECT * FROM edition WHERE id = ?", edition_id)
-    assert (edition["planned_by"], edition["calls_used"]) == ("fallback", 0)
+    assert (edition["planned_by"], edition["calls_used"]) == ("rotation", 0)
     assert len(completions(g)) == 1
 
 
@@ -234,35 +234,32 @@ def test_editors_without_upstream_ids_are_never_eligible(newsroom, g):
     assert [editor.id for editor in eligible] == [WRITERS[1]]
 
 
-def test_eligible_order_prefers_recent_success(newsroom, g):
-    never, failed_first, accepted_first, accepted_last, failed_last = WRITERS
-    add_attempt(newsroom, accepted_last, 0)
+def ids(editors):
+    return [editor.id for editor in editors]
+
+
+def bench(newsroom, *editor_ids):
+    return [newsroom.roster.get(id) for id in editor_ids]
+
+
+def test_standby_order_is_by_rest_with_those_who_failed_last(newsroom, g):
+    never, failed_first, rested, latest, failed_last = WRITERS
+    add_attempt(newsroom, failed_last, 1)
+    add_attempt(newsroom, rested, 0)
+    add_attempt(newsroom, rested, 1)  # its latest answer is the one that counts
     add_attempt(newsroom, failed_first, 0)
-    add_attempt(newsroom, accepted_first, 1)
-    add_attempt(newsroom, accepted_last, 1)
+    add_attempt(newsroom, latest, 1)
     add_attempt(newsroom, failed_last, 0)
     on_duty(g, *WRITERS)
-    assert [editor.id for editor in eligible_editors(newsroom)] == [
-        accepted_last,
-        accepted_first,
-        never,
-        failed_first,
-        failed_last,
-    ]
+    assert ids(eligible_editors(newsroom)) == [never, rested, latest, failed_first, failed_last]
 
 
-def test_unreachable_and_interrupted_attempts_do_not_change_the_order(newsroom, g):
-    accepted, _untried, unreachable, interrupted, running = WRITERS
-    add_attempt(newsroom, accepted, 1)
+def test_unreachable_and_interrupted_attempts_are_a_turn_but_no_failure(newsroom, g):
+    failed, untried, unreachable, interrupted, running = WRITERS
+    add_attempt(newsroom, failed, 0)
     matchup_id = add_matchup(newsroom, newsroom.prompts[0].id, "returned")
     for slot, (editor_id, outcome, codes) in enumerate(
-        (
-            (accepted, "unreachable", None),
-            (unreachable, "unreachable", None),
-            (interrupted, "error", '["interrupted"]'),
-            (running, None, None),
-        ),
-        1,
+        ((running, None, None), (interrupted, "error", '["interrupted"]'), (unreachable, "unreachable", None)), 1
     ):
         assignment_id = add_assignment(newsroom, matchup_id, slot, editor_id, "failed")
         newsroom.db.execute(
@@ -271,9 +268,76 @@ def test_unreachable_and_interrupted_attempts_do_not_change_the_order(newsroom, 
             (assignment_id, editor_id, to_db(START), outcome, codes),
         )
     on_duty(g, *WRITERS)
-    # The last four keep the roster order: none of them has an attempt that reached a model.
-    roster_order = [editor.id for editor in newsroom.roster.editors if editor.id in WRITERS[1:]]
-    assert [editor.id for editor in eligible_editors(newsroom)] == [accepted, *roster_order]
+    assert ids(eligible_editors(newsroom)) == [untried, running, interrupted, unreachable, failed]
+
+
+def test_the_longest_rested_writer_comes_first_whatever_came_of_its_last_turn(newsroom):
+    a, b, c, d, e = WRITERS
+    add_attempt(newsroom, c, 0)
+    for editor_id in (a, e, b, d):
+        add_attempt(newsroom, editor_id, 1)
+    assert ids(pick_writers(newsroom, bench(newsroom, *WRITERS), 1)) == [c]
+    # A standby's turn is a turn too, and one that never had any goes before all.
+    matchup_id = add_matchup(newsroom, "p", "returned")
+    replaced = add_assignment(newsroom, matchup_id, 1, d, "failed")
+    standby = add_assignment(newsroom, matchup_id, 1, c, "failed")
+    newsroom.db.execute("UPDATE assignment SET replaces = ? WHERE id = ?", (replaced, standby))
+    assert ids(pick_writers(newsroom, bench(newsroom, *WRITERS), 1)) == [a]
+    assert ids(pick_writers(newsroom, bench(newsroom, *WRITERS, CHIEF), 1)) == [CHIEF]
+
+
+def test_the_other_writers_are_those_least_met(newsroom):
+    a, b, c, d, e, f, g, h = ids(newsroom.roster.editors)[:8]
+    add_published(newsroom, a, b, c)
+    add_published(newsroom, d, e)
+    add_published(newsroom, f, g, h)
+    # Rest alone would take a, b, c again; d and e have met each other, so c follows a and d.
+    assert ids(pick_writers(newsroom, bench(newsroom, a, b, c, d, e, f, g, h), 3)) == [a, d, b]
+
+
+def test_only_a_published_meeting_counts(newsroom):
+    a, b, c, d, e, f, g, h = ids(newsroom.roster.editors)[:8]
+    matchup_id = add_published(newsroom, a, b, c)
+    with transaction(newsroom.db):
+        newsroom.db.execute("UPDATE matchup SET state = 'returned' WHERE id = ?", (matchup_id,))
+    add_published(newsroom, d, e)
+    add_published(newsroom, f, g, h)
+    assert ids(pick_writers(newsroom, bench(newsroom, a, b, c, d, e, f, g, h), 3)) == [a, b, c]
+
+
+def test_the_last_writers_sit_out_even_when_they_were_met_least(newsroom):
+    a, b, c, d, e, f, g, h = ids(newsroom.roster.editors)[:8]
+    for _ in range(2):
+        add_published(newsroom, a, b, c, d, e)
+    add_published(newsroom, f, g, h)
+    assert ids(pick_writers(newsroom, bench(newsroom, a, b, c, d, e, f, g, h), 3)) == [a, b, c]
+    # With too few on duty for that, the places are filled all the same.
+    assert ids(pick_writers(newsroom, bench(newsroom, a, f, g), 3)) == [a, f, g]
+
+
+def test_writers_are_never_two_of_a_family(newsroom):
+    first, twin, third = bench(newsroom, *WRITERS[:3])
+    twin = replace(twin, family=first.family)
+    assert pick_writers(newsroom, [first, twin, third], 3) == [first, third]
+
+
+def test_a_year_of_editions_gives_even_turns_and_every_meeting(newsroom):
+    eight = newsroom.roster.editors[:8]
+    days = [frozenset(ids(eight[:3])), frozenset(ids([eight[0], *eight[3:5]]))]
+    for day in days:
+        add_published(newsroom, *sorted(day))
+    for _ in range(40):
+        picked = ids(pick_writers(newsroom, eight, 3))
+        assert not days[-1] & set(picked)
+        add_published(newsroom, *picked)
+        days.append(frozenset(picked))
+    turns = Counter(id for day in days[2:] for id in day)
+    assert len(turns) == 8 and max(turns.values()) - min(turns.values()) <= 3, turns
+    for id in ids(eight):
+        at = [number for number, day in enumerate(days) if id in day]
+        assert max(later - earlier for earlier, later in pairwise(at)) <= 5, (id, at)
+    met = Counter(frozenset(pair) for day in days[2:] for pair in combinations(sorted(day), 2))
+    assert len(met) == 28 and max(met.values()) - min(met.values()) <= 3, met
 
 
 def test_prompts_are_offered_longest_rested_first(newsroom):
@@ -364,7 +428,7 @@ def test_attempt_row_is_written_before_the_call(newsroom, g, tmp_path):
 
 def test_no_call_is_made_inside_a_transaction(newsroom, g):
     on_duty(g, CHIEF, WRITERS[0])
-    chooses(g, CHIEF, [WRITERS[0], CHIEF])
+    suggests(g, CHIEF, "One?")
     answers(g, WRITERS[0])
     inside = []
     for id in (CHIEF, WRITERS[0]):
@@ -510,16 +574,6 @@ def test_unreachable_answer_call_is_not_counted(newsroom, g):
     assert [row["outcome"] for row in attempts(newsroom)] == ["unreachable"]
 
 
-def test_gateway_closing_before_the_chief_answers_starts_nothing(newsroom, g):
-    on_duty(g, CHIEF, *WRITERS[:2])
-    g.disconnect(CHIEF)
-    assert start_edition(newsroom) is None
-    assert rows(newsroom, "SELECT * FROM edition") == []
-    assert note_kinds(newsroom) == ["gateway_closed"]
-    attempt = one(newsroom, "SELECT * FROM attempt")
-    assert (attempt["outcome"], attempt["edition_id"]) == ("unreachable", None)
-
-
 def test_editor_removed_from_the_roster_is_cancelled(newsroom, g):
     first, _ = started(newsroom, g)
     remaining = tuple(editor for editor in newsroom.roster.editors if editor.id != WRITERS[0])
@@ -532,7 +586,7 @@ def test_editor_removed_from_the_roster_is_cancelled(newsroom, g):
 
 def test_surrogate_in_an_answer_is_stored(newsroom, g):
     on_duty(g, CHIEF, WRITERS[0])
-    chooses(g, CHIEF, [WRITERS[0], CHIEF], suggest=["Why \ud800?"])
+    suggests(g, CHIEF, "Why \ud800?", text=f"\ud800 {GOOD}")
     answers(g, WRITERS[0], f"\ud800 {GOOD}")
     start_edition(newsroom)
     assert one(newsroom, "SELECT text FROM suggestion")["text"] == "Why ??"
@@ -710,15 +764,8 @@ def one_entry(newsroom, g):
 def test_full_edition_in_one_firing(newsroom, g):
     four = (CHIEF, *WRITERS[:3])
     on_duty(g, *four)
-    all_answer(g, *four)
-    chooses(g, CHIEF, four)
-
-    def behave(request):
-        # The chief is also one of the four writers: what it says depends on what it is asked.
-        if json.loads(request.content)["messages"][0]["content"] == ANSWER_INSTRUCTIONS:
-            answers(g, CHIEF)
-
-    g.on_request(CHIEF, behave)
+    all_answer(g, *WRITERS[:3])
+    suggests(g, CHIEF, "One?")
     result = run_once(newsroom)
     edition = one(newsroom, "SELECT * FROM edition")
     assert result == {"edition": edition["id"], "matchup": "published", "calls": 5, "note": None, "interview": None}
@@ -1054,7 +1101,7 @@ def test_deadline_passing_while_the_model_list_is_read_still_settles(newsroom, g
 
 def test_a_kill_at_any_commit_is_recovered(newsroom, g, monkeypatch, tmp_path):
     on_duty(g, CHIEF, *WRITERS)
-    chooses(g, CHIEF, WRITERS[:4])
+    suggests(g, CHIEF, "One?")
     all_answer(g, *WRITERS)
     commits = 0
     target = None  # (number of the commit, "before" or "after")
@@ -1096,8 +1143,8 @@ def test_a_kill_at_any_commit_is_recovered(newsroom, g, monkeypatch, tmp_path):
         return first
 
     total = fire_twice("clean")
-    # The chief's two, the closing of interrupted calls, the waiting slots, two a writer, the settling.
-    assert total == 13
+    # The edition, the chief's two, the closing of interrupted calls, the waiting slots, two a writer, the settling.
+    assert total == 14
     for number in range(1, total + 1):
         for when in ("before", "after"):
             target = (number, when)
@@ -1200,7 +1247,7 @@ def test_each_invariant_fails_for_a_row_that_breaks_it(tmp_path, problem, statem
 
 def test_closed_gateway_stops_the_loop_without_spending_the_cap(newsroom, g):
     on_duty(g, CHIEF, *WRITERS[:2])
-    chooses(g, CHIEF, WRITERS[:2])
+    suggests(g, CHIEF)
     g.disconnect(WRITERS[0])
     result = run_once(newsroom)
     assert (result["matchup"], result["calls"]) == ("open", 1)

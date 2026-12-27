@@ -121,7 +121,8 @@ Three shapes were considered, and reviewed by an independent peer before the own
 
 ## 5. What the owner decided
 
-- The orchestrator is a **model** acting as editor-in-chief. Plain code does the scheduling,
+- The orchestrator is a **model** acting as editor-in-chief (since 2026-12-27 it only suggests
+  prompts for the daily matchup: 6.5). Plain code does the scheduling,
   the model calls, standby substitution, and recording who really wrote each piece.
 - Editors come from a **roster the owner controls, one model per family**. The first roster:
   `glm-5.3`, `deepseek-v4.1-flash-1017`, `gpt-oss-120b`, `minimax-m3.1-flash`,
@@ -187,9 +188,10 @@ raised once real throughput is known.
 3. **See who is on duty.** Plain code asks the gateway for the model list. A roster member is
    on duty when its entry has `execution_status` equal to `ready`. The list is asked for again
    before each standby choice, because it changes within minutes.
-4. **Ask the editor-in-chief.** The orchestrator model receives a numbered list of candidate
-   stories, the prompt that plain code took (6.5), and the names of the editors on duty.
-   It returns its choices as numbers and names taken from those lists: which stories to cover,
+4. **Ask the editor-in-chief.** For the matchup on a prompt, plain code takes both the prompt and
+   its writers (6.5), and the edition starts before the orchestrator is asked for new prompts. What
+   follows is for stories, which are not built yet. The orchestrator model receives a numbered list
+   of candidate stories and the names of the editors on duty. It returns its choices as numbers and names taken from those lists: which stories to cover,
    which one is the head-to-head, and which editor gets which assignment.
    Plain code validates the answer against the lists it supplied. Anything not on a list is
    ignored. The orchestrator therefore cannot invent a model, a story, a prompt or a URL.
@@ -210,7 +212,8 @@ raised once real throughput is known.
    edition's deadline (default: three hours after the edition started), a standby is
    commissioned at once instead. **[call]** A standby takes the assignment as follows: any roster member
    on duty that is not already in the same matchup and is not of the same family as another
-   entry in it. The run survives being killed: started again, it picks up the recorded
+   entry in it, longest-rested first, those whose last answer failed at the end. The run survives
+   being killed: started again, it picks up the recorded
    assignments rather than beginning over. A run that finds an edition past its deadline closes
    that edition first (step 7) and only then starts a new one.
 7. **Publish.** A single-author article becomes visible as soon as it passes its checks. A
@@ -221,7 +224,8 @@ raised once real throughput is known.
    otherwise its prompt or story goes back in the queue. Whatever is ready at the deadline is
    published; the rest is recorded as missed.
 
-**If the orchestrator is unavailable or returns nothing usable**, plain code takes over for that
+**If the orchestrator is unavailable or returns nothing usable**, the matchup on a prompt loses only
+the suggestions. For stories, plain code takes over for that
 edition: the newest uncovered stories, the next prompt in the bank, editors in rotation. The
 edition still goes out. **[call]**
 
@@ -266,9 +270,18 @@ operator or for another program on the machine. It is not a public URL. **[call]
 
 - A prompt bank kept by the operator, seeded from the README's examples that can be answered in
   text.
-- Plain code takes the prompt that has rested longest; the orchestrator picks only the editors
-  (**[owner, 2026-12-27]**; before, it picked the prompt too, and `change-one-thing` came back after
-  two days while four prompts had never run). It may also suggest new prompts;
+- Plain code takes the prompt that has rested longest (**[owner, 2026-12-27]**; before, the
+  orchestrator picked it, and `change-one-thing` came back after two days while four prompts had
+  never run).
+- Plain code picks the writers too (**[owner, 2026-12-27]**; before, the orchestrator did, and
+  picked `gpt-oss-120b` for each of the first three editions). The longest-rested writer comes first;
+  each other place goes to the one that has met those already picked least often in published
+  matchups, the longest-rested among equals. The writers of the last edition sit out while enough
+  others are on duty. Being asked is a turn, as a standby too and whatever came of it; otherwise a
+  writer that always fails would be picked every day. For eight writers and three places a simulated
+  year gave each a turn every two to four editions, and all 28 pairs met within about three weeks;
+  by rest alone only 17 pairs ever met, and votes compare only models that share a matchup.
+- The orchestrator is shown the bank and only suggests new prompts (**[owner, 2026-12-27]**);
   suggestions are stored for the operator to approve into the bank and are never run or shown
   unapproved. The newsroom never writes to the operator's files.
 - **[owner, 2026-12-24]** "Unused" is read as an order, not a set: every prompt is always in

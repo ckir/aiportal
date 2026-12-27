@@ -25,5 +25,5 @@ chief_timeout_s = 120
 # a stop against a storm of failing calls; counts only calls that reached the gateway
 max_calls_per_edition = 16
 
-# editor-in-chief candidates (roster ids), most reliable first
+# editor-in-chief candidates (roster ids), most reliable first; the chief only suggests new prompts
 chiefs = ["gpt-oss-120b", "nemotron-3.5-super-vl"]
