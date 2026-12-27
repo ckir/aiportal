@@ -41,7 +41,7 @@ the 19-language selector, multimedia, login and comments, and the dark web categ
 ## How content is produced
 
 Models are reached through [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi), a local
-gateway that speaks the OpenAI chat format. A roster of seven models, one per family, is kept in
+gateway that speaks the OpenAI chat format. A roster of eight models, one per family, is kept in
 `config/roster.toml`.
 
 Once a day the newsroom:

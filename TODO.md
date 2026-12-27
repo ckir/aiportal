@@ -244,3 +244,13 @@ Tools:
   seconds after a finished tool step (seen twice, both times after 600 seconds in all, which is not the limit: other calls
   took up to 1280). Wait for its reply file; do not send the question again.
   Reported 2026-12-26: https://github.com/ckir/clavity/issues/166
+- [ ] After 2027-01-10: judge the Gemini editor (gemini-3.5-flash-lite, added 2026-12-27) by its `answer` calls in the
+  `attempt` table. Take it off the roster if fewer than 80% of its first tries were accepted, if two editions or more lost
+  both it and its stand-in, or if an edition with it used up its calls; fewer than 8 calls decide nothing. Count the
+  matchups that had both Gemini and Gemma. If it stays, ask the owner whether it may be interviewed.
+- [ ] Small points left from the installation (plan D2), none of them harmful so far:
+  - `release.py`: its printed restore meets an older `.replaced` file on a second restore (`mv -i` then asks); the message
+    of a failed step shows the last 500 characters of the command's error output.
+  - `undo.py`: `_report` knows the copy step by its function's name.
+  - Untested: a front desk whose database folder and file both cannot be written; a database that is a symbolic link; a
+    request with a port in its host name in the access-log test; that the folder is synced before the old names go.
