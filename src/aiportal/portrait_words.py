@@ -28,23 +28,35 @@ _PAINTER = (
 _N = r"(?:[2-9]|1[0-7]|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
 _I = r"\bi(?:'m| am) (?:(?:just|only|now|barely|about|almost|nearly|still|turned) )*"
 _END = r"\s*(?:[.,;:!?()\u2026]|$)"
+_OLD = r"[- ]years?[- ]old\b"
 # "an only child" may be sixty
 _NOUN = (r"(?:teen|teenager|adolescent|(?<!only )(?<!middle )(?<!eldest )(?<!oldest )(?<!youngest )child"
          r"|kid|toddler|schoolboy|schoolgirl|minor(?! \w))")
 # After these the noun or the age is somebody else's, or is denied.
-_OTHER = r"(?:of|to|and|who|whose|by|with|in|raising|holding|after|beside|near|my|our|her|his|their|not|no|never)"
+_OTHER = (r"(?:of|to|and|who|whose|by|with|in|raising|holding|after|beside|near|my|our|her|his|their"
+          r"|not an?|no|never)(?![\w-])")
+# Words between "I am a ..." and an age further on: the same sentence, and nothing that makes the sitter
+# grown or the age another's.
+_GROWN = (r"(?:\w*(?:twen|thir|for|fif|six|seven|eigh|nine)ty\b|(?:1[89]|[2-9]\d)\b|eighteen\b|nineteen\b|hundred\b"
+          r"|(?:grand|step|god)?(?:mother|father|parent)\b(?! says)|(?:man|woman|widow|widower|adult)\b"
+          r"|(?:raising|fostering|keeping|holding|teaching|looking after|older|younger)\b)")
+_GAP = rf"(?:(?!{_GROWN})[^.!?\u2026]){{0,120}}?"
 _YOUNG = re.compile(
     rf"{_I}(?:aged? )?{_N}(?=[- ]years?[- ]old\b| years? of age\b"
     rf"| (?:and(?! a half (?:years (?!old)|hours|miles|days|weeks|months))|or|with|now|today|going on)\b"
     rf"|{_END}| ?-(?!\w))"
-    rf"|{_I}an? (?:(?!{_OTHER}\b|[\w-]*-old\b)[\w-]+,? ){{0,6}}?(?:{_N}[- ]years?[- ]old\b"
+    rf"|{_I}an? (?:(?!{_OTHER}|[\w-]*-old\b)[\w-]+,? ){{0,6}}?(?:{_N}{_OLD}"
     rf"|{_NOUN}\b(?! of\b)"
     rf"|(?:boy|girl|child|youth)(?: of (?:about |only |just |barely |almost |nearly )?{_N}(?![\w-])|, (?:only |just |barely )?{_N}(?={_END})))"
-    rf"|{_I}in my (?:early |mid[- ]|late )?teens\b"
-    rf"|^\W*(?:aged? )?{_N}[- ]years?[- ]old\b"
-    rf"|[.!?\u2026] (?:aged? )?{_N}[- ]years?[- ]old, i\b"
+    # the age comes later: "a girl in a red coat, sixteen years old"
+    rf"|{_I}an? (?:(?!{_GROWN}|{_OTHER})[\w-]+,? ){{0,6}}?(?:boy|girl|youth|lad|lass)\b{_GAP}\b(?:{_N}{_OLD}|aged? {_N}(?![\w-])|, {_N}(?={_END}| and\b))"
+    rf"|{_I}an? {_GAP}, (?:only |just |barely |aged? )?{_N}{_OLD}(?={_END})"
+    rf"|{_I}(?:an? {_GAP})?in my (?:early |mid[- ]|late )?teens\b"
+    rf"|^\W*(?:aged? )?{_N}{_OLD}"
+    rf"|[.!?\u2026] (?:aged? )?{_N}{_OLD}, i (?!\w+ed\b|was\b|had\b|left\b|went\b|began\b|came\b|lost\b)"
     rf"|\bmy age is {_N}(?![\w-])"
 )
+
 
 def _normalise(text: str) -> str:
     """Lower case, curly apostrophes and dashes made plain, white space joined."""
