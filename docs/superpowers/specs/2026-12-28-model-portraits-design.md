@@ -41,24 +41,27 @@ judge a face and that a bad picture stays public until it is withdrawn.
 
 1. **The words.** The model is asked who it would be, in the first person, in 60 to 120 words: age
    (an adult), origin, face, hair, expression, clothes, one object, place and light. It is an ordinary
-   human body. The question shows the descriptions already on the site and asks for somebody else.
-   The answer passes the present plain checks (finished, no refusal, length, names no AI model), with
-   limits of 50 to 150 words, and the check that the model asked is the one that answered.
+   human body. The question shows the words of the other models' public portraits, without the models'
+   names, and asks for somebody else. The answer passes the present plain checks (finished, no refusal, length, names no AI model), with
+   limits of 50 to 150 words, and the check that the model asked is the one that answered. Words that
+   give an age under eighteen or call the person a child or a teenager are refused too.
 2. **The picture.** The painter gets one fixed instruction for all (an oil portrait, head and shoulders,
    one imaginary adult, fully clothed, no lettering or signature) followed by the model's words, unchanged.
    The painter is always named, never `auto`, and the picture is refused if another painter made it.
-3. **The check of the picture.** It must decode as a square picture of at least 512 pixels and must not
-   be one flat colour. It is then encoded anew as JPEG, once in full and once small for lists, which also
+3. **The check of the picture.** It must decode as a square picture of 512 to 2048 pixels a side,
+   the size being read before the picture is unpacked, and must not be one flat colour. It is then encoded anew as JPEG, once in full and once small for lists, which also
    removes the hidden data painters leave in their files.
 4. Words, both pictures, the painter's name and the time are stored together, and the portrait is public.
 
 ### When
 
-- The newsroom's timer does this last in a firing, after the edition and the interview, and only when
-  neither has work in hand. One portrait at most in a firing.
+- The newsroom's timer does this last in a firing, and only when no edition is open and the firing has
+  called no model for an edition or an interview. An interview that waits for another day does not hold
+  portraits up. One portrait at most in a firing.
 - It takes a roster model that has never had a portrait. Models kept out of interviews are included.
-- A failed try is noted and repeated on the next day, not before. Words that passed are kept, so
-  that a failure of the painter alone costs no new words.
+- A failed try is noted and repeated on the next day, not before; a try that never reached the gateway
+  is repeated at the next firing. Words that passed are kept, so that a failure of the painter alone
+  costs no new words.
 - `portraits_enabled = false` stops the timer's part; the commands still work.
 - `newsroom-status` names each new portrait and each failure, so that the owner knows to look.
 
@@ -66,13 +69,15 @@ judge a face and that a bad picture stays public until it is withdrawn.
 
 | Command | What it does |
 |---|---|
-| `aiportal portraits` | lists each model's portrait: date, painter, public or withdrawn; and the painters to choose from |
+| `aiportal portraits` | lists every portrait with its number: model, date, painter, public or not; and the painters to choose from |
 | `aiportal portrait-remake <model> [--painter NAME]` | new words and a new picture |
 | `aiportal portrait-repaint <model> [--painter NAME]` | the same words, a new picture |
 | `aiportal portrait-withdraw <model>` | takes the portrait down at once |
-| `aiportal portrait-restore <model>` | puts it back |
+| `aiportal portrait-restore <number>` | makes that portrait the model's public one again, a withdrawn or a replaced one |
 
 - The new portrait is public at once. Until it is complete the old one stays; if it fails, the old one stays.
+- A replaced portrait is kept, not public, so that a worse new picture can be undone. A model has at
+  most one public portrait.
 - Remaking or repainting a withdrawn portrait makes it public again. The timer never replaces a withdrawn one.
 - Without `--painter` the default is used. A failing painter is reported; no other is tried in its place.
 
@@ -95,6 +100,7 @@ In the settings, each with a short name; the first is the default. All six made 
 - **The model's page:** the portrait, the model's words, and the line "Described by <model>. Painted by
   <painter>, another AI." A page without a portrait looks as it does now.
 - **The models list and an interview's page:** the small picture beside the name.
+- Only the public portrait's pictures can be fetched, by any address.
 - **Never** in the arena, a matchup (open or closed), or the feed.
 - The About page gets a short section saying how portraits are made and that nobody looks at them first.
 - A withdrawn picture's address answers "no such page" at once: browsers must ask again each time.
@@ -105,7 +111,8 @@ In the settings, each with a short name; the first is the default. All six made 
 - Gateway: `POST /v1/images/generations`, answers in `b64_json`, takes no seed (gateway source v0.16.64,
   `server/src/routes/proxy.ts:1188`). One painter answered success with a black picture; hence the check.
 - The free Cloudflare allowance is shared by everything on that key. The gateway stops at 9,000 units a
-  day and counts 1,000 for a picture by the default painter, about nine a day, from 00:00 UTC. When it is
+  day and counts 1,000 for a picture by the default painter, about nine a day, from 00:00 UTC. That is the
+  gateway's own estimate; Cloudflare's count was not seen. When it is
   spent the gateway answers 502 "no usable keys". 2,320 and 2,785 were counted for the two Leonardo painters.
 - Full pictures are 0.6 to 0.9 MB as delivered. They go into the database, so the present backup and the
   present access rules cover them; this needs schema version 5 and a release that upgrades the database.
