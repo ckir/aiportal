@@ -1,5 +1,6 @@
 """The only code that talks to the gateway."""
 
+import base64
 import json
 import logging
 import re
@@ -74,6 +75,13 @@ class Attempt:
     @property
     def is_usable(self) -> bool:
         return self.outcome == "answered" and self.finish_reason == "stop" and bool((self.text or "").strip())
+
+
+@dataclass(frozen=True)
+class Painting:
+    attempt: Attempt
+    picture: bytes | None
+    painted_by: str | None  # the answer's own word, never the painter that was asked
 
 
 class GatewayUnreachable(Exception):
@@ -164,6 +172,29 @@ def _read_token_use(response: httpx.Response) -> dict[str, int | None]:
     }
 
 
+def _read_completion(response: httpx.Response) -> tuple[dict, None] | None:
+    """What a completion's body adds to the attempt; None if the body is not one."""
+    answer = _read_answer(response)
+    if answer is None:
+        return None
+    text, finish_reason = answer
+    return {"text": text, "finish_reason": finish_reason, **_read_token_use(response)}, None
+
+
+def _read_picture(response: httpx.Response) -> tuple[dict, tuple[bytes, str | None]] | None:
+    """The picture of a painter's body and who the body says painted it; None if it holds no picture."""
+    try:
+        body = response.json()
+        encoded = body["data"][0]["b64_json"]
+        # ValueError: what is not base64 is refused, not skipped over.
+        picture = base64.b64decode(encoded, validate=True) if isinstance(encoded, str) else b""
+    except (ValueError, RecursionError, LookupError, TypeError):
+        return None
+    if not picture:
+        return None
+    return {}, (picture, _text_or_none(body.get("model")))
+
+
 class GatewayClient:
     def __init__(
         self,
@@ -251,17 +282,37 @@ class GatewayClient:
         max_tokens: int,
         timeout_s: float,
     ) -> Attempt:
-        attempt = None
+        body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, "stream": False}
+        attempt, _ = self._call("/v1/chat/completions", body, _read_completion, purpose=purpose, timeout_s=timeout_s)
+        return attempt
+
+    def paint(self, painter_id: str, prompt: str, *, purpose: str, timeout_s: float) -> Painting:
+        body = {"model": painter_id, "prompt": prompt, "size": "1024x1024", "response_format": "b64_json"}
+        attempt, painted = self._call(
+            "/v1/images/generations", body, _read_picture, purpose=purpose, timeout_s=timeout_s
+        )
+        return Painting(attempt, *(painted or (None, None)))
+
+    def _call[T](
+        self,
+        path: str,
+        body: dict,
+        read: Callable[[httpx.Response], tuple[dict, T] | None],
+        *,
+        purpose: str,
+        timeout_s: float,
+    ) -> tuple[Attempt, T | None]:
+        """One logged request to a model. `read` takes a 200's body apart; None from it makes the call an error."""
+        attempt = extra = None
         try:
             # Opened before the request: an unwritable log must cost no call.
             with self._open_log() as log:
-                body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, "stream": False}
-                status_code = text = finish_reason = routed_via_raw = fallback_trail = retry_at = None
-                token_use: dict[str, int | None] = {}
+                status_code = routed_via_raw = fallback_trail = retry_at = None
+                answer: dict = {"text": None, "finish_reason": None}
                 started_at = self._clock()
                 start = _monotonic()
                 try:
-                    response = self._send("POST", "/v1/chat/completions", timeout_s=timeout_s, body=body)
+                    response = self._send("POST", path, timeout_s=timeout_s, body=body)
                 # A connect timeout never reached the gateway, so it goes before the other timeouts.
                 except (httpx.ConnectError, httpx.ConnectTimeout):
                     outcome = "unreachable"
@@ -277,24 +328,22 @@ class GatewayClient:
                     if status_code == 429:
                         outcome = "refused"
                         retry_at = self._retry_at(response)
-                    elif status_code == 200 and (answer := _read_answer(response)) is not None:
+                    elif status_code == 200 and (read_body := read(response)) is not None:
                         outcome = "answered"
-                        text, finish_reason = answer
-                        token_use = _read_token_use(response)
+                        answer_fields, extra = read_body
+                        answer.update(answer_fields)
                 attempt = Attempt(
-                    model_id=model_id,
+                    model_id=body["model"],
                     purpose=purpose,
                     outcome=outcome,
                     status_code=status_code,
-                    text=text,
-                    finish_reason=finish_reason,
                     routed_via=parse_routed_via(routed_via_raw),
                     routed_via_raw=routed_via_raw,
                     fallback_trail=fallback_trail,
                     retry_at=retry_at,
                     started_at=started_at,
                     duration_s=_monotonic() - start,
-                    **token_use,
+                    **answer,
                 )
                 if log is not None:
                     self._log(log, attempt)
@@ -303,7 +352,7 @@ class GatewayClient:
                 raise
             # The call is made and paid for: a log that fails now must not lose its answer.
             _LOGGER.warning("the call log could not be written: %s", error.strerror)
-        return attempt
+        return attempt, extra
 
     def _open_log(self):
         if self._call_log is None:

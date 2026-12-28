@@ -58,6 +58,26 @@ def test_the_stand_in_sends_nothing_the_real_gateway_did_not(g):
     assert {name.lower() for name in RECORDED["answer_headers"]} <= set(answered.headers)
 
 
+def test_the_client_reads_the_picture_the_real_gateway_sent():
+    def real(request):
+        return httpx.Response(200, json=RECORDED["picture"])
+
+    with GatewayClient("http://recorded", KEY, transport=httpx.MockTransport(real)) as client:
+        painting = client.paint("@cf/m/p", "w", purpose="t", timeout_s=5)
+
+    assert (painting.attempt.outcome, painting.picture, painting.painted_by) == ("answered", b"picture", "@cf/m/p")
+    assert painting.attempt.routed_via_raw is None
+
+
+def test_the_stand_in_sends_no_picture_the_real_gateway_did_not(g):
+    g.paint("@cf/m/p", b"picture")
+    with httpx.Client(transport=g.transport, base_url="http://standin") as http:
+        painted = http.post("/v1/images/generations", json={"model": "@cf/m/p"})
+
+    assert misfits(painted.json(), RECORDED["picture"]) == []
+    assert "X-Routed-Via" not in painted.headers
+
+
 def test_a_misfit_is_seen():
     assert misfits({"a": 1, "b": [{"c": "x"}]}, {"b": [{"c": 1}]}) == [
         "body.a: not recorded", "body.b[].c: str, recorded int"]

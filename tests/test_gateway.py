@@ -1,3 +1,4 @@
+import base64
 import errno
 import gzip
 import io
@@ -521,3 +522,65 @@ def test_a_retry_time_too_large_to_be_a_date(g, client, ms, after, expected):
     g.refuse("m", retry_at_ms=ms, retry_after_s=after)
     attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
     assert (attempt.outcome, attempt.retry_at) == ("refused", expected)
+
+
+def _paint(client):
+    return client.paint("@cf/x/p", "private-words-77", purpose="painting", timeout_s=5)
+
+
+def test_paint_asks_for_one_square_picture_and_returns_its_bytes(g, client):
+    g.paint("@cf/x/p", b"picture")
+    painting = client.paint("@cf/x/p", "private-words-77", purpose="painting", timeout_s=5)
+    assert (painting.picture, painting.painted_by, painting.attempt.outcome) == (b"picture", "@cf/x/p", "answered")
+    [request] = g.requests
+    assert request.url.path == "/v1/images/generations"
+    assert json.loads(request.content) == {"model": "@cf/x/p", "prompt": "private-words-77", "size": "1024x1024",
+                                           "response_format": "b64_json"}
+
+
+def test_paint_says_who_the_gateway_names(g, client):
+    g.paint("@cf/x/p", b"picture", model="sana")
+    assert client.paint("@cf/x/p", "w", purpose="painting", timeout_s=5).painted_by == "sana"
+
+
+@pytest.mark.parametrize("body", ["{}", "[]", "no json", '{"data": []}', '{"data": [{"b64_json": 5}]}',
+                                  '{"data": [{"b64_json": "%%%"}]}', '{"data": [{"b64_json": ""}]}'])
+def test_a_200_without_a_picture_is_an_error(body):
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=body))
+    with GatewayClient("http://standin", KEY, transport=transport) as client:
+        painting = _paint(client)
+    assert (painting.attempt.outcome, painting.attempt.status_code, painting.picture) == ("error", 200, None)
+
+
+def test_paint_tells_the_failures_apart(g, client):
+    g.refuse("@cf/x/p", retry_after_s=600)
+    refused = _paint(client)
+    assert (refused.attempt.outcome, refused.attempt.retry_at) == ("refused", NOW + timedelta(seconds=600))
+    g.server_error("@cf/x/p")
+    failed = _paint(client)
+    assert (failed.attempt.outcome, failed.attempt.status_code) == ("error", 500)
+    g.hang("@cf/x/p")
+    hung = _paint(client)
+    assert hung.attempt.outcome == "timeout"
+    g.disconnect("@cf/x/p")
+    unreached = _paint(client)
+    assert unreached.attempt.outcome == "unreachable"
+    assert [painting.picture for painting in (refused, failed, hung, unreached)] == [None] * 4
+
+
+def test_a_picture_over_the_body_limit_is_an_error(g, client, monkeypatch):
+    monkeypatch.setattr(gateway, "_MAX_BODY_BYTES", 100)
+    g.paint("@cf/x/p", b"x" * 200)
+    painting = _paint(client)
+    assert (painting.attempt.outcome, painting.picture) == ("error", None)
+
+
+def test_the_call_log_of_a_picture_holds_neither_prompt_nor_picture(g, client, tmp_path):
+    picture = b"private-picture-5c1a"
+    g.paint("@cf/x/p", picture)
+    assert _paint(client).picture == picture
+    log = (tmp_path / "logs" / "calls.jsonl").read_text(encoding="utf-8")
+    [line] = [json.loads(line) for line in log.splitlines()]
+    assert (line["purpose"], line["model_id"]) == ("painting", "@cf/x/p")
+    for secret in ("private-words-77", base64.b64encode(picture).decode(), KEY):
+        assert secret not in log

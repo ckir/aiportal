@@ -1,5 +1,6 @@
 """A stand-in for the gateway that reproduces its measured wire shapes."""
 
+import base64
 import json
 from collections.abc import Callable
 
@@ -42,7 +43,7 @@ class StandInGateway:
             raise httpx.ConnectError("stand-in is down", request=request)
         if request.method == "GET" and request.url.path == "/v1/models":
             return self._models(request)
-        if request.method == "POST" and request.url.path == "/v1/chat/completions":
+        if request.method == "POST" and request.url.path in ("/v1/chat/completions", "/v1/images/generations"):
             model_id = json.loads(request.content)["model"]
             if model_id in self._arrivals:
                 self._arrivals[model_id](request)
@@ -76,6 +77,19 @@ class StandInGateway:
         if fallback_trail is not None:
             headers["X-Fallback-Trail"] = fallback_trail
         self._behaviours[model_id] = _completion(text, finish_reason, headers, usage=usage, reasoning=reasoning)
+
+    def paint(self, painter_id: str, picture: bytes, *, model: str | None = None) -> None:
+        """The painter answers with `picture`, and names itself unless `model` says otherwise."""
+        body = {
+            "created": 1,
+            "data": [{"b64_json": base64.b64encode(picture).decode("ascii")}],
+            "model": painter_id if model is None else model,
+            "provider": "cloudflare",
+        }
+        headers = {"Content-Type": "application/json"}
+        raw = json.dumps(body).encode()
+        # An iterator, so the body is streamed as a real one is: the client's limit on its size applies.
+        self._behaviours[painter_id] = lambda request: httpx.Response(200, headers=headers, content=iter([raw]))
 
     def refuse(
         self,
@@ -114,11 +128,11 @@ class StandInGateway:
         self._behaviours[model_id] = lambda request: httpx.Response(500, text="internal error")
 
     def on_request(self, model_id: str, callback: Callable[[httpx.Request], object]) -> None:
-        """Run `callback` when a completion request for the model arrives, before it is answered."""
+        """Run `callback` when a completion or picture request for the model arrives, before it is answered."""
         self._arrivals[model_id] = callback
 
     def disconnect(self, model_id: str) -> None:
-        """Completions for the model fail to connect, as after `down`; the model list still answers."""
+        """Calls of the model fail to connect, as after `down`; the model list still answers."""
         self._behaviours[model_id] = self._refuse_connection
 
     def down(self) -> None:
