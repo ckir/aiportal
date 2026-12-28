@@ -7,6 +7,8 @@ from aiportal.db import from_db, to_db, transaction
 
 T0 = datetime(2026, 12, 25, 6, 0, tzinfo=UTC)
 QUESTIONS = (("q01", "First question?", "Πρώτη ερώτηση;"), ("q02", "Second question?", "Δεύτερη ερώτηση;"))
+# Not real pictures: the front desk only hands the bytes on. Different, so that a swap of the two shows.
+FULL_PICTURE, SMALL_PICTURE = b"the full picture", b"the small picture"
 
 
 def add_matchup(db, *, editors: Sequence[str] = ("alpha-1", "beta-2", "gamma-3"), published_at: datetime = T0,
@@ -131,3 +133,18 @@ def add_interview(db, *, editor_id: str = "alpha-1", display_name: str = "Alpha 
                 (interview_id, position, question_id, question, question_el, text, at),
             )
     return interview_id
+
+
+def add_portrait(db, *, editor_id: str = "alpha-1", display_name: str = "Alpha One", maker: str = "A maker",
+                 words: str = "I am sixty.", painter: str = "flux-2-klein-9b", state: str = "public") -> int:
+    """One portrait; returns its id. Family is the display name's first word.
+    State "words": not yet painted, so `painter` and both pictures are left empty."""
+    at = to_db(T0)
+    painted = (None,) * 4 if state == "words" else (painter, FULL_PICTURE, SMALL_PICTURE, at)
+    with transaction(db):
+        return db.execute(
+            "INSERT INTO portrait (editor_id, display_name, maker, family, state, words, routed_via, words_at,"
+            " painter, picture, small, painted_at, made_by, changed_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'host/up', ?, ?, ?, ?, ?, 'timer', ?)",
+            (editor_id, display_name, maker, display_name.split()[0], state, words, at, *painted, at),
+        ).lastrowid

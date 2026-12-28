@@ -3,7 +3,7 @@
 {% block content %}
   {% set date = view.line.published_at.date().isoformat() %}
   <p class="label">Interview</p>
-  <h1><a href="{{ url_for('profile', editor_id=view.line.editor_id) }}">{{ view.line.display_name }}</a></h1>
+  <h1>{% if portrait %}<img class="thumb" src="{{ url_for('portrait', portrait_id=portrait.id, small=True) }}" alt="{{ view.line.display_name }} as a human, painted by {{ portrait.painter }}" width="192" height="192"> {% endif %}<a href="{{ url_for('profile', editor_id=view.line.editor_id) }}">{{ view.line.display_name }}</a></h1>
   <p class="meta">Made by {{ view.line.maker }} · {{ view.line.group_title }} · <time datetime="{{ date }}">{{ date }}</time></p>
   <p class="greek" lang="el">{{ view.line.group_title_el }}</p>
   {% for answer in view.answers %}

@@ -121,3 +121,8 @@ dd { margin: 0; }
 .piece { margin: 1rem 0; }
 
 .greek { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.85rem; }
+
+.portrait { max-width: 24rem; margin: 1rem 0; }
+.portrait img { display: block; width: 100%; height: auto; }
+.portrait p { white-space: pre-line; }
+.thumb { width: 3rem; height: 3rem; vertical-align: middle; }

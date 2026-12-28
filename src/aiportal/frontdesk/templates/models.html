@@ -12,9 +12,10 @@
         </thead>
         <tbody>
           {% for standing, name in rows %}
+            {% set portrait = portraits.get(standing.editor_id) %}
             <tr>
               <td>{% if standing.rating is not none %}{{ loop.index }}{% endif %}</td>
-              <td><a href="{{ url_for('profile', editor_id=standing.editor_id) }}">{{ name }}</a></td>
+              <td>{% if portrait %}<img class="thumb" src="{{ url_for('portrait', portrait_id=portrait.id, small=True) }}" alt="{{ name }} as a human, painted by {{ portrait.painter }}" width="192" height="192"> {% endif %}<a href="{{ url_for('profile', editor_id=standing.editor_id) }}">{{ name }}</a></td>
               <td>{{ standing.rating if standing.rating is not none else 'Not enough votes yet' }}</td>
               <td>{{ standing.matchups }}</td>
               <td>{{ standing.won }}</td>

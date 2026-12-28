@@ -38,6 +38,7 @@ from aiportal.frontdesk.interview_store import (
     load_interview,
     stored_names,
 )
+from aiportal.frontdesk.portrait_store import picture, public_portraits
 from aiportal.frontdesk.rating import Standing, standings
 from aiportal.frontdesk.server import printable
 from aiportal.frontdesk.store import (
@@ -172,10 +173,16 @@ def _in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], N
     return [entries[entry_id] for entry_id in order]
 
 
+def _names(db: sqlite3.Connection) -> dict[str, str]:
+    """The stored names, for models that have left the roster: an interview's goes before a portrait's."""
+    return {editor_id: portrait.display_name for editor_id, portrait in public_portraits(db).items()} | stored_names(db)
+
+
 def _has_profile(db: sqlite3.Connection, editor_id: str, now: datetime, roster: Roster) -> bool:
     """Whether the model's profile answers: the one rule for the page itself and for a link to it."""
     return (roster.get(editor_id) is not None  # first: a roster model needs no read
-            or bool(closed_entries_of(db, editor_id, now)) or bool(interviews_of(db, editor_id)))
+            or bool(closed_entries_of(db, editor_id, now)) or bool(interviews_of(db, editor_id))
+            or editor_id in public_portraits(db))
 
 
 def _columns(db: sqlite3.Connection, view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster,
@@ -363,7 +370,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         closed = [view for view in views if _visible(view, now)[1]]
         closed.sort(key=lambda view: view.voting_closes_at, reverse=True)
         latest = next(iter(list_interviews(database(), 1)), None)
-        stored = stored_names(database())
+        stored = _names(database())
         return _page(
             "home.html",
             published=bool(views) or latest is not None,
@@ -385,9 +392,9 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def models():
         now = clock()
         table = _standings(list_matchups(database()), now, config)
-        stored = stored_names(database())
+        stored = _names(database())
         rows = [(standing, display_name(roster, standing.editor_id, stored)) for standing in table]
-        return _page("models.html", rows=rows)
+        return _page("models.html", rows=rows, portraits=public_portraits(database()))
 
     @app.get("/models/<editor_id>")
     def profile(editor_id: str):
@@ -398,14 +405,16 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         editor = roster.get(editor_id)
         lines = interviews_of(database(), editor_id)
         newest = lines[0] if lines else None
+        portrait = public_portraits(database()).get(editor_id)
         standing = next(
             (standing for standing in _standings(views, now, config) if standing.editor_id == editor_id),
             Standing(editor_id, None, 0, 0, 0, 0),
         )
         return _page(
             "model.html",
-            name=display_name(roster, editor_id, stored_names(database())),
-            editor=editor or newest,  # both carry a maker and a family
+            name=display_name(roster, editor_id, _names(database())),
+            editor=editor or newest or portrait,  # all three carry a maker and a family
+            portrait=portrait,
             interviews=lines,
             standing=standing,
             reliability=attempts_by_editor(database(), now).get(editor_id),
@@ -427,7 +436,16 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         view = load_interview(database(), interview_id)
         if view is None:
             abort(404)
-        return _page("interview.html", view=view)
+        return _page("interview.html", view=view, portrait=public_portraits(database()).get(view.line.editor_id))
+
+    @app.get("/portraits/<int:portrait_id>", defaults={"small": False})
+    @app.get("/portraits/<int:portrait_id>/small", defaults={"small": True})
+    def portrait(portrait_id: int, small: bool):
+        data = None if portrait_id > _LARGEST_ID else picture(database(), portrait_id, small=small)
+        if data is None:
+            abort(404)
+        # Never kept: a withdrawn portrait must be gone at the next request.
+        return data, {"Content-Type": "image/jpeg", "Cache-Control": "no-store"}
 
     @app.get("/questions/<question_id>")
     def question(question_id: str):
@@ -446,7 +464,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def rss():
         now = clock()
         document = feed.build(list_matchups(database()), config=config, roster=roster, now=now,
-                              stored=stored_names(database()),
+                              stored=_names(database()),
                               interviews=list_interviews(database(), feed.INTERVIEWS))
         headers = {"Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "no-store"}
         return document, headers
@@ -472,7 +490,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             "matchup.html",
             view=view,
             date=view.published_at.date().isoformat(),
-            columns=_columns(database(), view, entries, now, roster, stored_names(database())),
+            columns=_columns(database(), view, entries, now, roster, _names(database())),
             token=token,
             time_left=_time_left(view, now) if open_to_reader else None,
             unavailable=_UNAVAILABLE if open_to_reader and token is None else None,
