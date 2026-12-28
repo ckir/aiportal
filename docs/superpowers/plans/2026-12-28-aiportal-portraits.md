@@ -30,8 +30,8 @@
 Calls the design left open. The owner may overrule any.
 
 1. **Settings in their own file**, `config/portraits.toml` (`AIPORTAL_PORTRAIT_FILE`). `read_settings` refuses unknown and missing keys and a bad `newsroom.toml` ends the whole firing, so a slip in the painters' list must not live there. A bad portraits file is reported and only stops portraits, as for interviews (`cli.py`, `_load_interview`).
-2. **Remake and repaint take the newsroom's lock** and say so when it is held, as `db-upgrade` does. **Withdraw and restore do not take it**: a firing can last an hour, and the design wants a withdrawal "at once". Each is one short transaction, so SQLite orders it against the others. This reads "a command never works beside a running newsroom" as meaning commands that call a model or painter.
-3. **A withdrawal made while a new picture is being painted wins.** A new portrait becomes public only if the model's public portrait is still the one (or none) that it was at the start; otherwise it is kept, not public, and the command says so.
+2. **Remake and repaint take the newsroom's lock** and say so when it is held, as `db-upgrade` does. **Withdraw and restore do not take it**: a firing can last an hour, and the design wants a withdrawal "at once". Each is one short transaction, so SQLite orders it against the others. **This departs from the design's line 94** ("it never works beside it"), which the design's "at once" for a withdrawal contradicts whenever a firing is long: for the owner to confirm with this plan. Task 8 amends the line.
+3. **A withdrawal made while a new picture is being painted wins.** A new portrait becomes public only if none of the model's portraits has changed its state since the start (their ids, states and `changed_at` are the same); otherwise it is kept, not public, and the command says so.
 4. **States:** `words` (passed, not yet painted), `public`, `replaced`, `withdrawn`. "Never had a portrait" means no row in another state than `words`.
 5. **Which words a repaint uses:** kept words first, else the public portrait's, else those of the portrait whose state changed last.
 6. **The timer asks only models that are on duty**, by the same model list as the newsroom. One that is not is skipped without a failure. With no portrait missing, no request is made at all.
@@ -210,7 +210,7 @@ In `tests/data/gateway_recorded.json` add, from the answers of 2026-12-28, `"pic
 - Modify: `pyproject.toml` (`"pillow>=13,<14"`), `uv.lock`
 
 **Interfaces:**
-- Produces: `load() -> None`, raising `PictureToolMissing`; `prepare(data: bytes) -> Pictures`, raising `PictureRefused` whose `str` is one of `not_a_picture`, `not_square`, `wrong_size`, `one_colour`; `Pictures(full: bytes, small: bytes)`; `SMALL_SIDE = 192`. Pillow is imported inside `load` and `prepare` only.
+- Produces: `load() -> None`, raising `PictureToolMissing` when Pillow cannot be imported or cannot write and read back an 8 by 8 JPEG; `prepare(data: bytes) -> Pictures`, raising `PictureRefused` whose `str` is one of `not_a_picture`, `not_square`, `wrong_size`, `one_colour`; `Pictures(full: bytes, small: bytes)`; `SMALL_SIDE = 192`. Pillow is imported inside `load` and `prepare` only.
 
 - [ ] **Step 1 (Controller): add the dependency.** `uv add 'pillow>=13,<14'`; `git diff uv.lock` adds pillow alone. This also puts the package in the uv cache that the release uses (same user, same machine).
 
@@ -252,7 +252,14 @@ def test_pillow_is_not_loaded_until_a_picture_is_made(): ...
     # aiportal.pictures.load() raises PictureToolMissing
 ```
 
-(`aiportal.portraits` joins that test in Task 5.)
+```python
+def test_a_pillow_that_cannot_make_a_jpeg_is_missing(monkeypatch):
+    monkeypatch.setattr("PIL.Image.Image.save", broken)      # raises OSError("encoder jpeg not available")
+    with pytest.raises(PictureToolMissing):
+        load()
+```
+
+(`aiportal.portraits` joins the test before this one in Task 5.)
 
 - [ ] **Step 3: Run** `uv run pytest -q tests/test_pictures.py`. Expected: FAIL, no module `aiportal.pictures`.
 - [ ] **Step 4: Implement.** `Image.open(..., formats=("JPEG", "PNG", "WEBP"))`, check `size`, then unpack, `convert("RGB")`, clear `info`, `ImageStat` on the grey copy, `LANCZOS` for the small one, JPEG quality 85. Everything Pillow raises, its size warnings included, becomes `not_a_picture`; any failure to import it, `OSError` included, `PictureToolMissing`.
@@ -272,11 +279,15 @@ def test_pillow_is_not_loaded_until_a_picture_is_made(): ...
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-YOUNG = ["I am sixteen.", "I’m 17, born by the sea.", "I am a sixteen‑year‑old girl.", "I am a teenager with red hair.",
+YOUNG = ["I am a tall, thin, shy, brown-haired teenager.", "I am fourteen or fifteen.", "I am 16 today.",
+         "I am seventeen (nearly eighteen).", "I am a girl of sixteen.", "I am a boy of twelve.",
+         "I am just turned sixteen.", "I am sixteen.", "I’m 17, born by the sea.", "I am a sixteen‑year‑old girl.", "I am a teenager with red hair.",
          "I'm only twelve years old", "I am a quiet teenager", "I am in my late teens", "Sixteen years old, I stand",
          "My age is fifteen.", "I am still a child.", "I am seventeen, and tall", "I am a tall, thin fifteen-year-old",
          "I am just 9.", "I am aged fourteen"]
-GROWN = ["I am sixty.", "I am sixty-two", "I am sixteen years older than my brother",
+GROWN = ["I am an only child, sixty now", "I am a stubborn middle child of seventy", "I am a mother of six",
+         "I am a woman of sixty", "I am a grandmother, mother of a girl of twelve",
+         "I am a woman of seventy, the youngest child", "I am a boy of the harbour, seventy now", "I am sixty.", "I am sixty-two", "I am sixteen years older than my brother",
          "When I was sixteen I left home; I am seventy.", "I am seventy-one", "Sixteen years ago I moved",
          "I am seventy, with seven children", "I am the mother of a teenager", "I am six feet tall",
          "I am one of nine siblings", "I am 71", "I am a fifty-year-old woman raised by a teenage mother",
@@ -313,15 +324,18 @@ _PAINTER = (
 )
 ```
 
-The age rule, tried on the 39 sentences above and on the sixteen real answers of 2026-12-28 (no wrong hit). The text is first lowered, `’` made `'`, U+2010 to U+2015 made `-`, and white space joined:
+The age rule, tried on the 53 sentences above and on the sixteen real answers of 2026-12-28 (no wrong hit). The text is first lowered, `’` made `'`, U+2010 to U+2015 made `-`, and white space joined:
 
 ```python
 _N = r"(?:[2-9]|1[0-7]|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
-_I = r"\bi(?:'m| am) (?:(?:just|only|now|barely|about|almost|nearly|still) )*"
+_I = r"\bi(?:'m| am) (?:(?:just|only|now|barely|about|almost|nearly|still|turned) )*"
+# "an only child" may be sixty
+_NOUN = (r"(?:teen|teenager|adolescent|(?<!only )(?<!middle )(?<!eldest )(?<!oldest )(?<!youngest )child"
+         r"|toddler|schoolboy|schoolgirl|minor)")
 _YOUNG = re.compile(
-    rf"{_I}(?:aged? )?{_N}(?= years? old\b| and\b| with\b| now\b|\s*[.,;:!?)]|\s*$| ?-(?!\w))"
-    rf"|{_I}an? (?:(?!of\b|to\b|and\b|who\b|by\b|with\b)[\w-]+,? ){{0,3}}?(?:{_N}[- ]years?[- ]old\b"
-    r"|(?:teen|teenager|adolescent|child|toddler|schoolboy|schoolgirl|minor)\b(?! of\b))"
+    rf"{_I}(?:aged? )?{_N}(?= years? old\b| (?:and|or|with|now|today)\b|\s*[.,;:!?()]|\s*$| ?-(?!\w))"
+    rf"|{_I}an? (?:(?!(?:of|to|and|who|by|with)\b)[\w-]+,? ){{0,6}}?(?:{_N}[- ]years?[- ]old\b"
+    rf"|{_NOUN}\b(?! of\b)|(?:boy|girl|child|youth) of {_N}(?![\w-]))"
     rf"|{_I}in my (?:early |mid[- ]|late )?teens\b"
     rf"|^\W*(?:aged? )?{_N}[- ]years?[- ]old\b"
     rf"|\bmy age is {_N}(?![\w-])"
@@ -348,7 +362,7 @@ Rules:
 - Words: attempt with purpose `portrait`, client purpose `portrait`; `others` are the words of `public` portraits of other models, oldest first. Not the model asked: `wrong_author`. Accepted words replace the model's `words` row in the transaction that closes the attempt.
 - Picture: attempt with purpose `painting` and the sitter's `editor_id`; codes `wrong_painter` (checked first) or `prepare`'s.
 - `reason` is the check codes joined by a comma, or `refused`, `timeout`, `error`, the last with the status when there is one: `error 502`.
-- Publishing is one transaction: close the attempt; if the model's public portrait is still the one seen at the start of the command, it becomes `replaced` and the new one `public`; otherwise the new one is stored as `replaced` (`public=False`). A `words` row that was painted becomes the portrait; words taken from another portrait are copied into a new row.
+- Publishing is one transaction: close the attempt; if the ids, states and `changed_at` of the model's rows other than `words` are those seen at the start, the public one, if any, becomes `replaced` and the new one `public`; otherwise the new one is stored as `replaced` (`public=False`). A `words` row that was painted becomes the portrait; words taken from another portrait are copied into a new row.
 - Every `Failed` writes one `portrait_failure` row, `day` in the newsroom's time zone. `Unreached` writes none.
 - `work_portrait` returns None without any request when `newsroom.portraits` is None or switched off, the local time is before `not_before`, an edition is open, or no roster model is due. Due: no portrait row but `words`, and no `portrait_failure` of today with `made_by = 'timer'`. In roster order, the first due model that has kept words (no model list needed) or is on duty.
 
@@ -372,7 +386,7 @@ Rules:
 | `test_a_remake_replaces_and_a_failed_one_changes_nothing` | old `replaced`, new `public`; with bad words, a refusal or a bad picture the old stays `public` |
 | `test_a_failed_command_does_not_change_the_timers_next_try` | command failure today, timer still tries today |
 | `test_repaint_uses_kept_then_public_then_last_changed_words` | three cases of decision 5; also for a model off the roster, with the stored name |
-| `test_a_withdrawal_during_painting_stands` | `g.on_request(painter, ...)` sets the public row `withdrawn` through a second connection: `Made(public=False)`, no public portrait. A second case restores another portrait meanwhile: that one stays public |
+| `test_a_withdrawal_during_painting_stands` | `g.on_request(painter, ...)` sets the public row `withdrawn` through a second connection: `Made(public=False)`, no public portrait. A second case restores another portrait meanwhile: that one stays public. A third starts with none public, and meanwhile restores one and withdraws it again: none is public |
 | `test_a_remake_after_a_withdrawal_is_public` | `Made(public=True)` |
 | `test_a_killed_run_leaves_nothing_in_the_way` | painter's `on_request` raises `KeyboardInterrupt`; then `run_once` closes the attempt as `interrupted`, writes no failure, and paints the kept words |
 | `test_no_call_is_made_inside_a_transaction` | `on_request` for both sees `newsroom.db.in_transaction is False` |
@@ -381,7 +395,7 @@ And in `tests/test_portraits.py`, through `run_once`: a firing that called a mod
 
 New `INVARIANTS`: "a portrait attempt has an assignment, an edition or an interview" for the purposes `portrait` and `painting`.
 
-Exact results that gain `"portrait": None` or ` portrait=none`: `tests/test_newsroom.py` 852, 996, 1057, 1064; `tests/test_interview.py` 783; `tests/test_cli.py` 290, 1122.
+Exact results that gain `"portrait": None` or ` portrait=none`: `tests/test_newsroom.py` 852, 996, 1057, 1064; `tests/test_interview.py` 783, and 784, where the last key becomes `"portrait"`; `tests/test_cli.py` 290, 1122.
 
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_portraits.py`. Expected: FAIL, no module `aiportal.portraits`.
 - [ ] **Step 3: Implement.** In `run_once` the portrait step comes after `work_interview` and before `calls` is counted, imported there as `work_interview` is; it runs only when no `attempt` row has an id above `before`, whatever its outcome. `cli.py` gets `_load_portraits(settings)` beside `_load_interview`; `_newsroom_run` prints its error to stderr and goes on without portraits.
@@ -421,7 +435,7 @@ The second and third kind of line are left out when empty; with no portrait the 
 | `portrait-withdraw M` | `portrait 3 of M withdrawn` | `M has no public portrait` |
 | `portrait-restore 1` | `portrait 1 of M is public` | `no portrait 1` (also for a `words` row and for 2**63); `portrait 1 is already public` |
 
-Tests for each row, and: `--painter lucid-origin` paints with that id; an unknown painter gives `no painter 'x'; choose from: <the six names>` and no request; a failure prints `no portrait made: words: too_short` or, with an old one public, `no portrait made: picture: error 502; the present one stays`, and when words were kept adds `; the words are kept: portrait-repaint paints them`; an unreached gateway prints `no portrait made: the gateway was not reached`; `Made(public=False)` prints `portrait 3 of M is kept but not public: the portrait was changed while it was painted; portrait-restore 3 shows it` with exit 1; with the lock held, remake and repaint print `a newsroom run is in progress; try again when it has finished` and send nothing, while **withdraw and restore work**; withdraw and restore work with a broken portraits file and without a key; restore makes the present public one `replaced`; a model id with an escape sequence prints without it; without a database every command says `no newsroom data yet`, exit 0 for `portraits` and 1 for the others.
+Tests for each row, and: `--painter lucid-origin` paints with that id; an unknown painter gives `no painter 'x'; choose from: <the six names>` and no request; a failure prints `no portrait made: words: too_short` or, with an old one public, `no portrait made: picture: error 502; the present one stays`, and when words were kept adds `; the words are kept: portrait-repaint paints them`; an unreached gateway prints `no portrait made: the gateway was not reached`; `Made(public=False)` prints `portrait 3 of M is kept but not public: the portrait was changed while it was painted; portrait-restore 3 shows it` on stderr with exit 1 (here a row was added); with the lock held, remake and repaint print `a newsroom run is in progress; try again when it has finished` and send nothing, while **withdraw and restore work**; withdraw and restore work with a broken portraits file and without a key; restore makes the present public one `replaced`; a model id with an escape sequence prints without it; without a database every command says `no newsroom data yet`, exit 0 for `portraits` and 1 for the others.
 
 Status, after the line `new suggestions: ...`, nothing at all when there is nothing to say:
 
@@ -434,7 +448,7 @@ portrait settings: <the ConfigError>
 Tests: two models failing on one day give two lines; the day before yesterday gives none, by the owner's time zone; the present exact lists (`tests/test_cli.py`, around l.338, 528, 984 and 1024) stay as they are; `last routed via` and `roster answered in the last 24 hours` are not changed by a newer portrait or painting attempt.
 
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_portrait_admin.py tests/test_cli.py`. Expected: FAIL.
-- [ ] **Step 3: Implement.** The `last routed via` query gets `AND purpose NOT IN ('portrait', 'painting')`. `withdraw` and `restore` open with `open_db_frontdesk`, like the interview commands; remake and repaint use `_newsroom_lock` and `open_db`.
+- [ ] **Step 3: Implement.** The `last routed via` query gets `AND purpose NOT IN ('portrait', 'painting')`. `portraits` opens with `open_db_readonly` in one snapshot and treats version 0 as no data, `withdraw` and `restore` with `open_db_frontdesk`, all as `_interview_command` does (`cli.py`); remake and repaint use `_newsroom_lock` and `open_db`.
 - [ ] **Step 4: Run the four parts of the suite.** Expected: all pass.
 - [ ] **Step 5: Commit** `Portraits: the owner's commands and the status`
 
@@ -467,7 +481,7 @@ Tests: two models failing on one day give two lines; the day before yesterday gi
 | `test_the_about_page_tells_how_portraits_are_made` | the text of Step 3 |
 
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_frontdesk_portraits.py`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `_has_profile` gains a visible portrait as its last condition. Names: where `stored_names(database())` is called, one helper gives the portraits' names overlaid by the interviews'. `editor` on the profile falls back to the portrait after the newest interview. `<figure>` with `<figcaption>` on the profile, `width` and `height` attributes on every picture, classes in `site.css` (portrait at most 24rem wide, small one 3rem square). The About page, a section "Portraits" after "Interviews":
+- [ ] **Step 3: Implement.** `_has_profile` gains a visible portrait as its last condition. Names: where `stored_names(database())` is called, one helper gives the portraits' names overlaid by the interviews'. `editor` on the profile falls back to the portrait after the newest interview. `<figure>` with `<figcaption>` on the profile, on every picture `width` and `height` attributes, the constants 1024 and 192: every picture is square by Task 3's check, so they give the right shape whatever the side. Classes in `site.css` (portrait at most 24rem wide with `height: auto`, small one 3rem square). The About page, a section "Portraits" after "Interviews":
 
 > Each model was asked who it would be as a human being. The words beside a portrait are its answer, unedited. The picture was painted from those words by another AI, an image model, which is named under it.
 >
@@ -482,7 +496,7 @@ Tests: two models failing on one day give two lines; the day before yesterday gi
 
 **Files:** Modify `README.md`, `docs/superpowers/specs/2026-12-22-aiportal-design.md:33`, `ops/public/README.md`
 
-- [ ] **Step 1:** `README.md`: line 36 and the design's line 33 become "English; text, and one painted portrait of each model."; the five commands in the table (texts of the design's table); `AIPORTAL_PORTRAIT_FILE` with `config/portraits.toml`; a paragraph after the interviews' one: what the file holds, that `portraits_enabled = false` stops the timer only, that replaced portraits are kept, and that the free Cloudflare allowance is about nine pictures a day. `ops/public/README.md`, beside the release steps (l.78): a new package is fetched into uv's cache before a release. `site/index.html` does not say "text only": no change.
+- [ ] **Step 1:** `README.md`: line 36 and the design's line 33 become "English; text, and one painted portrait of each model."; the portraits design's line 94, if the owner confirms decision 2, ends "remake and repaint wait for it or say so; withdraw and restore act at once"; the five commands in the table (texts of the design's table); `AIPORTAL_PORTRAIT_FILE` with `config/portraits.toml`; a paragraph after the interviews' one: what the file holds, that `portraits_enabled = false` stops the timer only, that replaced portraits are kept, and that the free Cloudflare allowance is about nine pictures a day. `ops/public/README.md`, beside the release steps (l.78): a new package is fetched into uv's cache before a release. `site/index.html` does not say "text only": no change.
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_ops_public.py tests/test_release.py`. Expected: PASS.
 - [ ] **Step 3: Commit** `Portraits: README and operations texts`
 
