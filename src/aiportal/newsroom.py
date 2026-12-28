@@ -17,6 +17,7 @@ from aiportal.db import from_db, to_db, transaction
 from aiportal.gateway import Attempt, GatewayClient, GatewayUnreachable
 from aiportal.interview_config import InterviewConfig
 from aiportal.newsroom_config import NewsroomConfig, Prompt
+from aiportal.portrait_config import PortraitConfig
 from aiportal.roster import Editor, Roster, authorship_ok
 
 # The word range asked for is inside the accepted one, so a slight miss is not dropped.
@@ -45,6 +46,7 @@ class Newsroom:
     config: NewsroomConfig
     clock: Callable[[], datetime]  # aware UTC, read afresh at each step
     interview: InterviewConfig | None = None
+    portraits: PortraitConfig | None = None
 
 
 def _clean(text: str) -> str:
@@ -555,8 +557,9 @@ def _may_start(newsroom: Newsroom) -> bool:
 
 def run_once(newsroom: Newsroom) -> dict:
     """One firing: close, continue, publish and start what can be done without waiting."""
-    # Here, not at the top: that module imports this one.
+    # Here, not at the top: those modules import this one.
     from aiportal.interview import work_interview
+    from aiportal.portraits import work_portrait
 
     notes: list[str] = []
     token = _firing_notes.set(notes)
@@ -575,6 +578,9 @@ def run_once(newsroom: Newsroom) -> dict:
                 state = _work(newsroom, edition_id)
         edition_note = notes[-1] if notes else None
         interview_state = work_interview(newsroom) if newsroom.interview is not None else None
+        # Portraits come last, and only in a firing that has called no model.
+        called = newsroom.db.execute("SELECT 1 FROM attempt WHERE id > ?", (before,)).fetchone() is not None
+        portrait = None if called else work_portrait(newsroom)
         # Every call has its attempt row; one that did not reach the gateway is not counted.
         calls = newsroom.db.execute(
             "SELECT count(*) FROM attempt WHERE id > ? AND outcome != 'unreachable'", (before,)
@@ -586,6 +592,7 @@ def run_once(newsroom: Newsroom) -> dict:
             # The edition's note comes first: the interview's is reported only when there is none.
             "note": edition_note or (notes[-1] if notes else None),
             "interview": interview_state,
+            "portrait": portrait,
         }
         # Last, and not in the `finally`: a killed run leaves no such note.
         _write_note(newsroom, "last_run", "a firing finished")

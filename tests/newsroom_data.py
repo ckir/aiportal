@@ -60,6 +60,10 @@ INVARIANTS = {
         "SELECT id FROM attempt WHERE purpose = 'interview'"
         " AND (assignment_id IS NOT NULL OR edition_id IS NOT NULL)"
     ),
+    "a portrait attempt has an assignment, an edition or an interview": (
+        "SELECT id FROM attempt WHERE purpose IN ('portrait', 'painting')"
+        " AND (assignment_id IS NOT NULL OR edition_id IS NOT NULL OR interview_id IS NOT NULL)"
+    ),
     "an interview has used more calls than it has attempts": (
         "SELECT id FROM interview WHERE calls_used >"
         " (SELECT count(*) FROM attempt WHERE attempt.interview_id = interview.id)"

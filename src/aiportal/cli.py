@@ -43,6 +43,7 @@ from aiportal.newsroom_config import (
 )
 from aiportal.page_totals import KINDS, Totals, TotalsError, read_totals, totals_file
 from aiportal.poll import authorship_or_none, poll_once, poll_report
+from aiportal.portrait_config import PortraitConfig, load_portrait_config
 from aiportal.readers import by_day, returning
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
@@ -210,6 +211,14 @@ def _load_interview(settings: Settings) -> tuple[InterviewConfig | None, ConfigE
         return None, error
 
 
+def _load_portraits(settings: Settings) -> tuple[PortraitConfig | None, ConfigError | None]:
+    """The portrait settings, or why they cannot be used: that stops the portraits only."""
+    try:
+        return load_portrait_config(settings.portrait_file), None
+    except ConfigError as error:
+        return None, error
+
+
 def _newsroom_run() -> int:
     settings = _settings()
     roster = load_roster(settings.roster_file)
@@ -218,13 +227,19 @@ def _newsroom_run() -> int:
     interview, interview_error = _load_interview(settings)
     if interview_error is not None:
         print(interview_error, file=sys.stderr)
+    portraits, portraits_error = _load_portraits(settings)
+    if portraits_error is not None:
+        print(portraits_error, file=sys.stderr)
     try:
         with _newsroom_lock(settings.data_dir) as locked:
             if not locked:
                 print("another run holds the lock: nothing done")
                 return 0
             with closing(open_db(settings.db_file)) as db, make_client(settings) as client:
-                result = run_once(Newsroom(db, client, roster, prompts, config, clock=_now, interview=interview))
+                newsroom = Newsroom(
+                    db, client, roster, prompts, config, clock=_now, interview=interview, portraits=portraits
+                )
+                result = run_once(newsroom)
     except OSError as error:
         return _cannot_use(error, settings.data_dir)
     print(" ".join(f"{name}={'none' if value is None else value}" for name, value in result.items()))

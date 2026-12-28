@@ -130,6 +130,7 @@ import sys
 sys.modules["PIL"] = None
 import aiportal.cli
 import aiportal.newsroom
+import aiportal.portraits
 import aiportal.frontdesk.app
 import aiportal.pictures
 try:

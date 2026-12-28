@@ -1,0 +1,607 @@
+import io
+import json
+import random
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
+from datetime import UTC, datetime, time, timedelta
+
+import httpx
+import pytest
+from conftest import FROZEN_ENV
+from newsroom_data import (
+    WRITERS,
+    Clock,
+    answers,
+    check_invariants,
+    completions,
+    on_duty,
+    one,
+    rows,
+)
+from PIL import Image, ImageDraw
+
+from aiportal import pictures
+from aiportal.db import open_db, to_db
+from aiportal.interview import start_interview
+from aiportal.interview_config import load_interview_config
+from aiportal.newsroom import Newsroom, run_once
+from aiportal.newsroom_config import load_newsroom_config, load_prompts
+from aiportal.portrait_config import load_portrait_config
+from aiportal.portraits import Failed, Made, Unreached, remake, repaint, work_portrait
+from aiportal.roster import Roster
+from aiportal.settings import load_settings
+
+# Three writers, in roster order.
+A, B, C = WRITERS[:3]
+MARKS = {A: "amber", B: "birch", C: "cedar"}
+
+
+def picture():
+    """Random coloured blocks: a picture that passes."""
+    rng = random.Random(1)
+    image = Image.new("RGB", (512, 512))
+    draw = ImageDraw.Draw(image)
+    for x in range(0, 512, 32):
+        for y in range(0, 512, 32):
+            draw.rectangle((x, y, x + 31, y + 31), fill=tuple(rng.randrange(256) for _ in range(3)))
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return out.getvalue()
+
+
+def black():
+    out = io.BytesIO()
+    Image.new("RGB", (512, 512)).save(out, "PNG")
+    return out.getvalue()
+
+
+PICTURE = picture()
+
+
+def words(mark="plain", age="sixty-one"):
+    return f"I am {age}. My mark is {mark}. " + " ".join(["word"] * 60)
+
+
+@pytest.fixture
+def newsroom(client, roster, tmp_path):
+    settings = load_settings(FROZEN_ENV)
+    made_up = Roster(tuple(replace(editor, upstream_ids=(f"up/{editor.id}",)) for editor in roster.editors))
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        yield Newsroom(
+            db=db,
+            client=client,
+            roster=made_up,
+            prompts=load_prompts(settings.prompts_file),
+            config=load_newsroom_config(settings.newsroom_file, made_up),
+            clock=Clock(),
+            portraits=load_portrait_config(settings.portrait_file),
+        )
+        check_invariants(db)
+
+
+def painter(newsroom, name=None):
+    return newsroom.portraits.painter(name)
+
+
+def paints(g, newsroom, data=PICTURE, **extra):
+    g.paint(painter(newsroom).id, data, **extra)
+
+
+def ready_to_paint(newsroom, g, *ids):
+    on_duty(g, *ids)
+    for id in ids:
+        answers(g, id, words(MARKS.get(id, "plain")))
+    paints(g, newsroom)
+
+
+def painter_fails(g, newsroom, status=502):
+    g._behaviours[painter(newsroom).id] = lambda request: httpx.Response(status, text="private gateway text")
+
+
+def no_edition_today(newsroom):
+    day = newsroom.clock.now.astimezone(newsroom.config.timezone).date().isoformat()
+    at = to_db(newsroom.clock.now)
+    newsroom.db.execute(
+        "INSERT OR IGNORE INTO edition (day, started_at, deadline_at, planned_by, closed_at)"
+        " VALUES (?, ?, ?, 'fallback', ?)",
+        (day, at, at, at),
+    )
+
+
+def add_portrait(newsroom, editor_id, state, text=None, *, changed=0, name=None):
+    """A stored portrait; `changed` is how many minutes after the clock's time its state last changed."""
+    at = to_db(newsroom.clock.now + timedelta(minutes=changed))
+    painted = state != "words"
+    return newsroom.db.execute(
+        "INSERT INTO portrait (editor_id, display_name, maker, family, state, words, routed_via, words_at,"
+        " painter, picture, small, painted_at, made_by, changed_at)"
+        " VALUES (?, ?, 'a maker', 'a family', ?, ?, 'host/up', ?, ?, ?, ?, ?, 'timer', ?)",
+        (
+            editor_id,
+            name or editor_id,
+            state,
+            text or words(),
+            at,
+            "flux-2-dev" if painted else None,
+            b"full" if painted else None,
+            b"small" if painted else None,
+            at if painted else None,
+            at,
+        ),
+    ).lastrowid
+
+
+def everybody_has_one(newsroom, **states):
+    for editor in newsroom.roster.editors:
+        add_portrait(newsroom, editor.id, states.get(editor.id, "public"))
+
+
+def portraits(newsroom):
+    return rows(newsroom, "SELECT * FROM portrait ORDER BY id")
+
+
+def states(newsroom):
+    return [(row["id"], row["state"]) for row in portraits(newsroom)]
+
+
+def failures(newsroom):
+    return [
+        (row["editor_id"], row["day"], row["step"], row["reason"], row["made_by"])
+        for row in rows(newsroom, "SELECT * FROM portrait_failure ORDER BY id")
+    ]
+
+
+def asked(g):
+    """The models and painters called, in order."""
+    return [json.loads(request.content)["model"] for request in completions(g)]
+
+
+def question_to(g, model_id):
+    bodies = [json.loads(request.content) for request in completions(g)]
+    return next(body["messages"][0]["content"] for body in bodies if body["model"] == model_id)
+
+
+def prompts_painted(g):
+    return [json.loads(r.content)["prompt"] for r in completions(g) if r.url.path == "/v1/images/generations"]
+
+
+def test_a_missing_portrait_is_made_and_public(newsroom, g):
+    ready_to_paint(newsroom, g, A)
+
+    assert work_portrait(newsroom) == "made"
+
+    row = one(newsroom, "SELECT * FROM portrait")
+    editor = newsroom.roster.get(A)
+    assert (row["editor_id"], row["state"], row["words"]) == (A, "public", words(MARKS[A]))
+    assert (row["painter"], row["made_by"], row["routed_via"]) == ("flux-2-klein-9b", "timer", f"host/up/{A}")
+    assert (row["display_name"], row["maker"], row["family"]) == (editor.display_name, editor.maker, editor.family)
+    assert Image.open(io.BytesIO(row["picture"])).size == (512, 512)
+    assert Image.open(io.BytesIO(row["small"])).size == (192, 192)
+    assert row["words_at"] == row["painted_at"] == row["changed_at"] == to_db(newsroom.clock.now)
+    assert [
+        (a["purpose"], a["editor_id"], a["outcome"], a["accepted"], a["check_codes"])
+        for a in rows(newsroom, "SELECT * FROM attempt ORDER BY id")
+    ] == [("portrait", A, "answered", 1, "[]"), ("painting", A, "answered", 1, "[]")]
+    assert asked(g) == [A, painter(newsroom).id]
+    assert prompts_painted(g)[0].endswith(words(MARKS[A]))
+    assert failures(newsroom) == []
+
+
+def test_one_portrait_in_a_firing_in_roster_order(newsroom, g):
+    ready_to_paint(newsroom, g, C, B, A)
+    for count, id in enumerate((A, B, C), 1):
+        assert work_portrait(newsroom) == "made"
+        assert [row["editor_id"] for row in portraits(newsroom)] == [A, B, C][:count]
+        assert asked(g)[-2:] == [id, painter(newsroom).id]
+    assert work_portrait(newsroom) is None
+    assert len(completions(g)) == 6
+
+
+def test_a_model_kept_out_of_interviews_is_painted(newsroom, g):
+    editors = tuple(replace(e, interviews=False) if e.id == A else e for e in newsroom.roster.editors)
+    kept_out = replace(newsroom, roster=Roster(editors))
+    ready_to_paint(kept_out, g, A)
+    assert work_portrait(kept_out) == "made"
+    assert one(newsroom, "SELECT editor_id FROM portrait")["editor_id"] == A
+
+
+def test_no_request_when_nothing_is_missing(newsroom, g):
+    everybody_has_one(newsroom)
+    assert work_portrait(newsroom) is None
+    assert g.requests == []
+
+
+@pytest.mark.parametrize("case", ["before_the_hour", "edition_open", "switched_off", "not_configured"])
+def test_nothing_before_the_hour_while_an_edition_is_open_or_switched_off(newsroom, g, case):
+    ready_to_paint(newsroom, g, A)
+    if case == "before_the_hour":
+        newsroom.clock.now = datetime(2026, 12, 25, 3, 59, tzinfo=UTC)
+    elif case == "edition_open":
+        at = to_db(newsroom.clock.now)
+        newsroom.db.execute(
+            "INSERT INTO edition (day, started_at, deadline_at, planned_by) VALUES ('2026-12-24', ?, ?, 'fallback')",
+            (at, at),
+        )
+    elif case == "switched_off":
+        newsroom = replace(newsroom, portraits=replace(newsroom.portraits, portraits_enabled=False))
+    else:
+        newsroom = replace(newsroom, portraits=None)
+    assert work_portrait(newsroom) is None
+    assert g.requests == []
+
+
+def test_the_words_of_others_are_shown_without_names(newsroom, g):
+    add_portrait(newsroom, C, "withdrawn", words("zircon"))
+    add_portrait(newsroom, "gone-model", "replaced", words("topaz"))
+    ready_to_paint(newsroom, g, A, B)
+    assert work_portrait(newsroom) == "made"
+    assert work_portrait(newsroom) == "made"
+
+    question = question_to(g, B)
+    assert "> " + words(MARKS[A]) in question
+    assert A not in question and newsroom.roster.get(A).display_name not in question
+    assert "zircon" not in question and "topaz" not in question
+    assert MARKS[A] not in question_to(g, A)
+
+
+@pytest.mark.parametrize(("code", "text", "routed_via"), [
+    ("too_short", "I am sixty-one. Short.", f"host/up/{A}"),
+    ("young", words(age="sixteen"), f"host/up/{A}"),
+    ("wrong_author", words(), "host/up/somebody-else"),
+    ("names_a_model", words("DeepSeek"), f"host/up/{A}"),
+])
+def test_bad_words_are_noted_and_the_painter_is_not_called(newsroom, g, code, text, routed_via):
+    ready_to_paint(newsroom, g, A)
+    g.answer(A, text, routed_via=routed_via)
+
+    assert work_portrait(newsroom) == "failed"
+
+    ((editor_id, day, step, reason, made_by),) = failures(newsroom)
+    assert (editor_id, day, step, made_by) == (A, "2026-12-25", "words", "timer")
+    assert code in reason
+    assert portraits(newsroom) == []
+    attempt = one(newsroom, "SELECT * FROM attempt")
+    assert (attempt["purpose"], attempt["accepted"]) == ("portrait", 0)
+    assert code in json.loads(attempt["check_codes"])
+    assert asked(g) == [A]
+
+
+def test_a_failed_model_waits_for_the_next_local_day_and_others_go_on(newsroom, g):
+    newsroom = replace(newsroom, config=replace(newsroom.config, not_before=time(0, 0)))
+    ready_to_paint(newsroom, g, A, B)
+    g.refuse(A)
+
+    assert work_portrait(newsroom) == "failed"
+    assert failures(newsroom) == [(A, "2026-12-25", "words", "refused", "timer")]
+    assert work_portrait(newsroom) == "made"
+    assert one(newsroom, "SELECT editor_id FROM portrait")["editor_id"] == B
+
+    newsroom.clock.now = datetime(2026, 12, 25, 21, 59, tzinfo=UTC)
+    assert work_portrait(newsroom) is None
+    assert asked(g).count(A) == 1
+    newsroom.clock.now = datetime(2026, 12, 25, 22, 0, tzinfo=UTC)
+    answers(g, A, words())
+    assert work_portrait(newsroom) == "made"
+    assert asked(g).count(A) == 2
+
+
+def test_kept_words_are_painted_later_without_asking_again(newsroom, g):
+    ready_to_paint(newsroom, g, A)
+    painter_fails(g, newsroom)
+
+    assert work_portrait(newsroom) == "failed"
+
+    assert failures(newsroom) == [(A, "2026-12-25", "picture", "error 502", "timer")]
+    kept = one(newsroom, "SELECT * FROM portrait")
+    assert (kept["state"], kept["words"], kept["painter"]) == ("words", words(MARKS[A]), None)
+
+    newsroom.clock.now += timedelta(days=1)
+    on_duty(g)
+    paints(g, newsroom)
+    before = len(g.requests)
+    assert work_portrait(newsroom) == "made"
+    assert [request.url.path for request in g.requests[before:]] == ["/v1/images/generations"]
+    assert states(newsroom) == [(kept["id"], "public")]
+    assert one(newsroom, "SELECT words_at FROM portrait")["words_at"] == kept["words_at"]
+
+
+def test_after_three_failed_pictures_the_timer_asks_for_new_words(newsroom, g):
+    ready_to_paint(newsroom, g, A)
+    painter_fails(g, newsroom)
+    assert work_portrait(newsroom) == "failed"
+    # Failures of commands do not count towards the three.
+    for _ in range(3):
+        assert repaint(newsroom, A, painter(newsroom), "command") == Failed("picture", "error 502")
+    for _ in range(2):
+        newsroom.clock.now += timedelta(days=1)
+        assert work_portrait(newsroom) == "failed"
+    assert asked(g).count(A) == 1
+
+    newsroom.clock.now += timedelta(days=1)
+    answers(g, A, words("fresh"))
+    paints(g, newsroom)
+    assert work_portrait(newsroom) == "made"
+    assert asked(g).count(A) == 2
+    assert [(row["state"], row["words"]) for row in portraits(newsroom)] == [("public", words("fresh"))]
+
+
+@pytest.mark.parametrize("case", ["list", "words", "picture"])
+def test_a_gateway_that_is_not_reached_is_tried_at_the_next_firing(newsroom, g, case):
+    ready_to_paint(newsroom, g, A)
+    if case == "list":
+        g.models_raw(503, "")
+    else:
+        g.disconnect(A if case == "words" else painter(newsroom).id)
+
+    assert work_portrait(newsroom) == "unreached"
+
+    assert failures(newsroom) == []
+    assert [row["state"] for row in portraits(newsroom)] == (["words"] if case == "picture" else [])
+    assert len(completions(g)) == {"list": 0, "words": 1, "picture": 2}[case]
+    if case != "list":
+        # A command is told the same, and notes nothing either.
+        if case == "words":
+            assert remake(newsroom, newsroom.roster.get(A), painter(newsroom), "command") == Unreached()
+        else:
+            assert repaint(newsroom, A, painter(newsroom), "command") == Unreached()
+        assert failures(newsroom) == []
+    ready_to_paint(newsroom, g, A)
+    newsroom.clock.now += timedelta(minutes=15)
+    assert work_portrait(newsroom) == "made"
+
+
+@pytest.mark.parametrize("case", ["wrong_painter", "one_colour"])
+def test_another_painter_or_a_black_picture_is_refused(newsroom, g, case):
+    ready_to_paint(newsroom, g, A)
+    if case == "wrong_painter":
+        paints(g, newsroom, model="@cf/somebody/else")
+    else:
+        paints(g, newsroom, black())
+
+    assert work_portrait(newsroom) == "failed"
+
+    assert failures(newsroom) == [(A, "2026-12-25", "picture", case, "timer")]
+    assert [row["state"] for row in portraits(newsroom)] == ["words"]
+    attempt = one(newsroom, "SELECT * FROM attempt WHERE purpose = 'painting'")
+    assert (attempt["accepted"], json.loads(attempt["check_codes"])) == (0, [case])
+
+
+def test_a_portrait_withdrawn_or_replaced_is_never_the_timers(newsroom, g):
+    everybody_has_one(newsroom, **{A: "withdrawn", B: "replaced"})
+    ready_to_paint(newsroom, g, A, B)
+    assert work_portrait(newsroom) is None
+    assert g.requests == []
+
+
+def test_without_pillow_nothing_is_asked(newsroom, g, monkeypatch):
+    def missing():
+        raise pictures.PictureToolMissing
+
+    monkeypatch.setattr("aiportal.pictures.load", missing)
+    ready_to_paint(newsroom, g, A)
+
+    assert work_portrait(newsroom) == "failed"
+
+    assert failures(newsroom) == [(A, "2026-12-25", "picture", "pillow_missing", "timer")]
+    assert completions(g) == []
+    assert remake(newsroom, newsroom.roster.get(A), painter(newsroom), "command") == Failed(
+        "picture", "pillow_missing"
+    )
+    add_portrait(newsroom, B, "public")
+    assert repaint(newsroom, B, painter(newsroom), "command") == Failed("picture", "pillow_missing")
+    assert completions(g) == []
+
+
+def test_a_remake_replaces_and_a_failed_one_changes_nothing(newsroom, g):
+    ready_to_paint(newsroom, g, A)
+    assert work_portrait(newsroom) == "made"
+    editor = newsroom.roster.get(A)
+    first = one(newsroom, "SELECT id FROM portrait")["id"]
+    newsroom.clock.now += timedelta(minutes=1)
+    answers(g, A, words("second"))
+
+    made = remake(newsroom, editor, painter(newsroom, "flux-2-dev"), "command")
+    assert made == Failed("picture", "error 404")  # that painter is not set up
+    g.paint(painter(newsroom, "flux-2-dev").id, PICTURE)
+    made = remake(newsroom, editor, painter(newsroom, "flux-2-dev"), "command")
+
+    assert made.public
+    assert states(newsroom) == [(first, "replaced"), (made.portrait_id, "public")]
+    new = one(newsroom, "SELECT * FROM portrait WHERE id = ?", made.portrait_id)
+    assert (new["words"], new["painter"], new["made_by"]) == (words("second"), "flux-2-dev", "command")
+
+    before = states(newsroom)
+    g.answer(A, "Too short.", routed_via=f"host/up/{A}")
+    assert remake(newsroom, editor, painter(newsroom), "command").step == "words"
+    g.refuse(A)
+    assert remake(newsroom, editor, painter(newsroom), "command") == Failed("words", "refused")
+    g.hang(A)
+    assert remake(newsroom, editor, painter(newsroom), "command") == Failed("words", "timeout")
+    assert states(newsroom) == before
+    answers(g, A, words("third"))
+    paints(g, newsroom, black())
+    assert remake(newsroom, editor, painter(newsroom), "command") == Failed("picture", "one_colour")
+    assert [s for s in states(newsroom) if s[1] != "words"] == before
+
+
+def test_a_failed_command_does_not_change_the_timers_next_try(newsroom, g):
+    ready_to_paint(newsroom, g, A)
+    g.refuse(A)
+    assert remake(newsroom, newsroom.roster.get(A), painter(newsroom), "command") == Failed("words", "refused")
+    assert failures(newsroom) == [(A, "2026-12-25", "words", "refused", "command")]
+    answers(g, A, words())
+    assert work_portrait(newsroom) == "made"
+
+
+@pytest.mark.parametrize("case", ["kept", "public", "last_changed"])
+def test_repaint_uses_kept_then_public_then_last_changed_words(newsroom, g, case):
+    # A model that is off the roster.
+    def add(state, mark, changed):
+        return add_portrait(newsroom, "gone-model", state, words(mark), changed=changed, name="Gone Model")
+
+    if case == "kept":
+        source = add("words", "kept", 0)
+        add("public", "public", 1)
+    elif case == "public":
+        add("replaced", "older", 5)
+        source = add("public", "public", 1)
+    else:
+        source = add("withdrawn", "latest", 5)
+        add("replaced", "older", 1)
+    ids = [row["id"] for row in portraits(newsroom)]
+    paints(g, newsroom)
+    newsroom.clock.now += timedelta(hours=1)
+
+    made = repaint(newsroom, "gone-model", painter(newsroom), "command")
+
+    mark = {"kept": "kept", "public": "public", "last_changed": "latest"}[case]
+    assert made.public
+    assert prompts_painted(g)[0].endswith(words(mark))
+    new = one(newsroom, "SELECT * FROM portrait WHERE id = ?", made.portrait_id)
+    assert (new["state"], new["words"], new["display_name"], new["maker"]) == (
+        "public", words(mark), "Gone Model", "a maker"
+    )
+    assert (new["routed_via"], new["painter"], new["made_by"]) == ("host/up", "flux-2-klein-9b", "command")
+    # Kept words become the portrait; another portrait's words are copied.
+    assert made.portrait_id == source if case == "kept" else made.portrait_id not in ids
+    assert [row["state"] for row in portraits(newsroom)].count("public") == 1
+    assert asked(g) == [painter(newsroom).id]
+
+
+def test_repaint_without_words_says_to_remake(newsroom, g):
+    with pytest.raises(ValueError, match=f"^{A} has no words to paint; use portrait-remake$"):
+        repaint(newsroom, A, painter(newsroom), "command")
+    assert g.requests == []
+
+
+@pytest.mark.parametrize("case", ["withdrawn", "another_restored", "restored_and_withdrawn"])
+def test_a_withdrawal_during_painting_stands(newsroom, g, tmp_path, case):
+    old = add_portrait(newsroom, A, "replaced")
+    now = add_portrait(newsroom, A, "withdrawn" if case == "restored_and_withdrawn" else "public")
+
+    def owner(request):
+        with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db", isolation_level=None)) as other:
+
+            def turn(portrait_id, state):
+                newsroom.clock.now += timedelta(minutes=1)
+                other.execute(
+                    "UPDATE portrait SET state = ?, changed_at = ? WHERE id = ?",
+                    (state, to_db(newsroom.clock.now), portrait_id),
+                )
+
+            if case == "withdrawn":
+                turn(now, "withdrawn")
+            elif case == "another_restored":
+                turn(now, "replaced")
+                turn(old, "public")
+            else:
+                turn(now, "public")
+                turn(now, "withdrawn")
+
+    ready_to_paint(newsroom, g, A)
+    g.on_request(painter(newsroom).id, owner)
+    newsroom.clock.now += timedelta(minutes=1)
+
+    made = remake(newsroom, newsroom.roster.get(A), painter(newsroom), "command")
+
+    assert made == Made(made.portrait_id, public=False)
+    new = one(newsroom, "SELECT * FROM portrait WHERE id = ?", made.portrait_id)
+    assert (new["state"], new["words"]) == ("replaced", words(MARKS[A]))
+    public = [row["id"] for row in portraits(newsroom) if row["state"] == "public"]
+    assert public == ([old] if case == "another_restored" else [])
+
+
+def test_a_remake_after_a_withdrawal_is_public(newsroom, g):
+    old = add_portrait(newsroom, A, "withdrawn")
+    ready_to_paint(newsroom, g, A)
+    made = remake(newsroom, newsroom.roster.get(A), painter(newsroom), "command")
+    assert made == Made(made.portrait_id, public=True)
+    assert states(newsroom) == [(old, "withdrawn"), (made.portrait_id, "public")]
+
+
+def test_a_killed_run_leaves_nothing_in_the_way(newsroom, g):
+    def kill(request):
+        raise KeyboardInterrupt
+
+    no_edition_today(newsroom)
+    ready_to_paint(newsroom, g, A)
+    g.on_request(painter(newsroom).id, kill)
+    with pytest.raises(KeyboardInterrupt):
+        run_once(newsroom)
+
+    g.on_request(painter(newsroom).id, lambda request: None)
+    newsroom.clock.now += timedelta(minutes=15)
+    assert run_once(newsroom)["portrait"] == "made"
+
+    killed = rows(newsroom, "SELECT * FROM attempt WHERE purpose = 'painting' ORDER BY id")[0]
+    assert (killed["outcome"], json.loads(killed["check_codes"])) == ("error", ["interrupted"])
+    assert failures(newsroom) == []
+    assert [row["state"] for row in portraits(newsroom)] == ["public"]
+    assert asked(g).count(A) == 1
+
+
+def test_no_call_is_made_inside_a_transaction(newsroom, g):
+    inside = []
+
+    def look(request):
+        inside.append(newsroom.db.in_transaction)
+
+    ready_to_paint(newsroom, g, A)
+    g.on_request(A, look)
+    g.on_request(painter(newsroom).id, look)
+    assert work_portrait(newsroom) == "made"
+    assert inside == [False, False]
+
+
+def with_interview(newsroom):
+    return replace(newsroom, interview=load_interview_config(load_settings(FROZEN_ENV).interview_file))
+
+
+@pytest.mark.parametrize("caller", ["edition", "interview"])
+def test_a_firing_that_called_a_model_makes_no_portrait(newsroom, g, caller):
+    ready_to_paint(newsroom, g, A, B)
+    if caller == "interview":
+        newsroom = with_interview(newsroom)
+        no_edition_today(newsroom)
+    else:
+        # Long enough for the matchup to publish: an open edition would hold the portrait up by itself.
+        answers(g, A)
+        answers(g, B)
+
+    result = run_once(newsroom)
+
+    assert result["matchup"] == ("published" if caller == "edition" else None)
+    assert result["calls"] >= 1
+    assert result["portrait"] is None
+    assert list(result)[-1] == "portrait"
+    assert portraits(newsroom) == []
+    assert painter(newsroom).id not in asked(g)
+
+
+def test_an_interview_that_only_waits_does_not_hold_portraits_up(newsroom, g):
+    newsroom = with_interview(newsroom)
+    no_edition_today(newsroom)
+    ready_to_paint(newsroom, g, A)
+    start_interview(newsroom)
+    newsroom.db.execute("UPDATE interview SET wait_until = ?", (to_db(newsroom.clock.now + timedelta(days=1)),))
+
+    result = run_once(newsroom)
+
+    assert result == {
+        "edition": None, "matchup": None, "calls": 2, "note": None, "interview": "open", "portrait": "made"
+    }
+
+
+@pytest.mark.parametrize("note", [None, "too_few_editors"])
+def test_a_portrait_that_fails_leaves_the_note_and_the_last_run(newsroom, g, note):
+    if note is None:
+        no_edition_today(newsroom)
+    ready_to_paint(newsroom, g, A)
+    painter_fails(g, newsroom)
+
+    result = run_once(newsroom)
+
+    assert (result["note"], result["portrait"], result["calls"]) == (note, "failed", 2)
+    assert one(newsroom, "SELECT at FROM note WHERE kind = 'last_run'")["at"] == to_db(newsroom.clock.now)
+    assert "private gateway text" not in str([tuple(r) for r in rows(newsroom, "SELECT * FROM portrait_failure")])

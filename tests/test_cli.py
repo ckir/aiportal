@@ -289,7 +289,7 @@ def test_newsroom_run_prints_one_line_and_exits_zero(newsroom_cli, roster, capsy
     assert cli.main(["newsroom-run"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none\n"
+    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none\n"
     assert captured.err == ""
 
 
@@ -995,7 +995,7 @@ def test_newsroom_run_prints_the_interview_state(newsroom_cli, interviews_on, ro
     assert cli.main(["newsroom-run"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == "edition=1 matchup=published calls=6 note=none interview=open\n"
+    assert captured.out == "edition=1 matchup=published calls=6 note=none interview=open portrait=none\n"
     assert captured.err == ""
 
 
@@ -1121,7 +1121,7 @@ def test_a_bad_interview_file_does_not_stop_the_matchup(newsroom_cli, bad_interv
     assert cli.main(["newsroom-run"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none\n"
+    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none\n"
     assert str(bad_interview_file) in captured.err
     assert len(captured.err.splitlines()) == 1
     assert "Traceback" not in captured.err
