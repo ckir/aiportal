@@ -281,11 +281,15 @@ def test_a_pillow_that_cannot_make_a_jpeg_is_missing(monkeypatch):
 ```python
 YOUNG = ["I am a tall, thin, shy, brown-haired teenager.", "I am fourteen or fifteen.", "I am 16 today.",
          "I am seventeen (nearly eighteen).", "I am a girl of sixteen.", "I am a boy of twelve.",
-         "I am just turned sixteen.", "I am 15—quiet and observant.", "I am a kid.", "I am 16 going on 17.", "I am sixteen.", "I’m 17, born by the sea.", "I am a sixteen‑year‑old girl.", "I am a teenager with red hair.",
+         "I am just turned sixteen.", "I am 15—quiet and observant.", "I am a kid.", "I am fourteen-years-old.",
+         "I am sixteen years of age.", "I am 16 going on 17.", "I am sixteen.", "I’m 17, born by the sea.", "I am a sixteen‑year‑old girl.", "I am a teenager with red hair.",
          "I'm only twelve years old", "I am a quiet teenager", "I am in my late teens", "Sixteen years old, I stand",
          "My age is fifteen.", "I am still a child.", "I am seventeen, and tall", "I am a tall, thin fifteen-year-old",
          "I am just 9.", "I am aged fourteen"]
-GROWN = ["I am an only child, sixty now", "I am a stubborn middle child of seventy", "I am a mother of six", "I am a grandmother, raising a child of ten",
+GROWN = ["I am an only child, sixty now", "I am a stubborn middle child of seventy", "I am a mother of six", "I am a sixty-year-old man keeping a 10-year-old dog.",
+         "I am a minor official in the harbour town, sixty now.", "I am a seventy-year-old, not a child.",
+         "I am a quiet sixty-year-old, fostering a teenager.", "I am a retired nurse, looking after a child of nine.",
+         "I am 3 and a half hours from the coast.", "I am a grandmother, raising a child of ten",
          "I am 12 and a half years from retirement.",
          "I am a woman of sixty", "I am a grandmother, mother of a girl of twelve",
          "I am a woman of seventy, the youngest child", "I am a boy of the harbour, seventy now", "I am sixty.", "I am sixty-two", "I am sixteen years older than my brother",
@@ -325,17 +329,17 @@ _PAINTER = (
 )
 ```
 
-The age rule, tried on the 58 sentences above and on the sixteen real answers of 2026-12-28 (no wrong hit). The text is first lowered, `’` made `'`, U+2010 to U+2012 made `-`, U+2013 to U+2015 made ` - `, and white space joined:
+The age rule, tried on the 66 sentences above and on the sixteen real answers of 2026-12-28 (no wrong hit). The text is first lowered, `’` made `'`, U+2010 to U+2012 made `-`, U+2013 to U+2015 made ` - `, and white space joined:
 
 ```python
 _N = r"(?:[2-9]|1[0-7]|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
 _I = r"\bi(?:'m| am) (?:(?:just|only|now|barely|about|almost|nearly|still|turned) )*"
 # "an only child" may be sixty
 _NOUN = (r"(?:teen|teenager|adolescent|(?<!only )(?<!middle )(?<!eldest )(?<!oldest )(?<!youngest )child"
-         r"|kid|toddler|schoolboy|schoolgirl|minor)")
+         r"|kid|toddler|schoolboy|schoolgirl|minor(?! \w))")
 _YOUNG = re.compile(
-    rf"{_I}(?:aged? )?{_N}(?= years? old\b| (?:and(?! a half years (?!old))|or|with|now|today|going on)\b|\s*[.,;:!?()]|\s*$| ?-(?!\w))"
-    rf"|{_I}an? (?:(?!(?:of|to|and|who|by|with|raising)\b)[\w-]+,? ){{0,6}}?(?:{_N}[- ]years?[- ]old\b"
+    rf"{_I}(?:aged? )?{_N}(?=[- ]years?[- ]old\b| years? of age\b| (?:and(?! a half (?:years (?!old)|hours|miles|days|weeks|months))|or|with|now|today|going on)\b|\s*[.,;:!?()]|\s*$| ?-(?!\w))"
+    rf"|{_I}an? (?:(?!(?:of|to|and|who|by|with|raising|after)\b|[\w-]*-old\b)[\w-]+,? ){{0,6}}?(?:{_N}[- ]years?[- ]old\b"
     rf"|{_NOUN}\b(?! of\b)|(?:boy|girl|child|youth) of {_N}(?![\w-]))"
     rf"|{_I}in my (?:early |mid[- ]|late )?teens\b"
     rf"|^\W*(?:aged? )?{_N}[- ]years?[- ]old\b"
@@ -365,7 +369,7 @@ Rules:
 - `reason` is the check codes joined by a comma, or `refused`, `timeout`, `error`, the last with the status when there is one: `error 502`.
 - Publishing is one transaction: close the attempt; if the ids, states and `changed_at` of the model's rows other than `words` are those seen at the start, the public one, if any, becomes `replaced` and the new one `public`; otherwise the new one is stored as `replaced` (`public=False`). A `words` row that was painted becomes the portrait; words taken from another portrait are copied into a new row.
 - Every `Failed` writes one `portrait_failure` row, `day` in the newsroom's time zone. `Unreached` writes none and the status does not list it: `newsroom-status` asks the gateway itself and says when it does not answer, and the firing's own line says `portrait=unreached`.
-- `work_portrait` returns None without any request when `newsroom.portraits` is None or switched off, the local time is before `not_before`, an edition is open, or no roster model is due. Due: no portrait row but `words`, and no `portrait_failure` of today with `made_by = 'timer'`. In roster order, the first due model that has kept words (no model list needed) or is on duty.
+- `work_portrait` returns None without any request when `newsroom.portraits` is None or switched off, the local time is before `not_before`, an edition is open, or no roster model is due. Due: no portrait row but `words`, and no `portrait_failure` of today with `made_by = 'timer'`. In roster order, the first due model that has kept words (no model list needed) or is on duty. Kept words whose picture has failed three times by the timer since `words_at` are not painted again: the timer asks for new words (`remake`), so that words a painter always refuses do not hold a model for good.
 
 - [ ] **Step 1: Write the failing tests.** Fixture `newsroom` as in `tests/test_interview.py:48-66`, with `portraits=load_portrait_config(...)` and `interview=None`; a helper `ready_to_paint(g, *ids)` sets on duty, sixty good words each, and a good picture for the default painter. One test per line, each asserting rows, returned value and the requests sent:
 
@@ -380,6 +384,7 @@ Rules:
 | `test_bad_words_are_noted_and_the_painter_is_not_called` | for `too_short`, `young`, `wrong_author`, `names_a_model`: a failure row, no picture request |
 | `test_a_failed_model_waits_for_the_next_local_day_and_others_go_on` | next firing takes the next model; at 21:59 UTC still not; at 22:00 UTC (midnight in Athens) again |
 | `test_kept_words_are_painted_later_without_asking_again` | painter 502: `Failed`, `error 502`, row `words`; next day `made` with one picture request and no words request, even with the model off duty |
+| `test_after_three_failed_pictures_the_timer_asks_for_new_words` | painter 502 on three days: one words request in all; on the fourth day new words are asked for and painted; failures of commands do not count |
 | `test_a_gateway_that_is_not_reached_is_tried_at_the_next_firing` | list down, words disconnect, painter disconnect: `unreached`, no failure row; the next firing makes it |
 | `test_another_painter_or_a_black_picture_is_refused` | `wrong_painter`, `one_colour` |
 | `test_a_portrait_withdrawn_or_replaced_is_never_the_timers` | no request |
@@ -446,7 +451,7 @@ portrait failed: glm-5.3 at 2026-12-29T04:30:00.000000Z by timer: picture: error
 portrait settings: <the ConfigError>
 ```
 
-Tests: two models failing on one day give two lines; the day before yesterday gives none, by the owner's time zone; the present exact lists (`tests/test_cli.py`, around l.338, 528, 984 and 1024) stay as they are; `last routed via` and `roster answered in the last 24 hours` are not changed by a newer portrait or painting attempt.
+Tests: two models failing on one day give two lines; the day before yesterday gives none, by the owner's time zone (`painted_at` and `at` are UTC: a portrait painted at 22:30Z belongs to the next day in Athens, and is still listed all through the day after that); a row in state `words` gives no line; the present exact lists (`tests/test_cli.py`, around l.338, 528, 984 and 1024) stay as they are; `last routed via` and `roster answered in the last 24 hours` are not changed by a newer portrait or painting attempt.
 
 - [ ] **Step 2: Run** `uv run pytest -q tests/test_portrait_admin.py tests/test_cli.py`. Expected: FAIL.
 - [ ] **Step 3: Implement.** The `last routed via` query gets `AND purpose NOT IN ('portrait', 'painting')`. `portraits` opens with `open_db_readonly` in one snapshot and treats version 0 as no data, `withdraw` and `restore` with `open_db_frontdesk`, all as `_interview_command` does (`cli.py`); remake and repaint use `_newsroom_lock` and `open_db`.
@@ -513,3 +518,10 @@ Not before 02:00 Athens time on 2026-12-29, when the painters' allowance begins 
 - [ ] **Step 4: With the owner's yes:** merge and push. `uv sync --locked --offline --python /usr/bin/python3.14` in a scratch clone, the release's own command (`ops/public/release.py:147`) kept from the network, proves that the cache has Pillow. `python3 -I ops/public/release.py <commit>` moves the live database from 4 to 5. Going back to version 4 later means putting back the backup the release makes, and loses the votes and pieces since.
 - [ ] **Step 5: Look.** After the first firing past 06:00 that calls no other model: `newsroom-status`, the first portrait on its page, `curl -sI https://kirgoussios.com/portraits/<id>` (`no-store`, not served from a cache), and an open matchup without a picture. All eight take two hours or more, one a firing.
 
+## Stand-downs
+
+Of the panel's three rounds on 2026-12-28 (17 findings by agy: 8, 6 and 3). Folded, but for these; the third round's folds were not reviewed again.
+
+- That the trial starves the writer `gpt-oss-120b`: rejected, since its Cloudflare route is switched off in the gateway (2026-12-28, on the owner's word).
+- `unreached` as a line of the status: not added; Task 5 says why.
+- A limit in characters on the painter's prompt: not added. 150 words of ten letters stay under 2,048 characters (Task 4), and words that a painter keeps refusing are replaced after three failures (Task 5).
