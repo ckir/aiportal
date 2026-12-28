@@ -1,6 +1,6 @@
 # A human portrait of each model
 
-Status: awaiting the owner's approval. Written 2026-12-28.
+Status: approved by the owner on 2026-12-28.
 
 ## Intent
 
