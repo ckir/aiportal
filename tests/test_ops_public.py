@@ -233,6 +233,7 @@ _CADDYFILE = [
     "request_header -Incremental",
     "reverse_proxy unix//run/aiportal/frontdesk.sock {",
     "request_buffers 32k",
+    "response_buffers 1MiB",
     "header_up X-Aiportal-Client-Address {remote_host}",
     "transport http {",
     "keepalive 3s",

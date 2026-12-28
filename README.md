@@ -132,11 +132,12 @@ Each model also gets a portrait: it says who it would be as a human, and an imag
 those words. The newsroom makes the missing ones, at most one in a firing, and publishes each
 before anyone has looked at it. The words must state the sitter's own age, twenty or more; else
 they are refused, and the timer asks that model again the next day. The settings are in
-`config/portraits.toml`: the limits on the words, the time allowed to the model and the painter,
-and the painters to choose from, the first being the default. `AIPORTAL_PORTRAIT_FILE` names
+`config/portraits.toml`: the limits on the words, the tokens allowed for the words, the time allowed
+to the model and the painter, and the painters to choose from, the first being the default. `AIPORTAL_PORTRAIT_FILE` names
 another file. A mistake in it stops only the making of portraits. `portraits_enabled = false`
 stops the timer only; the commands still work. A replaced portrait is kept, not public, and
-`portrait-restore` brings it back. Remake and repaint refuse while a newsroom run is in progress;
+`portrait-restore` brings it back. Repaint uses the words that were kept unpainted first, else the
+public portrait's, else those of the portrait changed last. Remake and repaint refuse while a newsroom run is in progress;
 withdraw and restore act at once. The free Cloudflare allowance, shared by everything that uses
 the Cloudflare key in the gateway, is about nine pictures a day by the default painter, by the
 gateway's own estimate.

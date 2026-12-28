@@ -93,11 +93,36 @@ for the portraits) must not depend on the network then. Before it, the owner fet
 uv's cache: in the working repository, with `COMMIT` checked out, run
 
 ```sh
-UV_PROJECT_ENVIRONMENT="$(mktemp -d)" uv sync --locked --python /usr/bin/python3.14
+(scratch="$(mktemp -d)" && trap 'rm -rf -- "$scratch"' EXIT &&
+  UV_PROJECT_ENVIRONMENT="$scratch" uv sync --locked --python /usr/bin/python3.14)
 ```
 
-It uses the interpreter the release uses and leaves the working environment alone. The release runs
-`uv` as the owner too, so it reads the same cache.
+It uses the interpreter the release uses and leaves the working environment alone, and it removes its
+temporary environment afterwards, also when it fails. The release runs `uv` as the owner too, so it
+reads the same cache.
+
+### Before the first release with portraits
+
+The release does not install the Caddyfile, and the portraits need its `response_buffers` line. As in
+Stage D, the owner looks at the difference, keeps the old file beside the new one, validates the new
+one, installs it and reloads Caddy. In the working repository, with `COMMIT` checked out:
+
+```sh
+diff /etc/caddy/Caddyfile ops/public/Caddyfile
+sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-portraits
+new="$(mktemp -d)" && chmod 755 "$new" && install -m 644 ops/public/Caddyfile "$new/Caddyfile"
+sudo -u caddy caddy validate --adapter caddyfile --config "$new/Caddyfile" &&
+  sudo install -o root -g root -m 644 "$new/Caddyfile" /etc/caddy/Caddyfile &&
+  sudo systemctl reload caddy
+rm -rf -- "$new"
+```
+
+Go on only if the difference is what this release changes. If the site or the machine's other site
+does not answer afterwards, put the copy back and reload.
+
+Once a portrait is public, the check of slow visitors (Stage E) is repeated on a picture: while
+sixteen readers take `https://kirgoussios.com/portraits/NUMBER` slowly, an ordinary page still
+answers within 5 seconds.
 
 ## Going back
 
