@@ -16,7 +16,12 @@ import flask
 import httpx
 import pytest
 from conftest import FROZEN_ENV, KEY
-from test_db import schema_not_utf_8, stored_text_not_utf_8, version_1_file
+from test_db import (
+    schema_not_utf_8,
+    stored_text_not_utf_8,
+    version_1_file,
+    version_4_file,
+)
 from test_portrait_admin import add_failure, add_portrait
 from test_portraits import PICTURE
 from werkzeug.serving import make_server
@@ -1550,3 +1555,19 @@ def test_repaint_without_words_is_refused_even_without_pillow(monkeypatch, portr
         1, "", f"{PORTRAIT_MODEL} has no words to paint; use portrait-remake\n"
     )
     assert portrait_db.execute("SELECT count(*) FROM portrait_failure").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("command", ["portrait-remake", "portrait-repaint"])
+def test_painting_never_upgrades_a_database(portraits_cli, tmp_path, capsys, command):
+    path = tmp_path / "data" / "aiportal.db"
+    path.unlink()
+    version_4_file(path)
+
+    code, out, err = run(capsys, command, PORTRAIT_MODEL)
+
+    assert (code, out) == (1, "")
+    assert "has schema version 4" in err and "Traceback" not in err
+    with closing(sqlite3.connect(path)) as raw:
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert raw.execute("SELECT count(*) FROM sqlite_master WHERE name = 'portrait'").fetchone()[0] == 0
+    assert portraits_cli.requests == []

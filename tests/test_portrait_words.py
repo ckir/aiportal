@@ -224,3 +224,38 @@ def test_too_short_and_no_age_both_reported_in_order():
 def test_long_repetition_is_read_quickly(read):
     assert not read("i am a " * 15 + "a" * 65536)
     assert not read("i am a girl " * 5000)
+
+
+@pytest.mark.parametrize("sentence", [
+    "I am a man of twenty trades, sixteen years old.", "I am a woman of forty sheep, sixteen years old.",
+    "I am a shepherd of forty sheep, sixteen years old.", "I am a leader of thirty scouts, sixteen years old.",
+    "I am a keeper of twenty hens, twelve years old.",
+])
+def test_a_number_of_things_is_no_age(sentence):
+    assert check(sentence + " " + words(60 - len(sentence.split()))) in (["young"], ["no_grown_age"])
+
+
+@pytest.mark.parametrize("sentence", [
+    "I am a small, quiet woman of seventy-one", "I am a woman of sixty with grey hair", "I am a man of sixty.",
+    "I am a woman of sixty and tired", "I am a woman of sixty or so", "I am a man of sixty now",
+    "I am a man of sixty years old", "I am a person of sixty years of age",
+])
+def test_a_woman_or_man_of_an_age_is_grown(sentence):
+    assert states_grown_age(sentence)
+
+
+@pytest.mark.parametrize("sentence", [
+    "I am nearly twenty.", "I am almost twenty.", "I am nearly 20.", "I am almost 20 years old",
+    "I am an almost twenty-year-old with red hair", "I am a nearly 20-year-old", "I am a woman of almost twenty.",
+    "I am a man of nearly 20 with red hair", "I am just nearly twenty.",
+])
+def test_nearly_twenty_is_no_grown_age(sentence):
+    assert not states_grown_age(sentence)
+
+
+@pytest.mark.parametrize("sentence", [
+    "I am nearly thirty.", "I am nearly twenty-five.", "I am almost twenty five and tired", "I am nearly 25.",
+    "I am an almost thirty-year-old", "I am twenty.", "I am a twenty-year-old",
+])
+def test_nearly_more_than_twenty_is_grown(sentence):
+    assert states_grown_age(sentence)

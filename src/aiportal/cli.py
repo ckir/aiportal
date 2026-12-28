@@ -644,7 +644,7 @@ def _paint_command(args: argparse.Namespace) -> int:
         print(portraits_error, file=sys.stderr)
         return 1
     try:
-        # Before the lock and `open_db`, which would both create what is not there.
+        # Before the lock, which would create the data directory, and for a message of its own.
         settings.db_file.stat()
     except FileNotFoundError:
         print("no newsroom data yet", file=sys.stderr)
@@ -667,7 +667,8 @@ def _paint_command(args: argparse.Namespace) -> int:
             if not locked:
                 print("a newsroom run is in progress; try again when it has finished", file=sys.stderr)
                 return 1
-            with closing(open_db(settings.db_file)) as db, make_client(settings) as client:
+            # As the front desk opens it: a command about a portrait never creates or upgrades a database.
+            with closing(open_db_frontdesk(settings.db_file)) as db, make_client(settings) as client:
                 # No prompts: a portrait uses none, and a bad prompts file must not stop one.
                 newsroom = Newsroom(db, client, roster, (), config, clock=_now, portraits=portraits)
                 if args.command == "portrait-remake":
