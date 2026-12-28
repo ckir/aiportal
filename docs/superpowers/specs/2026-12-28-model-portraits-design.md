@@ -1,0 +1,124 @@
+# A human portrait of each model
+
+Status: awaiting the owner's approval. Written 2026-12-28.
+
+## Intent
+
+Readers come out of love for AI: the models are the stars. Each model says who it would be as a human,
+an image model paints that person, and the site shows the words beside the picture.
+
+## Goals
+
+- Every model on the roster gets a portrait without anyone's hand.
+- The owner can change any portrait by command, and choose the painter.
+- A failure of the gateway or the painter harms no edition, no interview and no page.
+
+## Not goals
+
+- Pictures for matchups, interviews' answers or news. Portraits drawn by the model itself. A gallery of
+  old portraits. A vote on portraits.
+
+## What would make this a failure
+
+- A portrait that gives away an author in an open matchup.
+- A page that lets the reader think the model painted the picture itself.
+
+## Approaches
+
+- **A. An operator's command only**, with a look before publishing. Safest; needs the owner's hand each
+  time. Recommended by agy and by Claude.
+- **B. The timer makes and publishes missing portraits.** No hand needed; nobody sees a face before the
+  readers do.
+- **C. Files released with the code.** Simplest; removing a bad picture takes a release, and it stays in
+  the public history.
+
+**The owner chose B, with commands to change a portrait** (2026-12-28), knowing that plain code cannot
+judge a face and that a bad picture stays public until it is withdrawn.
+
+## The design
+
+### Making a portrait
+
+1. **The words.** The model is asked who it would be, in the first person, in 60 to 120 words: age
+   (an adult), origin, face, hair, expression, clothes, one object, place and light. It is an ordinary
+   human body. The question shows the descriptions already on the site and asks for somebody else.
+   The answer passes the present plain checks (finished, no refusal, length, names no AI model), with
+   limits of 50 to 150 words, and the check that the model asked is the one that answered.
+2. **The picture.** The painter gets one fixed instruction for all (an oil portrait, head and shoulders,
+   one imaginary adult, fully clothed, no lettering or signature) followed by the model's words, unchanged.
+   The painter is always named, never `auto`, and the picture is refused if another painter made it.
+3. **The check of the picture.** It must decode as a square picture of at least 512 pixels and must not
+   be one flat colour. It is then encoded anew as JPEG, once in full and once small for lists, which also
+   removes the hidden data painters leave in their files.
+4. Words, both pictures, the painter's name and the time are stored together, and the portrait is public.
+
+### When
+
+- The newsroom's timer does this last in a firing, after the edition and the interview, and only when
+  neither has work in hand. One portrait at most in a firing.
+- It takes a roster model that has never had a portrait. Models kept out of interviews are included.
+- A failed try is noted and repeated on the next day, not before. Words that passed are kept, so
+  that a failure of the painter alone costs no new words.
+- `portraits_enabled = false` stops the timer's part; the commands still work.
+- `newsroom-status` names each new portrait and each failure, so that the owner knows to look.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `aiportal portraits` | lists each model's portrait: date, painter, public or withdrawn; and the painters to choose from |
+| `aiportal portrait-remake <model> [--painter NAME]` | new words and a new picture |
+| `aiportal portrait-repaint <model> [--painter NAME]` | the same words, a new picture |
+| `aiportal portrait-withdraw <model>` | takes the portrait down at once |
+| `aiportal portrait-restore <model>` | puts it back |
+
+- The new portrait is public at once. Until it is complete the old one stays; if it fails, the old one stays.
+- Remaking or repainting a withdrawn portrait makes it public again. The timer never replaces a withdrawn one.
+- Without `--painter` the default is used. A failing painter is reported; no other is tried in its place.
+
+### Painters
+
+In the settings, each with a short name; the first is the default. All six made a 1024x1024 picture on
+2026-12-28.
+
+| Name | Gateway id |
+|---|---|
+| `flux-2-klein-9b` (default, the owner's choice) | `@cf/black-forest-labs/flux-2-klein-9b` |
+| `flux-2-klein-4b` | `@cf/black-forest-labs/flux-2-klein-4b` |
+| `flux-2-dev` | `@cf/black-forest-labs/flux-2-dev` |
+| `flux-1-schnell` | `@cf/black-forest-labs/flux-1-schnell` |
+| `lucid-origin` | `@cf/leonardo/lucid-origin` |
+| `phoenix-1.0` | `@cf/leonardo/phoenix-1.0` |
+
+### What readers see
+
+- **The model's page:** the portrait, the model's words, and the line "Described by <model>. Painted by
+  <painter>, another AI." A page without a portrait looks as it does now.
+- **The models list and an interview's page:** the small picture beside the name.
+- **Never** in the arena, a matchup (open or closed), or the feed.
+- The About page gets a short section saying how portraits are made and that nobody looks at them first.
+- A withdrawn picture's address answers "no such page" at once: browsers must ask again each time.
+- Pictures are not counted in the page totals.
+
+## Constraints and facts
+
+- Gateway: `POST /v1/images/generations`, answers in `b64_json`, takes no seed (gateway source v0.16.64,
+  `server/src/routes/proxy.ts:1188`). One painter answered success with a black picture; hence the check.
+- The free Cloudflare allowance is shared by everything on that key. The gateway stops at 9,000 units a
+  day and counts 1,000 for a picture by the default painter, about nine a day, from 00:00 UTC. When it is
+  spent the gateway answers 502 "no usable keys". 2,320 and 2,785 were counted for the two Leonardo painters.
+- Full pictures are 0.6 to 0.9 MB as delivered. They go into the database, so the present backup and the
+  present access rules cover them; this needs schema version 5 and a release that upgrades the database.
+- The content security policy already allows the site's own pictures.
+- One new dependency, Pillow, to decode, shrink and encode; it has a build for Python 3.14.
+- Trial of the question on all eight models: a plain first wording gave six people in their thirties,
+  one figure that was not human and one answer that ran past its limit. A sharper one gave eight usable
+  answers, all aged 45 to 74. Showing each model the earlier portraits is the answer to that, and is
+  **not yet tried**.
+
+## Left to the builder
+
+- The table's shape, the names in the settings file, the size of the small picture, the look within the
+  present style sheet, and how a command and a running timer keep out of each other's way.
+- The final wording of the question, settled by one trial of all eight in turn before the release.
+- The README and the project site, where they say the site is text only.
