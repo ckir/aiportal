@@ -43,7 +43,16 @@ from aiportal.newsroom_config import (
 )
 from aiportal.page_totals import KINDS, Totals, TotalsError, read_totals, totals_file
 from aiportal.poll import authorship_or_none, poll_once, poll_report
-from aiportal.portrait_config import PortraitConfig, load_portrait_config
+from aiportal.portrait_admin import (
+    ListingConfig,
+    list_portraits,
+    one_line,
+    status_lines,
+)
+from aiportal.portrait_admin import restore as restore_portrait
+from aiportal.portrait_admin import withdraw as withdraw_portrait
+from aiportal.portrait_config import Painter, PortraitConfig, load_portrait_config
+from aiportal.portraits import Failed, Made, Unreached, remake, repaint
 from aiportal.readers import by_day, returning
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
@@ -362,6 +371,7 @@ def _status_of_database(
     interview: InterviewConfig | None,
     *,
     interview_error: ConfigError | None = None,
+    portraits_error: ConfigError | None = None,
 ) -> list[str]:
     """The lines of `newsroom-status` that come before the count of roster members on duty."""
     last_run = db.execute("SELECT max(at) FROM note WHERE kind = 'last_run'").fetchone()[0]
@@ -426,6 +436,9 @@ def _status_of_database(
         " (SELECT count(*) FROM question_suggestion WHERE handled_at IS NULL)"
     ).fetchone()
     lines.append(f"new suggestions: {for_editions} for the daily edition, {for_interviews} for interviews")
+    lines += status_lines(db, config.timezone, now)
+    if portraits_error is not None:
+        lines.append(f"portrait settings: {portraits_error}")
     return lines
 
 
@@ -434,6 +447,7 @@ def _newsroom_status() -> int:
     roster = load_roster(settings.roster_file)
     config = load_newsroom_config(settings.newsroom_file, roster)
     interview, interview_error = _load_interview(settings)
+    _, portraits_error = _load_portraits(settings)
     now = _now()
     try:
         # Not `Path.exists`: it calls a file that cannot be looked at absent.
@@ -450,7 +464,9 @@ def _newsroom_status() -> int:
         if db.execute("PRAGMA user_version").fetchone()[0] == 0:
             print("no newsroom data yet")
             return 0
-        lines = _status_of_database(db, config, now, roster, interview, interview_error=interview_error)
+        lines = _status_of_database(
+            db, config, now, roster, interview, interview_error=interview_error, portraits_error=portraits_error
+        )
         marks = ", ".join("?" * len(roster.editors))
         answering = db.execute(
             "SELECT count(DISTINCT editor_id) FROM attempt WHERE purpose = 'answer' AND accepted = 1"
@@ -458,7 +474,8 @@ def _newsroom_status() -> int:
             (to_db(now - timedelta(hours=24)), *(editor.id for editor in roster.editors)),
         ).fetchone()[0]
         routed = db.execute(
-            "SELECT routed_via FROM attempt WHERE routed_via IS NOT NULL ORDER BY id DESC LIMIT 1"
+            "SELECT routed_via FROM attempt WHERE routed_via IS NOT NULL"
+            " AND purpose NOT IN ('portrait', 'painting') ORDER BY id DESC LIMIT 1"
         ).fetchone()
 
     on_duty = key_error = None
@@ -578,6 +595,122 @@ def _interview_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _portrait_command(args: argparse.Namespace) -> int:
+    """List, withdraw and restore. None takes the newsroom lock: a withdrawal must not wait for a firing."""
+    settings = _settings()
+    writes = args.command != "portraits"
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet", file=sys.stderr if writes else sys.stdout)
+        return 1 if writes else 0
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+
+    open_it = open_db_frontdesk if writes else open_db_readonly
+    with closing(open_it(settings.db_file)) as db:
+        if not writes:
+            db.execute("BEGIN")  # one snapshot, though a run may be writing
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                print("no newsroom data yet")
+                return 0
+        try:
+            if args.command == "portrait-withdraw":
+                lines = [withdraw_portrait(db, args.model_id, _now())]
+            elif args.command == "portrait-restore":
+                lines = [restore_portrait(db, args.portrait_id, _now())]
+            else:
+                # Only the list needs settings: a slip in them must not hinder a withdrawal.
+                roster = load_roster(settings.roster_file)
+                config = load_newsroom_config(settings.newsroom_file, roster)
+                portraits, portraits_error = _load_portraits(settings)
+                if portraits_error is not None:
+                    print(portraits_error, file=sys.stderr)
+                painters = () if portraits is None else portraits.painters
+                lines = list_portraits(db, roster, ListingConfig(config.timezone, painters))
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+    print("\n".join(lines))
+    return 0
+
+
+def _paint_command(args: argparse.Namespace) -> int:
+    """Remake and repaint, under the newsroom's lock: two at once would write the same row."""
+    settings = _settings()
+    portraits, portraits_error = _load_portraits(settings)
+    if portraits_error is not None:
+        print(portraits_error, file=sys.stderr)
+        return 1
+    try:
+        # Before the lock and `open_db`, which would both create what is not there.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet", file=sys.stderr)
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    roster = load_roster(settings.roster_file)
+    editor = roster.get(args.model_id)
+    if args.command == "portrait-remake" and editor is None:
+        print(f"{one_line(args.model_id)} is not on the roster", file=sys.stderr)
+        return 1
+    painter = portraits.painter(args.painter)
+    if painter is None:
+        names = ", ".join(choice.name for choice in portraits.painters)
+        print(f"no painter {one_line(args.painter)!r}; choose from: {names}", file=sys.stderr)
+        return 1
+    config = load_newsroom_config(settings.newsroom_file, roster)
+    try:
+        with _newsroom_lock(settings.data_dir) as locked:
+            if not locked:
+                print("a newsroom run is in progress; try again when it has finished", file=sys.stderr)
+                return 1
+            with closing(open_db(settings.db_file)) as db, make_client(settings) as client:
+                # No prompts: a portrait uses none, and a bad prompts file must not stop one.
+                newsroom = Newsroom(db, client, roster, (), config, clock=_now, portraits=portraits)
+                if args.command == "portrait-remake":
+                    outcome = remake(newsroom, editor, painter, "command")
+                # Asked here: without Pillow, `repaint` would note a failure before it looked for words.
+                elif db.execute("SELECT 1 FROM portrait WHERE editor_id = ?", (args.model_id,)).fetchone() is None:
+                    print(f"{one_line(args.model_id)} has no words to paint; use portrait-remake", file=sys.stderr)
+                    return 1
+                else:
+                    outcome = repaint(newsroom, args.model_id, painter, "command")
+                line = _portrait_outcome(db, args.model_id, painter, outcome)
+    except OSError as error:
+        return _cannot_use(error, settings.data_dir)
+    made = isinstance(outcome, Made) and outcome.public
+    print(line, file=sys.stdout if made else sys.stderr)
+    return 0 if made else 1
+
+
+def _portrait_outcome(
+    db: sqlite3.Connection, model_id: str, painter: Painter, outcome: Made | Failed | Unreached
+) -> str:
+    """What a remake or a repaint came to, and after a failure what is still there."""
+    name = one_line(model_id)
+    if isinstance(outcome, Made):
+        number = outcome.portrait_id
+        if outcome.public:
+            return f"portrait {number} of {name} is public, painted by {painter.name}"
+        return (
+            f"portrait {number} of {name} is kept but not public: the portrait was changed while it was painted;"
+            f" portrait-restore {number} shows it"
+        )
+    if isinstance(outcome, Unreached):
+        return "no portrait made: the gateway was not reached"
+    line = f"no portrait made: {outcome.step}: {one_line(outcome.reason)}"
+    states = {row["state"] for row in db.execute("SELECT state FROM portrait WHERE editor_id = ?", (model_id,))}
+    if "public" in states:
+        line += "; the present one stays"
+    # Not after failed words: any kept ones are then from an earlier try.
+    if outcome.step == "picture" and "words" in states:
+        line += "; the words are kept: portrait-repaint paints them"
+    return line
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         # A path whose name is not UTF-8 is printed with the bytes it has, not a traceback after the work is done.
@@ -607,6 +740,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     which.add_argument("--done", action="extend", nargs="+", metavar="ID",
                        help="mark suggestions as handled: p7, i2 or p1-p7")
     which.add_argument("--all", action="store_true", help="list the handled ones too")
+    commands.add_parser("portraits", help="list the portraits and the painters")
+    for name, text in (
+        ("portrait-remake", "new words and a new picture of a model"),
+        ("portrait-repaint", "a new picture of the words a model has"),
+    ):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("model_id")
+        command.add_argument("--painter", metavar="NAME", help="instead of the default painter")
+    commands.add_parser("portrait-withdraw", help="take a model's portrait down").add_argument("model_id")
+    commands.add_parser("portrait-restore", help="make that portrait the public one again").add_argument(
+        "portrait_id", type=int
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == "poll-once":
@@ -627,6 +772,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _readers()
         if args.command == "suggestions" or args.command.startswith("interview"):
             return _interview_command(args)
+        if args.command in ("portrait-remake", "portrait-repaint"):
+            return _paint_command(args)
+        if args.command.startswith("portrait"):
+            return _portrait_command(args)
         settings = _settings()
         roster = load_roster(settings.roster_file)
         if args.command == "models":

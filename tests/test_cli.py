@@ -13,12 +13,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import flask
+import httpx
 import pytest
 from conftest import FROZEN_ENV, KEY
 from test_db import schema_not_utf_8, stored_text_not_utf_8, version_1_file
+from test_portrait_admin import add_failure, add_portrait
+from test_portraits import PICTURE
 from werkzeug.serving import make_server
 
-from aiportal import cli
+from aiportal import cli, pictures
 from aiportal.db import open_db, to_db
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import load_frontdesk_config
@@ -44,6 +47,8 @@ client_address_header = ""
 INTERVIEWS_ON = FROZEN_ENV["AIPORTAL_INTERVIEW_FILE"]
 INTERVIEWS_OFF = str(Path(__file__).parent / "data" / "interview-off.toml")
 PORTRAITS_OFF = str(Path(__file__).parent / "data" / "portraits-off.toml")
+PORTRAITS_ON = str(Path(__file__).parent / "data" / "portraits.toml")
+REAL_MAKE_CLIENT = cli.make_client
 
 
 @pytest.fixture(autouse=True)
@@ -1291,3 +1296,257 @@ def test_an_error_that_escapes_the_application_is_logged_without_its_text(capfd,
     assert [(r.name, r.getMessage(), r.exc_info) for r in caplog.records] == [
         ("aiportal.frontdesk", "request failed outside the application: RuntimeError", None)
     ]
+
+
+# The portraits' commands. NOW is 2026-12-25 08:00 UTC.
+PORTRAIT_MODEL = "glm-5.3"
+WORDS = "I am sixty-one. " + " ".join(["word"] * 60)
+DEFAULT_PAINTER = "@cf/black-forest-labs/flux-2-klein-9b"
+LUCID = "@cf/leonardo/lucid-origin"
+NO_PAINTER_X = (
+    "no painter 'x'; choose from: flux-2-klein-9b, flux-2-klein-4b, flux-2-dev, flux-1-schnell,"
+    " lucid-origin, phoenix-1.0"
+)
+PORTRAIT_COMMANDS = [
+    ["portraits"],
+    ["portrait-remake", PORTRAIT_MODEL],
+    ["portrait-repaint", PORTRAIT_MODEL],
+    ["portrait-withdraw", PORTRAIT_MODEL],
+    ["portrait-restore", "1"],
+]
+
+
+@pytest.fixture
+def portraits_cli(monkeypatch, newsroom_cli, roster, tmp_path):
+    """A model and two painters that answer as they should, and an empty database."""
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", PORTRAITS_ON)
+    answers(newsroom_cli, roster, PORTRAIT_MODEL, WORDS)
+    for painter_id in (DEFAULT_PAINTER, LUCID):
+        newsroom_cli.paint(painter_id, PICTURE)
+    open_db(tmp_path / "data" / "aiportal.db").close()
+    return newsroom_cli
+
+
+@pytest.fixture
+def portrait_db(portraits_cli, tmp_path):
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        yield db
+
+
+def run(capsys, *argv):
+    code = cli.main(list(argv))
+    captured = capsys.readouterr()
+    assert KEY not in captured.out + captured.err
+    return code, captured.out, captured.err
+
+
+def portrait_states(db):
+    return [tuple(row) for row in db.execute("SELECT id, state FROM portrait ORDER BY id")]
+
+
+def painters_asked(g):
+    bodies = [json.loads(request.content) for request in g.requests if request.url.path == "/v1/images/generations"]
+    return [body["model"] for body in bodies]
+
+
+def test_portrait_remake_and_repaint_make_a_public_portrait(portraits_cli, portrait_db, capsys):
+    public = f"of {PORTRAIT_MODEL} is public, painted by"
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL) == (0, f"portrait 1 {public} flux-2-klein-9b\n", "")
+    assert run(capsys, "portrait-repaint", PORTRAIT_MODEL, "--painter", "lucid-origin") == (
+        0, f"portrait 2 {public} lucid-origin\n", ""
+    )
+
+    assert painters_asked(portraits_cli) == [DEFAULT_PAINTER, LUCID]
+    assert portrait_states(portrait_db) == [(1, "replaced"), (2, "public")]
+    assert {row[0] for row in portrait_db.execute("SELECT made_by FROM portrait")} == {"command"}
+
+
+def test_the_portraits_commands_list_withdraw_and_restore(portraits_cli, portrait_db, capsys):
+    add_portrait(portrait_db, PORTRAIT_MODEL, "public", at=NOW)
+
+    code, out, err = run(capsys, "portraits")
+    lines = out.splitlines()
+    assert (code, err, lines[0]) == (0, "", f"1  2026-12-25  {PORTRAIT_MODEL}  flux-2-klein-9b  public")
+    assert lines[-1].startswith("painters: flux-2-klein-9b (default), ")
+    assert run(capsys, "portrait-withdraw", PORTRAIT_MODEL) == (0, f"portrait 1 of {PORTRAIT_MODEL} withdrawn\n", "")
+    assert run(capsys, "portrait-restore", "1") == (0, f"portrait 1 of {PORTRAIT_MODEL} is public\n", "")
+    assert portraits_cli.requests == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["portrait-remake", "no-such\x1b[31m"], "no-such[31m is not on the roster"),
+        (["portrait-repaint", "glm\x1b-5.3"], f"{PORTRAIT_MODEL} has no words to paint; use portrait-remake"),
+        (["portrait-withdraw", "glm\x1b-5.3"], f"{PORTRAIT_MODEL} has no public portrait"),
+        (["portrait-restore", "1"], "no portrait 1"),
+        (["portrait-restore", str(2**63)], f"no portrait {2**63}"),
+        (
+            ["portrait-remake", PORTRAIT_MODEL, "--painter", "x"],
+            NO_PAINTER_X,
+        ),
+        (
+            ["portrait-repaint", PORTRAIT_MODEL, "--painter", "x"],
+            NO_PAINTER_X,
+        ),
+    ],
+)
+def test_portrait_command_refusals(portraits_cli, portrait_db, capsys, argv, message):
+    # An id with a control character names nothing in the database: it is only echoed without it.
+    assert run(capsys, *argv) == (1, "", message + "\n")
+    assert portraits_cli.requests == []
+    assert portrait_states(portrait_db) == []
+
+
+def test_portrait_restore_of_the_public_one_is_refused(portrait_db, capsys):
+    add_portrait(portrait_db, PORTRAIT_MODEL, "public")
+    assert run(capsys, "portrait-restore", "1") == (1, "", "portrait 1 is already public\n")
+
+
+def test_a_failed_portrait_command_says_what_stays(portraits_cli, portrait_db, roster, capsys):
+    answers(portraits_cli, roster, PORTRAIT_MODEL, "I am sixty-one. Short.")
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL) == (1, "", "no portrait made: words: too_short\n")
+
+    add_portrait(portrait_db, PORTRAIT_MODEL, "public")
+    answers(portraits_cli, roster, PORTRAIT_MODEL, WORDS)
+    portraits_cli._behaviours[DEFAULT_PAINTER] = lambda request: httpx.Response(502, text="private gateway text")
+    stays = "no portrait made: picture: error 502; the present one stays"
+    assert run(capsys, "portrait-repaint", PORTRAIT_MODEL) == (1, "", stays + "\n")
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL) == (
+        1, "", stays + "; the words are kept: portrait-repaint paints them\n"
+    )
+    assert (1, "public") in portrait_states(portrait_db)
+
+
+def test_a_portrait_command_that_does_not_reach_the_gateway(portraits_cli, portrait_db, capsys):
+    portraits_cli.disconnect(PORTRAIT_MODEL)
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL) == (
+        1, "", "no portrait made: the gateway was not reached\n"
+    )
+
+
+def test_a_portrait_changed_while_it_was_painted_is_not_made_public(portraits_cli, portrait_db, capsys):
+    portraits_cli.on_request(DEFAULT_PAINTER, lambda request: add_portrait(portrait_db, PORTRAIT_MODEL, "public"))
+
+    code, out, err = run(capsys, "portrait-remake", PORTRAIT_MODEL)
+
+    # The words were kept as 1 before the painter was asked; the row added meanwhile is 2.
+    assert (code, out) == (1, "")
+    assert err == (
+        f"portrait 1 of {PORTRAIT_MODEL} is kept but not public: the portrait was changed while it was"
+        " painted; portrait-restore 1 shows it\n"
+    )
+    assert portrait_states(portrait_db) == [(1, "replaced"), (2, "public")]
+
+
+def test_the_newsroom_lock_stops_painting_but_not_withdrawal(portraits_cli, portrait_db, tmp_path, capsys):
+    add_portrait(portrait_db, PORTRAIT_MODEL, "public")
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for command in ("portrait-remake", "portrait-repaint"):
+            assert run(capsys, command, PORTRAIT_MODEL) == (
+                1, "", "a newsroom run is in progress; try again when it has finished\n"
+            )
+        assert run(capsys, "portrait-withdraw", PORTRAIT_MODEL)[0] == 0
+        assert run(capsys, "portrait-restore", "1")[0] == 0
+    assert portraits_cli.requests == []
+
+
+@pytest.mark.parametrize("command", ["portrait-remake", "portrait-repaint"])
+def test_painting_holds_the_newsroom_lock(portraits_cli, portrait_db, tmp_path, capsys, command):
+    add_portrait(portrait_db, PORTRAIT_MODEL, "public")
+    held = []
+
+    def look(request):
+        with cli._newsroom_lock(tmp_path / "data") as locked:
+            held.append(not locked)
+
+    portraits_cli.on_request(DEFAULT_PAINTER, look)
+
+    assert run(capsys, command, PORTRAIT_MODEL)[0] == 0
+
+    assert held == [True]
+
+
+def test_withdraw_and_restore_need_neither_the_portrait_settings_nor_a_key(
+    monkeypatch, portrait_db, tmp_path, capsys
+):
+    add_portrait(portrait_db, PORTRAIT_MODEL, "public")
+    bad = tmp_path / "bad-portraits.toml"
+    bad.write_text("painters = ")
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", str(bad))
+    monkeypatch.setattr(cli, "make_client", REAL_MAKE_CLIENT)
+    assert not (tmp_path / "gateway.key").exists()
+
+    assert run(capsys, "portrait-withdraw", PORTRAIT_MODEL)[0] == 0
+    assert run(capsys, "portrait-restore", "1")[0] == 0
+
+    code, out, err = run(capsys, "portraits")
+    assert (code, out.splitlines()[0].endswith("  public"), str(bad) in err) == (0, True, True)
+    assert "painters:" not in out
+    for command in ("portrait-remake", "portrait-repaint"):
+        code, out, err = run(capsys, command, PORTRAIT_MODEL)
+        assert (code, out, str(bad) in err) == (1, "", True)
+
+
+def test_painting_works_while_the_timer_is_switched_off(monkeypatch, portraits_cli, capsys):
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", PORTRAITS_OFF)
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL)[0] == 0
+
+
+@pytest.mark.parametrize("argv", PORTRAIT_COMMANDS)
+def test_portrait_commands_without_a_database(monkeypatch, newsroom_cli, tmp_path, capsys, argv):
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", PORTRAITS_ON)
+    listing = argv == ["portraits"]
+    expected = (0, "no newsroom data yet\n", "") if listing else (1, "", "no newsroom data yet\n")
+
+    assert run(capsys, *argv) == expected
+    assert not (tmp_path / "data").exists()
+    assert newsroom_cli.requests == []
+
+
+def test_status_names_the_portraits_after_the_suggestions(monkeypatch, portrait_db, tmp_path, capsys):
+    add_portrait(portrait_db, "gpt-oss-120b", "public", at=NOW)
+    add_failure(portrait_db, PORTRAIT_MODEL, NOW)
+    bad = tmp_path / "bad-portraits.toml"
+    bad.write_text("painters = ")
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", str(bad))
+
+    lines = status(capsys)
+
+    start = next(number for number, line in enumerate(lines) if line.startswith("new suggestions: ")) + 1
+    at = "2026-12-25T08:00:00.000000Z"
+    assert lines[start : start + 2] == [
+        f"portrait made: gpt-oss-120b at {at} by timer, painter flux-2-klein-9b",
+        f"portrait failed: {PORTRAIT_MODEL} at {at} by timer: picture: error 502",
+    ]
+    assert lines[start + 2].startswith(f"portrait settings: cannot load {bad}:")
+    assert lines[start + 3].startswith("roster on duty")
+
+
+def test_a_portrait_call_is_not_a_writers_delivery_or_request(portrait_db, capsys):
+    add_answer(portrait_db, PORTRAIT_MODEL, 1)
+    portrait_db.execute("UPDATE attempt SET routed_via = 'host/writer'")
+    for purpose in ("portrait", "painting"):
+        portrait_db.execute(
+            "INSERT INTO attempt (editor_id, purpose, started_at, outcome, accepted, routed_via)"
+            " VALUES ('gpt-oss-120b', ?, ?, 'answered', 1, 'host/painter')",
+            (purpose, to_db(NOW)),
+        )
+
+    lines = status(capsys)
+
+    assert "last routed via: host/writer" in lines
+    assert "roster answered in the last 24 hours: 1" in lines
+
+
+def test_repaint_without_words_is_refused_even_without_pillow(monkeypatch, portraits_cli, portrait_db, capsys):
+    def missing():
+        raise pictures.PictureToolMissing
+
+    monkeypatch.setattr("aiportal.pictures.load", missing)
+
+    assert run(capsys, "portrait-repaint", PORTRAIT_MODEL) == (
+        1, "", f"{PORTRAIT_MODEL} has no words to paint; use portrait-remake\n"
+    )
+    assert portrait_db.execute("SELECT count(*) FROM portrait_failure").fetchone()[0] == 0
