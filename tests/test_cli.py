@@ -1594,3 +1594,25 @@ def test_painting_never_upgrades_a_database(portraits_cli, tmp_path, capsys, com
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 4
         assert raw.execute("SELECT count(*) FROM sqlite_master WHERE name = 'portrait'").fetchone()[0] == 0
     assert portraits_cli.requests == []
+
+
+UNKNOWN_UPSTREAM = "minimax-m3.1-flash"  # in the frozen roster with no upstream id
+
+
+def test_remake_of_a_model_that_cannot_be_asked_is_refused_at_once(portraits_cli, portrait_db, roster, capsys):
+    assert roster.get(UNKNOWN_UPSTREAM).upstream_ids == ()
+
+    assert run(capsys, "portrait-remake", UNKNOWN_UPSTREAM) == (
+        1, "", f"{UNKNOWN_UPSTREAM} cannot be asked: the roster gives no upstream id for it\n"
+    )
+
+    assert portraits_cli.requests == []
+    assert portrait_db.execute("SELECT count(*) FROM portrait_failure").fetchone()[0] == 0
+
+
+def test_stored_words_of_a_model_that_cannot_be_asked_are_repainted(portraits_cli, portrait_db, capsys):
+    add_portrait(portrait_db, UNKNOWN_UPSTREAM, "words")
+
+    assert run(capsys, "portrait-repaint", UNKNOWN_UPSTREAM) == (
+        0, f"portrait 1 of {UNKNOWN_UPSTREAM} is public, painted by flux-2-klein-9b\n", ""
+    )

@@ -656,6 +656,10 @@ def _paint_command(args: argparse.Namespace) -> int:
     if args.command == "portrait-remake" and editor is None:
         print(f"{one_line(args.model_id)} is not on the roster", file=sys.stderr)
         return 1
+    # No answer could be proved its own. A repaint asks the model nothing, so it goes on.
+    if args.command == "portrait-remake" and not editor.upstream_ids:
+        print(f"{one_line(args.model_id)} cannot be asked: the roster gives no upstream id for it", file=sys.stderr)
+        return 1
     painter = portraits.painter(args.painter)
     if painter is None:
         names = ", ".join(choice.name for choice in portraits.painters)
