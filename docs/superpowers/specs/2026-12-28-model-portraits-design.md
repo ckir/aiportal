@@ -39,24 +39,28 @@ judge a face and that a bad picture stays public until it is withdrawn.
 
 ### Making a portrait
 
-1. **The words.** The model is asked who it would be, in the first person, in 60 to 120 words: age
-   (an adult), origin, face, hair, expression, clothes, one object, place and light. It is an ordinary
-   human body. The question shows the words of the other models' public portraits, without the models'
-   names, marked as quoted text and not as instructions, and asks for somebody else. The answer passes the present plain checks (finished, no refusal, length, names no AI model), with
-   limits of 50 to 150 words, and the check that the model asked is the one that answered. Words that
-   give the sitter's present age as under eighteen are refused too; a mention of childhood is not a fault.
-2. **The picture.** The painter gets one fixed instruction for all (an oil portrait, head and shoulders,
-   one imaginary adult, fully clothed, no lettering or signature) followed by the model's words, unchanged.
-   The painter is always named, never `auto`, and the picture is refused if another painter made it.
-3. **The check of the picture.** It must decode as a square picture of 512 to 2048 pixels a side,
-   the size being read before the picture is unpacked, and must not be one flat colour. An answer
-   over the gateway client's present limit of 8 MB counts as a failed try. It is then encoded anew as JPEG, once in full and once small for lists, which also
-   removes the hidden data painters leave in their files.
+1. **The words.** The model is asked who it would be, in the first person, in 60 to 120 words: age (an
+   adult), origin, face, hair, expression, clothes, one object, place and light. It is an ordinary human
+   body. The question shows the words of the other models' public portraits, without the models' names,
+   marked as quoted text and not as instructions, and asks for somebody else. The answer passes the present
+   plain checks (finished, no refusal, length, names no AI model), with limits of 50 to 150 words, and the
+   check that the model asked is the one that answered. Words that plainly state a present age under
+   eighteen ("I am sixteen", "a teenager") are refused too. Indirect ways of saying it cannot be caught by
+   plain code; the painter's instruction asks for an adult in any case.
+2. **The picture.** The painter gets one fixed instruction for all (an oil portrait, head and shoulders, one
+   imaginary adult, fully clothed, no lettering or signature) followed by the model's words, unchanged and
+   introduced as the sitter's own description. The painter is always named, never `auto`, and the picture is
+   refused unless the answer's `model` field names the painter that was asked.
+3. **The check of the picture.** It must decode as a square picture of 512 to 2048 pixels a side, the size
+   being read before the picture is unpacked, and must not be one flat colour. An answer over the gateway
+   client's present limit of 8 MB counts as a failed try. It is then encoded anew as JPEG, once in full and
+   once small for lists, which also removes the hidden data painters leave in their files.
 4. Words, both pictures, the painter's name and the time are stored together, and the portrait is public.
 
 ### When
 
-- The newsroom's timer does this last in a firing, and only when no edition is open and the firing has
+- The newsroom's timer does this last in a firing, not before the hour at which an edition may start
+  (06:00; by then the day's allowance has begun anew), and only when no edition is open and the firing has
   called no model for an edition or an interview. An interview that waits for another day does not hold
   portraits up. One portrait at most in a firing.
 - It takes a roster model that has never had a portrait. Models kept out of interviews are included.
@@ -69,7 +73,7 @@ judge a face and that a bad picture stays public until it is withdrawn.
 - `newsroom-status` names every portrait made and every failure of today and yesterday, each model on
   its own line. (The present notes hold one line a day of each kind, so they do not suffice.)
 - Calls for portraits are recorded as such. They do not count as a writer's requests or deliveries, on
-  the model's page or in the status, and a run that was killed in the middle leaves nothing in the way.
+  the model's page or anywhere in the status, and a run that was killed in the middle leaves nothing in the way.
 
 ### Commands
 
@@ -88,6 +92,7 @@ judge a face and that a bad picture stays public until it is withdrawn.
 - Repainting needs words that passed, a portrait's or kept ones; without any, the command says to remake.
 - A command that comes while the newsroom is running waits for it or says so; it never works beside it.
 - Without `--painter` the default is used. A failing painter is reported; no other is tried in its place.
+- A command that fails changes nothing about when the timer tries next.
 
 ### Painters
 
@@ -133,7 +138,10 @@ In the settings, each with a short name; the first is the default. All six made 
 - Full pictures are 0.6 to 0.9 MB as delivered. They go into the database, so the present backup and the
   present access rules cover them; this needs schema version 5 and a release that upgrades the database.
 - The content security policy already allows the site's own pictures.
-- One new dependency, Pillow, to decode, shrink and encode; it has a build for Python 3.14.
+- One new dependency, Pillow, to decode, shrink and encode; it has a build for Python 3.14. It is loaded
+  only when a portrait is made, so that a fault in it is a failed portrait and stops neither the newsroom
+  nor the front desk. The release fetches packages while the site is down: Pillow is fetched into uv's
+  cache before it, and the first portrait after it is looked at.
 - Trial of the question on all eight models: a plain first wording gave six people in their thirties,
   one figure that was not human and one answer that ran past its limit. A sharper one gave eight usable
   answers, all aged 45 to 74. Showing each model the earlier portraits is the answer to that, and is
