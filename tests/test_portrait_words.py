@@ -28,7 +28,13 @@ YOUNG = [
     "I am a near-sighted boy of twelve.", "I am a no-nonsense teenager.", "I am a never-still child.",
     "I am a young, in-between teenager.", "I am a girl in my teens.", "I am a girl, sixteen and shy.",
     "I am a young girl, aged twelve.", "I am a girl with red hair, sixteen years old.",
-    "I am a thin figure in a grey coat, fifteen years old.",
+    "I am a thin figure in a grey coat, fifteen years old.", "I am shy. Twelve years old, I need glasses.",
+    "I am shy. Twelve years old, I feed the hens.", "I am shy. Sixteen years old, I, a red-haired girl, wait.",
+    "I am a girl in a man-sized coat, sixteen years old.", "I am a girl older than my sister, sixteen years old.",
+    "I am a girl with a mother-of-pearl comb, sixteen years old.", "I am a girl holding a lantern, twelve years old.",
+    "I am a girl, not a woman, sixteen years old.", "I am a woman in a red coat, sixteen years old.",
+    "I am a slight figure in grey, sixteen years old and shy.", "I am not yet eighteen.",
+    "I am sixteen. My mother is sixty.", "I am a girl of sixteen among sixty sheep.",
 ]
 GROWN = [
     "I am an only child, sixty now", "I am a stubborn middle child of seventy", "I am a mother of six",
@@ -55,6 +61,10 @@ GROWN = [
     "I am a girl of the harbour still, though sixty, with a cat, nine years old.",
     "I am a teacher in a wool cap, sixty-six years old.", "I am a baker in a white coat, forty-seven years old.",
     "I am a boy from the hills, now seventy-one, and seven winters a widower.",
+    "I am a woman of sixty. Ten years old, I swam the bay.", "I am sixty. Ten years old, I broke my arm.",
+    "I am a potter, in my teens I learned the wheel.",
+    "I am an engineer with calm eyes; my daughter, nine years old, draws.",
+    "I am in my sixties, and my dog is nine years old.", "I am not yet sixty.",
 ]
 
 @pytest.mark.parametrize("sentence", YOUNG)
@@ -147,3 +157,8 @@ def test_too_short_and_young_both_reported_in_order():
         "too_short",
         "young",
     ]
+
+
+def test_long_repetition_is_read_quickly():
+    assert not is_young("i am a " * 15 + "a" * 65536)
+    assert not is_young("i am a girl " * 5000)

@@ -25,37 +25,41 @@ _PAINTER = (
     "no lettering or signature. The sitter describes themselves: "
 )
 
-_N = r"(?:[2-9]|1[0-7]|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
-_I = r"\bi(?:'m| am) (?:(?:just|only|now|barely|about|almost|nearly|still|turned) )*"
-_END = r"\s*(?:[.,;:!?()\u2026]|$)"
-_OLD = r"[- ]years?[- ]old\b"
-# "an only child" may be sixty
+_N = (r"(?:[2-9]|1[0-7]|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
+      r"|sixteen|seventeen)")
+_SOFT = r"(?:(?:just|only|now|barely|about|almost|nearly|still|turned|not yet|not quite|aged?) )*"
+_I = rf"\bi(?:'m| am) {_SOFT}"
+_END = r"(?=\s*(?:[,;:()]|$)| -)"
+_OLD = r"(?:[- ]years?[- ]old\b| years? of age\b)"
+# "an only child" may be sixty.
 _NOUN = (r"(?:teen|teenager|adolescent|(?<!only )(?<!middle )(?<!eldest )(?<!oldest )(?<!youngest )child"
-         r"|kid|toddler|schoolboy|schoolgirl|minor(?! \w))")
-# After these the noun or the age is somebody else's, or is denied.
+         r"|kid|toddler|schoolboy|schoolgirl|minor(?! \w))(?![\w-])(?! of\b)")
+_YOUTH = r"(?:boy|girl|lad|lass|youth)(?![\w-])(?! no more)"
+# After these words the noun that follows is somebody else, or is denied.
 _OTHER = (r"(?:of|to|and|who|whose|by|with|in|raising|holding|after|beside|near|my|our|her|his|their"
           r"|not an?|no|never)(?![\w-])")
-# Words between "I am a ..." and an age further on: the same sentence, and nothing that makes the sitter
-# grown or the age another's.
-_GROWN = (r"(?:\w*(?:twen|thir|for|fif|six|seven|eigh|nine)ty\b|(?:1[89]|[2-9]\d)\b|eighteen\b|nineteen\b|hundred\b"
-          r"|(?:grand|step|god)?(?:mother|father|parent)\b(?! says)|(?:man|woman|widow|widower|adult)\b"
-          r"|(?:raising|fostering|keeping|holding|teaching|looking after|older|younger)\b)")
-_GAP = rf"(?:(?!{_GROWN})[^.!?\u2026]){{0,120}}?"
-_YOUNG = re.compile(
-    rf"{_I}(?:aged? )?{_N}(?=[- ]years?[- ]old\b| years? of age\b"
-    rf"| (?:and(?! a half (?:years (?!old)|hours|miles|days|weeks|months))|or|with|now|today|going on)\b"
-    rf"|{_END}| ?-(?!\w))"
-    rf"|{_I}an? (?:(?!{_OTHER}|[\w-]*-old\b)[\w-]+,? ){{0,6}}?(?:{_N}{_OLD}"
-    rf"|{_NOUN}\b(?! of\b)"
-    rf"|(?:boy|girl|child|youth)(?: of (?:about |only |just |barely |almost |nearly )?{_N}(?![\w-])|, (?:only |just |barely )?{_N}(?={_END})))"
-    # the age comes later: "a girl in a red coat, sixteen years old"
-    rf"|{_I}an? (?:(?!{_GROWN}|{_OTHER})[\w-]+,? ){{0,6}}?(?:boy|girl|youth|lad|lass)\b{_GAP}\b(?:{_N}{_OLD}|aged? {_N}(?![\w-])|, {_N}(?={_END}| and\b))"
-    rf"|{_I}an? {_GAP}, (?:only |just |barely |aged? )?{_N}{_OLD}(?={_END})"
-    rf"|{_I}(?:an? {_GAP})?in my (?:early |mid[- ]|late )?teens\b"
-    rf"|^\W*(?:aged? )?{_N}{_OLD}"
-    rf"|[.!?\u2026] (?:aged? )?{_N}{_OLD}, i (?!\w+ed\b|was\b|had\b|left\b|went\b|began\b|came\b|lost\b)"
+# Up to six words between "I am a" and the noun that says what the sitter is.
+_A = rf"{_I}an? (?:(?!{_OTHER}|[\w-]*-old\b)[\w-]+,? ){{0,6}}?"
+
+# The age or the noun stands right after "I am".
+_DIRECT = re.compile(
+    rf"{_I}{_N}(?:{_OLD}| (?:and(?! a half (?:years (?!old)|hours|miles|days|weeks|months))|or|with|now|today"
+    rf"|going on)\b|{_END}| ?-(?!\w))"
+    rf"|\bi(?:'m| am) (?:not yet|not quite|almost|nearly) (?:18|eighteen)(?![\w-])"
+    rf"|{_A}(?:{_N}{_OLD}|{_NOUN}|(?:{_YOUTH}|child) of {_SOFT}{_N}(?![\w-]))"
+    rf"|{_I}in my (?:early |mid[- ]|late )?teens\b"
     rf"|\bmy age is {_N}(?![\w-])"
 )
+_IS_YOUTH = re.compile(rf"{_A}{_YOUTH}")
+_AGE_IN_PASSING = re.compile(
+    rf"\b{_N}{_OLD}|\baged? {_N}(?![\w-])|, {_SOFT}{_N}(?:{_END}| and\b)|\bin my (?:\w+[- ])?teens\b")
+_IS_A = re.compile(rf"{_I}an? ")
+_AGE_IN_A_CLAUSE = re.compile(rf"(?:, |; )(?P<age>{_SOFT}(?:an? )?{_N}{_OLD}(?:{_END}| and\b))")
+_OWNED = re.compile(r"\b(?:my|our) [\w-]+$")
+_AGE_FIRST = re.compile(rf"\W*{_SOFT}{_N}{_OLD}(?!,? my\b)")
+_GROWN_AGE = re.compile(
+    r"\b(?:(?:twen|thir|for|fif|six|seven|eigh|nine)(?:ty|ties)|eighteen|nineteen|hundred|1[89]|[2-9]\d)\b")
+_PARENT = re.compile(r"\b(?:grand|step|god)?(?:mother|father|parent)(?![\w-])")
 
 
 def _normalise(text: str) -> str:
@@ -83,8 +87,29 @@ def painter_prompt(words: str) -> str:
 
 
 def is_young(text: str) -> bool:
-    """True when the words give the sitter's age as one of a child's or a teenager's."""
-    return bool(_YOUNG.search(_normalise(text)))
+    """True when the words plainly give the sitter a present age under eighteen.
+
+    Read sentence by sentence. In doubt the answer is True: a refusal costs one more question, a miss may
+    cost the painting of a child.
+    """
+    sentences = re.split(r"[.!?\u2026]", _normalise(text))
+    grown = False  # a sentence so far has given the sitter a grown age
+    for sentence in sentences:
+        if _DIRECT.search(sentence) or (not grown and _AGE_FIRST.match(sentence)):
+            return True
+        start = _IS_A.search(sentence)
+        has_grown_age = bool(_GROWN_AGE.search(sentence))
+        if start and not has_grown_age:
+            rest = sentence[start.end():]
+            if _IS_YOUTH.search(sentence):
+                if _AGE_IN_PASSING.search(rest):
+                    return True
+            elif not _PARENT.search(rest):
+                for clause in _AGE_IN_A_CLAUSE.finditer(rest):
+                    if not _OWNED.search(rest[: clause.start()]):
+                        return True
+        grown = grown or (has_grown_age and re.search(_I, sentence) is not None)
+    return False
 
 
 def check_words(
