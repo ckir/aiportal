@@ -96,7 +96,8 @@ judge a face and that a bad picture stays public until it is withdrawn.
   most one public portrait.
 - Remaking or repainting a withdrawn portrait makes it public again. The timer never replaces a withdrawn one.
 - Repainting needs words that passed, a portrait's or kept ones; without any, the command says to remake.
-- A command that comes while the newsroom is running waits for it or says so; it never works beside it.
+- A remake or a repaint that comes while the newsroom is running says that a run is in progress and stops; it
+  never works beside it. Withdraw and restore act at once.
 - Without `--painter` the default is used. A failing painter is reported; no other is tried in its place.
 - A command that fails changes nothing about when the timer tries next.
 

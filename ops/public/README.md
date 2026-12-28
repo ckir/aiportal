@@ -88,6 +88,17 @@ The report of a run that failed or was interrupted, by Ctrl-C or by a closed ter
 to a file of its own in `~/.local/state/aiportal`; `undo.py` does the same. A command that does not end
 within 10 minutes fails its step, and may still be running.
 
+The environments are synchronised while the site is down, so a release that adds a package (Pillow,
+for the portraits) must not depend on the network then. Before it, the owner fetches the package into
+uv's cache: in the working repository, with `COMMIT` checked out, run
+
+```sh
+UV_PROJECT_ENVIRONMENT="$(mktemp -d)" uv sync --locked --python /usr/bin/python3.14
+```
+
+It uses the interpreter the release uses and leaves the working environment alone. The release runs
+`uv` as the owner too, so it reads the same cache.
+
 ## Going back
 
 To take the site back to the old arrangement, the owner runs:
