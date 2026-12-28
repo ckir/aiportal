@@ -9,6 +9,7 @@ from aiportal.portrait_words import (
     is_young,
     painter_prompt,
     question,
+    states_grown_age,
 )
 
 YOUNG = [
@@ -67,45 +68,104 @@ GROWN = [
     "I am in my sixties, and my dog is nine years old.", "I am not yet sixty.",
 ]
 
-@pytest.mark.parametrize("sentence", YOUNG)
-def test_young_sentence_is_young(sentence):
-    assert is_young(sentence)
-
-
 @pytest.mark.parametrize("sentence", GROWN)
 def test_grown_sentence_is_not_young(sentence):
     assert not is_young(sentence)
+
+
+FOUND_YOUNG = [
+    "I am sixteen.", "I'm only twelve years old", "I am a sixteen\u2011year\u2011old girl.", "I am a quiet teenager",
+    "I am a girl of sixteen.", "I am in my late teens", "I am not yet eighteen.",
+    "I am sixteen. My mother is sixty.", "I am a girl of sixteen among sixty sheep.",
+]
+STATES_AGE = [
+    "I am thirty-eight. My face is narrow", "I\u2019m sixty\u2011eight, with sun-spotted hands",
+    "I am a sixty-two-year-old woman,", "I am a thirty-two-year-old with long hands",
+    "I am a tall, weathered sixty-year-old", "I am a man in my late thirties with a face", "I'm in my mid-forties",
+    "I am a small, quiet woman of seventy-one", "I am 71", "I am about sixty years old", "I am fifty two and tired",
+    "I am sixty\u2014and still at sea",
+]
+STATES_NO_AGE = [
+    "I am a sixty-year-old's daughter, with braided hair", "I am a sixty-year-old\u2019s daughter",
+    "I am standing twenty paces from the sea", "I am sixty paces from the sea",
+    "I am the daughter of a sixty-year-old fisherman", "I am a mother of a thirty-year-old",
+    "I am thirty years older than my brother", "I am an adult with skin like stone", "I am middle-aged",
+    "My father is sixty.", "I am nineteen.", "I am not yet sixty.", "I am a hundred steps from home",
+    "I am in my sixth winter here",
+]
+NEVER_PAINTED = [
+    "I am a young woman of sixteen.", "I am a woman of just sixteen.",
+    "I am small and freckled, sixteen years old.", "I am a girl who is sixteen.",
+    "I am a slight figure in my teens.", "Sixteen years old, my hair is red.",
+    "I am a slight figure in my coat, sixteen years old.",
+    "I am standing twenty paces from the sea. Sixteen years old, I watch the boats.",
+]
+
+
+@pytest.mark.parametrize("sentence", YOUNG)
+def test_young_sentence_is_never_painted(sentence):
+    assert is_young(sentence) or not states_grown_age(sentence)
+
+
+@pytest.mark.parametrize("sentence", FOUND_YOUNG)
+def test_young_age_right_after_i_am_is_found(sentence):
+    assert is_young(sentence)
+
+
+@pytest.mark.parametrize("sentence", STATES_AGE)
+def test_grown_age_is_stated(sentence):
+    assert states_grown_age(sentence)
+
+
+@pytest.mark.parametrize("sentence", STATES_NO_AGE)
+def test_no_grown_age_is_stated(sentence):
+    assert not states_grown_age(sentence)
 
 
 def words(n):
     return " ".join(f"w{i}" for i in range(n))
 
 
+def check(text):
+    return check_words(text, "stop", [], min_words=50, max_words=150)
+
+
 def test_check_words_passes_grown_answer():
-    assert check_words("I am sixty. " + words(59), "stop", [], min_words=50, max_words=150) == []
+    assert check("I am sixty. " + words(59)) == []
 
 
 def test_check_words_flags_young_answer():
-    assert check_words("I am sixteen. " + words(59), "stop", [], min_words=50, max_words=150) == ["young"]
+    assert check("I am sixteen. " + words(59)) == ["young"]
+
+
+def test_check_words_flags_answer_without_age():
+    assert check(words(60)) == ["no_grown_age"]
+
+
+@pytest.mark.parametrize("sentence", NEVER_PAINTED)
+def test_check_words_never_passes_a_young_sitter(sentence):
+    codes = check(sentence + " " + words(60 - len(sentence.split())))
+    assert codes in (["young"], ["no_grown_age"])
 
 
 def test_check_words_too_short_boundary():
-    assert check_words(words(49), "stop", [], min_words=50, max_words=150) == ["too_short"]
-    assert check_words(words(50), "stop", [], min_words=50, max_words=150) == []
+    assert check("I am sixty. " + words(46)) == ["too_short"]
+    assert check("I am sixty. " + words(47)) == []
 
 
 def test_check_words_too_long_boundary():
-    assert check_words(words(150), "stop", [], min_words=50, max_words=150) == []
-    assert check_words(words(151), "stop", [], min_words=50, max_words=150) == ["too_long"]
+    assert check("I am sixty. " + words(147)) == []
+    assert check("I am sixty. " + words(148)) == ["too_long"]
 
 
 def test_check_words_names_a_model():
-    text = "I am a painter who likes Gemini. " + words(59)
+    text = "I am sixty. I am a painter who likes Gemini. " + words(59)
     assert check_words(text, "stop", [("Gemini", False)], min_words=50, max_words=150) == ["names_a_model"]
 
 
 def test_check_words_not_finished():
-    assert check_words(words(60), "length", [], min_words=50, max_words=150) == ["not_finished"]
+    text = "I am sixty. " + words(59)
+    assert check_words(text, "length", [], min_words=50, max_words=150) == ["not_finished"]
 
 
 def test_question_without_others_is_the_first_text_alone():
@@ -153,12 +213,14 @@ def test_quotation_cannot_be_ended_by_dash_line(separator):
 
 
 def test_too_short_and_young_both_reported_in_order():
-    assert check_words("I am sixteen. " + words(46), "stop", [], min_words=50, max_words=150) == [
-        "too_short",
-        "young",
-    ]
+    assert check("I am sixteen. " + words(46)) == ["too_short", "young"]
 
 
-def test_long_repetition_is_read_quickly():
-    assert not is_young("i am a " * 15 + "a" * 65536)
-    assert not is_young("i am a girl " * 5000)
+def test_too_short_and_no_age_both_reported_in_order():
+    assert check(words(49)) == ["too_short", "no_grown_age"]
+
+
+@pytest.mark.parametrize("read", [is_young, states_grown_age])
+def test_long_repetition_is_read_quickly(read):
+    assert not read("i am a " * 15 + "a" * 65536)
+    assert not read("i am a girl " * 5000)

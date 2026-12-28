@@ -29,7 +29,8 @@ _N = (r"(?:[2-9]|1[0-7]|two|three|four|five|six|seven|eight|nine|ten|eleven|twel
       r"|sixteen|seventeen)")
 _SOFT = r"(?:(?:just|only|now|barely|about|almost|nearly|still|turned|not yet|not quite|aged?) )*"
 _I = rf"\bi(?:'m| am) {_SOFT}"
-_END = r"(?=\s*(?:[,;:()]|$)| -)"
+# A punctuation mark, a dash or the end of the words.
+_END = r"(?=\s*(?:[.,;:!?()\u2026]|$)| -| ?-(?!\w))"
 _OLD = r"(?:[- ]years?[- ]old\b| years? of age\b)"
 # "an only child" may be sixty.
 _NOUN = (r"(?:teen|teenager|adolescent|(?<!only )(?<!middle )(?<!eldest )(?<!oldest )(?<!youngest )child"
@@ -41,25 +42,31 @@ _OTHER = (r"(?:of|to|and|who|whose|by|with|in|raising|holding|after|beside|near|
 # Up to six words between "I am a" and the noun that says what the sitter is.
 _A = rf"{_I}an? (?:(?!{_OTHER}|[\w-]*-old\b)[\w-]+,? ){{0,6}}?"
 
-# The age or the noun stands right after "I am".
+# All it matches: "I am" and an age under eighteen, or "nearly eighteen" and the like; "I am a ..." and such an age in
+# years old, a noun for a child, or a boy, girl or child of such an age; "I am in my teens"; "my age is" such an age.
 _DIRECT = re.compile(
     rf"{_I}{_N}(?:{_OLD}| (?:and(?! a half (?:years (?!old)|hours|miles|days|weeks|months))|or|with|now|today"
-    rf"|going on)\b|{_END}| ?-(?!\w))"
+    rf"|going on)\b|{_END})"
     rf"|\bi(?:'m| am) (?:not yet|not quite|almost|nearly) (?:18|eighteen)(?![\w-])"
     rf"|{_A}(?:{_N}{_OLD}|{_NOUN}|(?:{_YOUTH}|child) of {_SOFT}{_N}(?![\w-]))"
     rf"|{_I}in my (?:early |mid[- ]|late )?teens\b"
     rf"|\bmy age is {_N}(?![\w-])"
 )
-_IS_YOUTH = re.compile(rf"{_A}{_YOUTH}")
-_AGE_IN_PASSING = re.compile(
-    rf"\b{_N}{_OLD}|\baged? {_N}(?![\w-])|, {_SOFT}{_N}(?:{_END}| and\b)|\bin my (?:\w+[- ])?teens\b")
-_IS_A = re.compile(rf"{_I}an? ")
-_AGE_IN_A_CLAUSE = re.compile(rf"(?:, |; )(?P<age>{_SOFT}(?:an? )?{_N}{_OLD}(?:{_END}| and\b))")
-_OWNED = re.compile(r"\b(?:my|our) [\w-]+$")
-_AGE_FIRST = re.compile(rf"\W*{_SOFT}{_N}{_OLD}(?!,? my\b)")
-_GROWN_AGE = re.compile(
-    r"\b(?:(?:twen|thir|for|fif|six|seven|eigh|nine)(?:ty|ties)|eighteen|nineteen|hundred|1[89]|[2-9]\d)\b")
-_PARENT = re.compile(r"\b(?:grand|step|god)?(?:mother|father|parent)(?![\w-])")
+
+# A grown age in one of a few plain forms; a sitter whose words hold none of them is not painted.
+_AGE = (r"(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+              r"(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|[2-9]\d)")
+_ABOUT = r"(?:(?:just|only|now|about|around|almost|nearly|still|turned|aged) )*"
+_WHO = rf"an? (?:(?!{_OTHER})[\w-]+,? ){{0,4}}?"
+_WHO_IS = rf"{_WHO}(?:man|woman|person) "
+_GROWN = re.compile(
+    rf"\bi(?:'m| am) (?:"
+    rf"{_ABOUT}{_AGE}(?:{_END}| (?:and|or|with|now|years old|years of age)(?![\w-]))"
+    rf"|{_WHO}{_ABOUT}{_AGE}[- ]year[- ]old(?![\w'])"
+    rf"|(?:{_WHO_IS})?in my (?:(?:early|mid|late) |mid-)?"
+    rf"(?:twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)(?![\w-])"
+    rf"|{_WHO_IS}of {_ABOUT}{_AGE}(?![\w'-]))"
+)
 
 
 def _normalise(text: str) -> str:
@@ -87,29 +94,13 @@ def painter_prompt(words: str) -> str:
 
 
 def is_young(text: str) -> bool:
-    """True when the words plainly give the sitter a present age under eighteen.
+    """True when the words plainly state a present age under eighteen right after "I am"."""
+    return _DIRECT.search(_normalise(text)) is not None
 
-    Read sentence by sentence. In doubt the answer is True: a refusal costs one more question, a miss may
-    cost the painting of a child.
-    """
-    sentences = re.split(r"[.!?\u2026]", _normalise(text))
-    grown = False  # a sentence so far has given the sitter a grown age
-    for sentence in sentences:
-        if _DIRECT.search(sentence) or (not grown and _AGE_FIRST.match(sentence)):
-            return True
-        start = _IS_A.search(sentence)
-        has_grown_age = bool(_GROWN_AGE.search(sentence))
-        if start and not has_grown_age:
-            rest = sentence[start.end():]
-            if _IS_YOUTH.search(sentence):
-                if _AGE_IN_PASSING.search(rest):
-                    return True
-            elif not _PARENT.search(rest):
-                for clause in _AGE_IN_A_CLAUSE.finditer(rest):
-                    if not _OWNED.search(rest[: clause.start()]):
-                        return True
-        grown = grown or (has_grown_age and re.search(_I, sentence) is not None)
-    return False
+
+def states_grown_age(text: str) -> bool:
+    """True when the words state a grown age of the sitter's own, twenty or more, in a plain first-person form."""
+    return _GROWN.search(_normalise(text)) is not None
 
 
 def check_words(
@@ -120,8 +111,10 @@ def check_words(
     min_words: int,
     max_words: int,
 ) -> list[str]:
-    """The codes of check_answer, then "young"; an empty list means the words pass."""
+    """The codes of check_answer, then "young" or else "no_grown_age"; an empty list means the words pass."""
     codes = check_answer(text, finish_reason, names, min_words=min_words, max_words=max_words)
     if is_young(text):
         codes.append("young")
+    elif not states_grown_age(text):
+        codes.append("no_grown_age")
     return codes
