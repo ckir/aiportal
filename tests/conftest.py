@@ -12,7 +12,7 @@ from aiportal.roster import Editor, Roster, load_roster
 from aiportal.settings import load_settings
 from aiportal.testing.standin import StandInGateway
 
-# Frozen copies of the three shipped files, so that their owner may edit those freely.
+# Frozen copies of the shipped files, so that their owner may edit those freely.
 _DATA = Path(__file__).parent / "data"
 FROZEN_ENV = {
     "AIPORTAL_ROSTER_FILE": str(_DATA / "roster.toml"),

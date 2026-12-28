@@ -89,7 +89,7 @@ def _painters(tables: object, refuse: _Refuse) -> tuple[Painter, ...]:
         if any(other.name == name for other in painters):
             raise refuse(f"the painter name {name!r}", "is a duplicate name")
         # The gateway would choose a painter itself, and the site names the one that painted.
-        if table["id"] == "auto":
+        if table["id"].strip().lower() == "auto":
             raise refuse(f"the id of {name}", "may not be auto")
         painters.append(Painter(name, table["id"]))
     return tuple(painters)

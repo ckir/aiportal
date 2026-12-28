@@ -303,7 +303,7 @@ class GatewayClient:
         timeout_s: float,
     ) -> tuple[Attempt, T | None]:
         """One logged request to a model. `read` takes a 200's body apart; None from it makes the call an error."""
-        attempt = extra = None
+        attempt = from_body = None
         try:
             # Opened before the request: an unwritable log must cost no call.
             with self._open_log() as log:
@@ -330,7 +330,7 @@ class GatewayClient:
                         retry_at = self._retry_at(response)
                     elif status_code == 200 and (read_body := read(response)) is not None:
                         outcome = "answered"
-                        answer_fields, extra = read_body
+                        answer_fields, from_body = read_body
                         answer.update(answer_fields)
                 attempt = Attempt(
                     model_id=body["model"],
@@ -352,7 +352,7 @@ class GatewayClient:
                 raise
             # The call is made and paid for: a log that fails now must not lose its answer.
             _LOGGER.warning("the call log could not be written: %s", error.strerror)
-        return attempt, extra
+        return attempt, from_body
 
     def _open_log(self):
         if self._call_log is None:

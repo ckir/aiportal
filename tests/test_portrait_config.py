@@ -114,3 +114,21 @@ def test_painters_must_be_a_list_of_tables(tmp_path, painters):
 )
 def test_a_wrong_painter_is_refused(tmp_path, new, why):
     assert why in _refusal(tmp_path, _change(FIRST, new))
+
+
+@pytest.mark.parametrize("id", ["AUTO", "Auto", " auto ", "auto\\t"])
+def test_auto_in_any_dress_is_no_painters_id(tmp_path, id):
+    new = f'name = "flux-2-klein-9b"\nid = "{id}"\n'
+    assert "may not be auto" in _refusal(tmp_path, _change(FIRST, new))
+
+
+def test_a_file_without_painters_is_refused(tmp_path):
+    assert "painters is missing" in _refusal(tmp_path, _top_level())
+
+
+def test_a_file_with_bad_toml_is_refused(tmp_path):
+    path = tmp_path / "portraits.toml"
+    path.write_text("painters = ", encoding="utf-8")
+    with pytest.raises(ConfigError) as error:
+        load_portrait_config(path)
+    assert str(error.value).startswith(f"cannot load {path}: ")

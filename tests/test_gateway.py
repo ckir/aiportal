@@ -584,3 +584,25 @@ def test_the_call_log_of_a_picture_holds_neither_prompt_nor_picture(g, client, t
     assert (line["purpose"], line["model_id"]) == ("painting", "@cf/x/p")
     for secret in ("private-words-77", base64.b64encode(picture).decode(), KEY):
         assert secret not in log
+
+
+def test_an_unwritable_call_log_costs_no_picture(g, client, tmp_path):
+    (tmp_path / "logs" / "calls.jsonl").mkdir(parents=True)
+    g.paint("@cf/x/p", b"picture")
+    with pytest.raises(OSError):
+        _paint(client)
+    assert g.requests == []
+
+
+def test_a_call_log_that_fails_keeps_the_picture(g, client, caplog, monkeypatch):
+    class Full(io.StringIO):
+        def write(self, text):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(client, "_open_log", Full)
+    g.paint("@cf/x/p", b"picture")
+    with caplog.at_level(logging.WARNING, logger="aiportal.gateway"):
+        painting = _paint(client)
+    assert (painting.attempt.outcome, painting.picture, painting.painted_by) == ("answered", b"picture", "@cf/x/p")
+    assert len(g.requests) == 1
+    assert caplog.record_tuples == [("aiportal.gateway", logging.WARNING, _DISK_FULL)]

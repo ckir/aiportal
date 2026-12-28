@@ -5,6 +5,7 @@ import random
 import struct
 import subprocess
 import sys
+import warnings
 import zlib
 
 import pytest
@@ -150,3 +151,23 @@ def test_a_pillow_that_cannot_make_a_jpeg_is_missing(monkeypatch):
     monkeypatch.setattr("PIL.Image.Image.save", broken)
     with pytest.raises(PictureToolMissing):
         load()
+
+
+def test_pillow_works_here():
+    load()
+
+
+def test_a_huge_claimed_size_is_refused_without_a_warning():
+    # 10000 a side is over Pillow's own limit for a warning, and under the one for its error.
+    with warnings.catch_warnings(record=True) as leaked:
+        warnings.simplefilter("always")
+        with pytest.raises(PictureRefused, match="wrong_size"):
+            prepare(png_header(10000, 10000))
+    assert leaked == []
+
+
+def test_prepare_without_pillow_says_the_tool_is_missing(monkeypatch):
+    data = painted()
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    with pytest.raises(PictureToolMissing):
+        prepare(data)

@@ -921,9 +921,12 @@ def test_an_upgrade_from_4_that_cannot_finish_leaves_version_4(tmp_path):
         return raw.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
 
     with closing(sqlite3.connect(path, isolation_level=None)) as raw:
-        raw.execute("CREATE TABLE portrait (id INTEGER PRIMARY KEY)")
+        # The last table of the step: the statements before it run and have to be taken back.
+        raw.execute("CREATE TABLE portrait_failure (id INTEGER PRIMARY KEY)")
         before = shape(raw)
-    with pytest.raises(DatabaseError, match="cannot be moved to schema version 5: table portrait already exists"):
+    with pytest.raises(
+        DatabaseError, match="cannot be moved to schema version 5: table portrait_failure already exists"
+    ):
         open_db(path)
     with closing(sqlite3.connect(path)) as raw:
         assert shape(raw) == before
@@ -1104,6 +1107,14 @@ def test_a_model_has_one_public_portrait_and_one_set_of_kept_words(c):
 def test_a_portrait_is_whole_or_only_words(c, changed):
     with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
         portrait(c, **changed)
+
+
+@pytest.mark.parametrize("changed", [{"step": "other"}, {"made_by": "nobody"}])
+def test_a_portraits_failure_names_a_known_step_and_maker(c, changed):
+    values = {"editor_id": "a", "day": "2026-12-29", "at": NOW, "step": "words", "reason": "r", "made_by": "timer"}
+    insert(c, "portrait_failure", **values)
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        insert(c, "portrait_failure", **(values | changed))
 
 
 def interview(connection, **changed):
