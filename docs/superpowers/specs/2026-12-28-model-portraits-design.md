@@ -52,7 +52,8 @@ judge a face and that a bad picture stays public until it is withdrawn.
    introduced as the sitter's own description. The painter is always named, never `auto`, and the picture is
    refused unless the answer's `model` field names the painter that was asked.
 3. **The check of the picture.** It must decode as a square picture of 512 to 2048 pixels a side, the size
-   being read before the picture is unpacked, and must not be one flat colour. An answer over the gateway
+   being read before the picture is unpacked, and must
+   not be one colour or nearly so (a black frame with a little noise is refused too). An answer over the gateway
    client's present limit of 8 MB counts as a failed try. It is then encoded anew as JPEG, once in full and
    once small for lists, which also removes the hidden data painters leave in their files.
 4. Words, both pictures, the painter's name and the time are stored together, and the portrait is public.
@@ -139,7 +140,7 @@ In the settings, each with a short name; the first is the default. All six made 
   present access rules cover them; this needs schema version 5 and a release that upgrades the database.
 - The content security policy already allows the site's own pictures.
 - One new dependency, Pillow, to decode, shrink and encode; it has a build for Python 3.14. It is loaded
-  only when a portrait is made, so that a fault in it is a failed portrait and stops neither the newsroom
+  only when a portrait is made, before any model or painter is called, so that a fault in it is a failed portrait and stops neither the newsroom
   nor the front desk. The release fetches packages while the site is down: Pillow is fetched into uv's
   cache before it, and the first portrait after it is looked at.
 - Trial of the question on all eight models: a plain first wording gave six people in their thirties,
@@ -153,3 +154,12 @@ In the settings, each with a short name; the first is the default. All six made 
   present style sheet, and how a command and a running timer keep out of each other's way.
 - The final wording of the question, settled by one trial of all eight in turn before the release.
 - The README and the project site, where they say the site is text only.
+
+## Stand-downs
+
+Of the panel's three rounds on 2026-12-28 (17 findings by agy, all folded, one of them only in part). Set
+aside as below the floor:
+
+- An `undo.py` run after schema 5: it does not take the newsroom's code back, so code and database still
+  agree (`ops/public/undo.py` has no checkout of an older commit).
+- The hour 06:00 being moved before the allowance begins anew: `not_before` in `config/newsroom.toml` is 06:00.
