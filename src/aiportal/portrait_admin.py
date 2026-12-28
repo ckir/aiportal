@@ -30,15 +30,14 @@ def one_line(text: str) -> str:
 
 
 def list_portraits(db: sqlite3.Connection, roster: Roster, config: ListingConfig) -> list[str]:
-    """Every portrait, newest first; then who has only words, who has none public, and the painters."""
-    lines, kept, shown = [], [], set()
+    """Every portrait, newest first; then who has only words, who never had a portrait, and the painters."""
+    lines, kept, had = [], [], set()
     # The columns are named so that no picture is read.
     for row in db.execute("SELECT id, editor_id, state, painter, painted_at FROM portrait ORDER BY id DESC"):
         if row["state"] == "words":
             kept.insert(0, one_line(row["editor_id"]))
             continue
-        if row["state"] == "public":
-            shown.add(row["editor_id"])
+        had.add(row["editor_id"])  # withdrawn or replaced too: kept words alone are no portrait
         day = from_db(row["painted_at"]).astimezone(config.timezone).date().isoformat()
         lines.append(
             f"{row['id']}  {day}  {one_line(row['editor_id'])}  {one_line(row['painter'])}  {row['state']}"
@@ -46,7 +45,7 @@ def list_portraits(db: sqlite3.Connection, roster: Roster, config: ListingConfig
     lines = lines or ["no portraits yet"]
     if kept:
         lines.append(f"words kept, not painted: {', '.join(kept)}")
-    without = [one_line(editor.id) for editor in roster.editors if editor.id not in shown]
+    without = [one_line(editor.id) for editor in roster.editors if editor.id not in had]
     if without:
         lines.append(f"without a portrait: {', '.join(without)}")
     if config.painters:

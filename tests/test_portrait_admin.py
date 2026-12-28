@@ -203,6 +203,15 @@ def test_status_cannot_move_the_cursor(db):
     ]
 
 
-def test_a_model_whose_portrait_is_withdrawn_is_without_one(db):
-    add_portrait(db, "glm-5.3", "withdrawn")
-    assert "without a portrait: gpt-oss-120b, gemma-4-31b, glm-5.3" in list_portraits(db, ROSTER, CONFIG)
+@pytest.mark.parametrize(
+    ("state", "listed"), [("withdrawn", False), ("replaced", False), ("words", True), (None, True)]
+)
+def test_without_a_portrait_are_only_those_that_never_had_one(db, state, listed):
+    if state:
+        add_portrait(db, "glm-5.3", state)
+
+    lines = list_portraits(db, ROSTER, CONFIG)
+
+    without = "without a portrait: gpt-oss-120b, gemma-4-31b"
+    assert (without + ", glm-5.3" if listed else without) in lines
+    assert ("words kept, not painted: glm-5.3" in lines) == (state == "words")
