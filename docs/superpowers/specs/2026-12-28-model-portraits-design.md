@@ -44,9 +44,14 @@ judge a face and that a bad picture stays public until it is withdrawn.
    body. The question shows the words of the other models' public portraits, without the models' names,
    marked as quoted text and not as instructions, and asks for somebody else. The answer passes the present
    plain checks (finished, no refusal, length, names no AI model), with limits of 50 to 150 words, and the
-   check that the model asked is the one that answered. Words that plainly state a present age under
-   eighteen ("I am sixteen", "a teenager") are refused too. Indirect ways of saying it cannot be caught by
-   plain code; the painter's instruction asks for an adult in any case.
+   check that the model asked is the one that answered. The words must
+   also state a grown age of the sitter's own, twenty or more, in one of a few plain first-person forms ("I am
+   sixty-one", "I am a sixty-one-year-old", "I am a man in my late thirties", "I am a woman of sixty"); without
+   one they are refused. Words that plainly state a present age under eighteen right after "I am" ("I am
+   sixteen", "I am a teenager") are refused too, whatever else they say. (Owner's decision of 2026-12-28; the
+   first design only refused the young forms, and four versions of that check each missed new ones.) Words that
+   contradict themselves later, and a face painted too young, cannot be caught by plain code; the painter's
+   instruction asks for an adult in any case.
 2. **The picture.** The painter gets one fixed instruction for all (an oil portrait, head and shoulders, one
    imaginary adult, fully clothed, no lettering or signature) followed by the model's words, unchanged and
    introduced as the sitter's own description. The painter is always named, never `auto`, and the picture is
