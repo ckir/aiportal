@@ -42,14 +42,15 @@ judge a face and that a bad picture stays public until it is withdrawn.
 1. **The words.** The model is asked who it would be, in the first person, in 60 to 120 words: age
    (an adult), origin, face, hair, expression, clothes, one object, place and light. It is an ordinary
    human body. The question shows the words of the other models' public portraits, without the models'
-   names, and asks for somebody else. The answer passes the present plain checks (finished, no refusal, length, names no AI model), with
+   names, marked as quoted text and not as instructions, and asks for somebody else. The answer passes the present plain checks (finished, no refusal, length, names no AI model), with
    limits of 50 to 150 words, and the check that the model asked is the one that answered. Words that
-   give an age under eighteen or call the person a child or a teenager are refused too.
+   give the sitter's present age as under eighteen are refused too; a mention of childhood is not a fault.
 2. **The picture.** The painter gets one fixed instruction for all (an oil portrait, head and shoulders,
    one imaginary adult, fully clothed, no lettering or signature) followed by the model's words, unchanged.
    The painter is always named, never `auto`, and the picture is refused if another painter made it.
 3. **The check of the picture.** It must decode as a square picture of 512 to 2048 pixels a side,
-   the size being read before the picture is unpacked, and must not be one flat colour. It is then encoded anew as JPEG, once in full and once small for lists, which also
+   the size being read before the picture is unpacked, and must not be one flat colour. An answer
+   over the gateway client's present limit of 8 MB counts as a failed try. It is then encoded anew as JPEG, once in full and once small for lists, which also
    removes the hidden data painters leave in their files.
 4. Words, both pictures, the painter's name and the time are stored together, and the portrait is public.
 
@@ -59,11 +60,16 @@ judge a face and that a bad picture stays public until it is withdrawn.
   called no model for an edition or an interview. An interview that waits for another day does not hold
   portraits up. One portrait at most in a firing.
 - It takes a roster model that has never had a portrait. Models kept out of interviews are included.
-- A failed try is noted and repeated on the next day, not before; a try that never reached the gateway
+- A failed try is noted and that model is tried again on the next day by the owner's time zone, not
+  before; the other models go on. A try that never reached the gateway
   is repeated at the next firing. Words that passed are kept, so that a failure of the painter alone
-  costs no new words.
+  costs no new words: they are not yet a portrait, are shown nowhere, and the timer goes on to have
+  them painted.
 - `portraits_enabled = false` stops the timer's part; the commands still work.
-- `newsroom-status` names each new portrait and each failure, so that the owner knows to look.
+- `newsroom-status` names every portrait made and every failure of today and yesterday, each model on
+  its own line. (The present notes hold one line a day of each kind, so they do not suffice.)
+- Calls for portraits are recorded as such. They do not count as a writer's requests or deliveries, on
+  the model's page or in the status, and a run that was killed in the middle leaves nothing in the way.
 
 ### Commands
 
@@ -79,6 +85,8 @@ judge a face and that a bad picture stays public until it is withdrawn.
 - A replaced portrait is kept, not public, so that a worse new picture can be undone. A model has at
   most one public portrait.
 - Remaking or repainting a withdrawn portrait makes it public again. The timer never replaces a withdrawn one.
+- Repainting needs words that passed, a portrait's or kept ones; without any, the command says to remake.
+- A command that comes while the newsroom is running waits for it or says so; it never works beside it.
 - Without `--painter` the default is used. A failing painter is reported; no other is tried in its place.
 
 ### Painters
@@ -99,7 +107,10 @@ In the settings, each with a short name; the first is the default. All six made 
 
 - **The model's page:** the portrait, the model's words, and the line "Described by <model>. Painted by
   <painter>, another AI." A page without a portrait looks as it does now.
-- **The models list and an interview's page:** the small picture beside the name.
+- **The models list and an interview's page:** the small picture beside the name. The list shows the
+  same models as now.
+- Each picture has a text for those who cannot see it: "<model> as a human, painted by <painter>".
+- A model that leaves the roster keeps its portrait, its page and its name.
 - Only the public portrait's pictures can be fetched, by any address.
 - **Never** in the arena, a matchup (open or closed), or the feed.
 - The About page gets a short section saying how portraits are made and that nobody looks at them first.
@@ -112,7 +123,12 @@ In the settings, each with a short name; the first is the default. All six made 
   `server/src/routes/proxy.ts:1188`). One painter answered success with a black picture; hence the check.
 - The free Cloudflare allowance is shared by everything on that key. The gateway stops at 9,000 units a
   day and counts 1,000 for a picture by the default painter, about nine a day, from 00:00 UTC. That is the
-  gateway's own estimate; Cloudflare's count was not seen. When it is
+  gateway's own estimate; Cloudflare's count was not seen.
+  On the first day the eight portraits take most of it, so a repaint may have to wait for the next day.
+- The same key also makes Cloudflare a route for one writer, `gpt-oss-120b`, under the id
+  `@cf/openai/gpt-oss-120b`, which `config/roster.toml` does not list: such an answer would be refused as
+  written by another. That is so since the key was added, with or without portraits. The id is added to the
+  roster once it has been seen in an answer, or that route is switched off in the gateway. When it is
   spent the gateway answers 502 "no usable keys". 2,320 and 2,785 were counted for the two Leonardo painters.
 - Full pictures are 0.6 to 0.9 MB as delivered. They go into the database, so the present backup and the
   present access rules cover them; this needs schema version 5 and a release that upgrades the database.
