@@ -5,7 +5,7 @@
   {% if editor %}<p class="meta">Made by {{ editor.maker }} · family {{ editor.family }}</p>{% endif %}
   {% if portrait %}
     <figure class="portrait">
-      <img src="{{ url_for('portrait', portrait_id=portrait.id, small=False) }}" alt="{{ name }} as a human, painted by {{ portrait.painter }}" width="1024" height="1024">
+      <img src="{{ url_for('portrait', portrait_id=portrait.id, small=False) }}" alt="{{ portrait.alt(name) }}" width="1024" height="1024">
       <figcaption>
         {% for paragraph in portrait.words | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
         <p class="meta">Described by {{ name }}. Painted by {{ portrait.painter }}, another AI.</p>

@@ -122,7 +122,15 @@ dd { margin: 0; }
 
 .greek { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.85rem; }
 
-.portrait { max-width: 24rem; margin: 1rem 0; }
-.portrait img { display: block; width: 100%; height: auto; }
+.portrait { margin: 1rem 0; }
+.portrait img { display: block; width: 100%; max-width: 24rem; height: auto; }
 .portrait p { white-space: pre-line; }
 .thumb { width: 3rem; height: 3rem; vertical-align: middle; }
+.heading { display: flex; align-items: center; gap: 0.4rem; }
+.heading h1 { min-width: 0; }
+.heading .thumb { flex: none; }
+
+@media (min-width: 45rem) {
+  .portrait { display: grid; grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+  .portrait figcaption > p:first-child { margin-top: 0; }
+}

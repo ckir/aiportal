@@ -1,6 +1,8 @@
 """The portraits on the front desk's pages, and the addresses of their pictures."""
 
+import re
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from frontdesk_app import (
@@ -22,6 +24,7 @@ from frontdesk_data import (
 )
 
 from aiportal.frontdesk.app import create_app
+from aiportal.frontdesk.portrait_store import PortraitView
 
 ALT = 'alt="Alpha One as a human, painted by flux-2-klein-9b"'
 BYLINE = "Described by Alpha One. Painted by flux-2-klein-9b, another AI."
@@ -158,7 +161,7 @@ def test_stored_text_is_escaped(app, db):
     # Off the roster and never interviewed: the portrait's stored name is the one shown.
     add_portrait(db, editor_id="old-1", display_name=bad, maker=bad, words=bad + " & more\x07", painter=bad)
     matchup_id = closed_matchup(db, editors=("old-1", "beta-2"))
-    for path in ("/models/old-1", "/models", "/", f"/matchup/{matchup_id}"):
+    for path in ("/models/old-1", "/models", "/", "/feed.xml", f"/matchup/{matchup_id}"):
         text = page(path)
         assert "<script>" not in text and "&lt;script&gt;" in text and "\x07" not in text
     text = page("/models/old-1")
@@ -174,3 +177,41 @@ def test_the_about_page_tells_how_portraits_are_made(app):
             " under it.</p>") in text
     assert ("<p>The people are imaginary. Portraits are made and shown without anyone looking at them first; one"
             " that turns out badly is taken down afterwards.</p>") in text
+
+
+def test_a_withdrawn_portrait_takes_a_retired_models_name_and_maker_away(app, db):
+    mine = add_portrait(db, editor_id="old-1", display_name="Quillon Vane", maker="Harrowgate Works")
+    matchup_id = closed_matchup(db, editors=("old-1", "beta-2"))
+    paths = (f"/matchup/{matchup_id}", "/", "/models", "/feed.xml")
+    for path in paths:
+        assert "Quillon Vane" in page(path), path
+    assert "Harrowgate Works" in page("/models/old-1")  # so that its absence below means something
+    withdraw(db, mine)
+    for path in (*paths, "/models/old-1"):
+        text = page(path)
+        assert "Quillon Vane" not in text and "Harrowgate Works" not in text, path
+
+
+def test_the_small_picture_stands_beside_the_interviews_heading(app, db):
+    interview_id = add_interview(db)
+    portrait_id = add_portrait(db)
+    text = page(f"/interviews/{interview_id}")
+    heading = re.search(r"<h1>.*?</h1>", text, re.DOTALL).group()
+    assert "<img" not in heading and "Alpha One</a>" in heading
+    image = rf'<img class="thumb" src="/portraits/{portrait_id}/small"[^>]*>'
+    assert re.search(rf'<div class="heading">\s*{image}\s*<h1>', text)
+
+
+def test_the_text_for_a_picture_is_written_once():
+    view = PortraitView(1, "a", "Stored Name", "m", "f", "w", "some-painter")
+    assert view.alt("Page Name") == "Page Name as a human, painted by some-painter"
+    templates = Path(__file__).parents[1] / "src" / "aiportal" / "frontdesk" / "templates"
+    assert not [path.name for path in templates.glob("*.html") if "as a human, painted by" in path.read_text()]
+
+
+def test_on_a_wide_screen_the_words_stand_beside_the_picture(app):
+    css = browser().get("/static/site.css").get_data(as_text=True)
+    narrow, wide = css.split("@media (min-width: 45rem)")
+    assert ".portrait { margin: 1rem 0; }" in narrow  # the figure itself has no limit: the words run under
+    assert ".portrait img { display: block; width: 100%; max-width: 24rem; height: auto; }" in narrow
+    assert ".portrait { display: grid; grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);" in wide
