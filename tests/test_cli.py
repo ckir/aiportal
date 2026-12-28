@@ -40,9 +40,10 @@ cookie_secure = false
 client_address_header = ""
 """
 
-# The frozen interview settings, and the same file with interviews switched off.
+# The frozen interview settings, and the same file with interviews switched off; portraits switched off.
 INTERVIEWS_ON = FROZEN_ENV["AIPORTAL_INTERVIEW_FILE"]
 INTERVIEWS_OFF = str(Path(__file__).parent / "data" / "interview-off.toml")
+PORTRAITS_OFF = str(Path(__file__).parent / "data" / "portraits-off.toml")
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +57,7 @@ def isolated_settings(monkeypatch, tmp_path):
         monkeypatch.setenv(name, value)
     # So that a `newsroom-run` makes the matchup's calls only, unless a test asks for interviews.
     monkeypatch.setenv("AIPORTAL_INTERVIEW_FILE", INTERVIEWS_OFF)
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", PORTRAITS_OFF)
 
 
 @pytest.fixture
@@ -606,13 +608,13 @@ def test_newsroom_run_refuses_a_database_of_another_version(newsroom_cli, tmp_pa
     path = tmp_path / "data" / "aiportal.db"
     path.parent.mkdir()
     with closing(sqlite3.connect(path)) as db:
-        db.execute("PRAGMA user_version = 5")
+        db.execute("PRAGMA user_version = 6")
 
     assert cli.main(["newsroom-run"]) == 1
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"database {path} has schema version 5; this program knows 4\n"
+    assert captured.err == f"database {path} has schema version 6; this program knows 5\n"
     assert newsroom_cli.requests == []
 
 
@@ -624,10 +626,10 @@ def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
     assert cli.main(["db-upgrade"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == f"database {path} is at schema version 4\n"
+    assert captured.out == f"database {path} is at schema version 5\n"
     assert captured.err == ""
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_db_upgrade_refuses_while_a_newsroom_run_holds_the_lock(monkeypatch, tmp_path, capsys):

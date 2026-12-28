@@ -103,7 +103,7 @@ def test_db_file_can_be_set():
 @pytest.mark.parametrize(
     "field,file_name",
     [("newsroom_file", "newsroom.toml"), ("prompts_file", "prompts.toml"), ("frontdesk_file", "frontdesk.toml"),
-     ("interview_file", "interview.toml")],
+     ("interview_file", "interview.toml"), ("portrait_file", "portraits.toml")],
 )
 def test_config_file_default_sits_beside_the_roster(field, file_name):
     s = load_settings({})
@@ -117,6 +117,7 @@ def test_config_file_default_sits_beside_the_roster(field, file_name):
         ("prompts_file", "AIPORTAL_PROMPTS_FILE"),
         ("frontdesk_file", "AIPORTAL_FRONTDESK_FILE"),
         ("interview_file", "AIPORTAL_INTERVIEW_FILE"),
+        ("portrait_file", "AIPORTAL_PORTRAIT_FILE"),
     ],
 )
 def test_config_file_can_be_set(field, name):
@@ -240,7 +241,7 @@ def test_the_setting_names():
     assert SETTING_NAMES == {
         "AIPORTAL_GATEWAY_URL", "AIPORTAL_GATEWAY_KEY_FILE", "AIPORTAL_DATA_DIR", "AIPORTAL_ROSTER_FILE",
         "AIPORTAL_DB_FILE", "AIPORTAL_NEWSROOM_FILE", "AIPORTAL_PROMPTS_FILE", "AIPORTAL_FRONTDESK_FILE",
-        "AIPORTAL_INTERVIEW_FILE", "AIPORTAL_COOKIE_SECRET_FILE", "AIPORTAL_BACKUP_DIR",
+        "AIPORTAL_INTERVIEW_FILE", "AIPORTAL_PORTRAIT_FILE", "AIPORTAL_COOKIE_SECRET_FILE", "AIPORTAL_BACKUP_DIR",
     }
 
 def test_the_fixed_places():

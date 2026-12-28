@@ -1,0 +1,40 @@
+# The portraits' settings. Each is a call the owner can overrule; the reasons
+# are in the design, docs/superpowers/specs/2026-12-28-model-portraits-design.md.
+
+# false stops the timer's part; the commands still work
+portraits_enabled = true
+
+# an accepted description's length, in words
+portrait_min_words = 50
+portrait_max_words = 150
+
+# the model thinks before answering, so the allowance is generous
+portrait_max_tokens = 8000
+portrait_timeout_s = 180
+painter_timeout_s = 120
+
+# the first is the default; a name is what `--painter` takes, of a-z, 0-9, "." and "-"
+
+[[painters]]
+name = "flux-2-klein-9b"
+id = "@cf/black-forest-labs/flux-2-klein-9b"
+
+[[painters]]
+name = "flux-2-klein-4b"
+id = "@cf/black-forest-labs/flux-2-klein-4b"
+
+[[painters]]
+name = "flux-2-dev"
+id = "@cf/black-forest-labs/flux-2-dev"
+
+[[painters]]
+name = "flux-1-schnell"
+id = "@cf/black-forest-labs/flux-1-schnell"
+
+[[painters]]
+name = "lucid-origin"
+id = "@cf/leonardo/lucid-origin"
+
+[[painters]]
+name = "phoenix-1.0"
+id = "@cf/leonardo/phoenix-1.0"

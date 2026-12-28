@@ -165,8 +165,8 @@ def test_a_copy_of_another_version_is_refused(source, folder):
     path = backup.run(source, folder, NOW)
 
     with closing(open_db_readonly(path)) as copy:
-        assert backup._problem(copy, 4, path) is None
-        assert backup._problem(copy, 5, path) == "it has schema version 4, the database has 5"
+        assert backup._problem(copy, 5, path) is None
+        assert backup._problem(copy, 6, path) == "it has schema version 5, the database has 6"
 
 
 def test_the_copy_has_no_final_name_until_it_is_checked(source, folder, monkeypatch):

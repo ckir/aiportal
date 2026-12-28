@@ -19,6 +19,7 @@ FROZEN_ENV = {
     "AIPORTAL_NEWSROOM_FILE": str(_DATA / "newsroom.toml"),
     "AIPORTAL_PROMPTS_FILE": str(_DATA / "prompts.toml"),
     "AIPORTAL_INTERVIEW_FILE": str(_DATA / "interview.toml"),
+    "AIPORTAL_PORTRAIT_FILE": str(_DATA / "portraits.toml"),
 }
 
 

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _LOCK_WAIT_S = 5.0
 _LOCK_PAUSE_S = 0.05
@@ -194,6 +194,41 @@ CREATE TABLE IF NOT EXISTS interview_group (
     passed_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS portrait (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,           -- kept for a model that leaves the roster
+    maker TEXT NOT NULL,
+    family TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('words', 'public', 'replaced', 'withdrawn')),
+    words TEXT NOT NULL,
+    routed_via TEXT NOT NULL,             -- who wrote the words
+    words_at TEXT NOT NULL,
+    painter TEXT,                         -- the short name; null until painted
+    picture BLOB,
+    small BLOB,
+    painted_at TEXT,
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command')),
+    changed_at TEXT NOT NULL,             -- when the state last changed
+    CHECK ((state = 'words') = (painter IS NULL)),
+    CHECK ((state = 'words') = (picture IS NULL)),
+    CHECK ((state = 'words') = (small IS NULL)),
+    CHECK ((state = 'words') = (painted_at IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS portrait_one_public ON portrait (editor_id) WHERE state = 'public';
+CREATE UNIQUE INDEX IF NOT EXISTS portrait_one_words ON portrait (editor_id) WHERE state = 'words';
+
+CREATE TABLE IF NOT EXISTS portrait_failure (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    day TEXT NOT NULL,                    -- local, "2026-12-29"
+    at TEXT NOT NULL,
+    step TEXT NOT NULL CHECK (step IN ('words', 'picture')),
+    reason TEXT NOT NULL,                 -- this program's own words
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command'))
+);
+
 PRAGMA user_version = {SCHEMA_VERSION};
 COMMIT;
 """
@@ -292,8 +327,44 @@ _UPGRADE_FROM_2 = (
 # The addition for a version 3 file.
 _UPGRADE_FROM_3 = ("ALTER TABLE suggestion ADD COLUMN handled_at TEXT",)
 
+# The additions for a version 4 file, one statement each, as above.
+_UPGRADE_FROM_4 = (
+    """CREATE TABLE portrait (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,           -- kept for a model that leaves the roster
+    maker TEXT NOT NULL,
+    family TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('words', 'public', 'replaced', 'withdrawn')),
+    words TEXT NOT NULL,
+    routed_via TEXT NOT NULL,             -- who wrote the words
+    words_at TEXT NOT NULL,
+    painter TEXT,                         -- the short name; null until painted
+    picture BLOB,
+    small BLOB,
+    painted_at TEXT,
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command')),
+    changed_at TEXT NOT NULL,             -- when the state last changed
+    CHECK ((state = 'words') = (painter IS NULL)),
+    CHECK ((state = 'words') = (picture IS NULL)),
+    CHECK ((state = 'words') = (small IS NULL)),
+    CHECK ((state = 'words') = (painted_at IS NULL))
+)""",
+    "CREATE UNIQUE INDEX portrait_one_public ON portrait (editor_id) WHERE state = 'public'",
+    "CREATE UNIQUE INDEX portrait_one_words ON portrait (editor_id) WHERE state = 'words'",
+    """CREATE TABLE portrait_failure (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    day TEXT NOT NULL,                    -- local, "2026-12-29"
+    at TEXT NOT NULL,
+    step TEXT NOT NULL CHECK (step IN ('words', 'picture')),
+    reason TEXT NOT NULL,                 -- this program's own words
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command'))
+)""",
+)
+
 # Each step with the version it makes, oldest first.
-_UPGRADES = ((2, _UPGRADE_FROM_1), (3, _UPGRADE_FROM_2), (4, _UPGRADE_FROM_3))
+_UPGRADES = ((2, _UPGRADE_FROM_1), (3, _UPGRADE_FROM_2), (4, _UPGRADE_FROM_3), (5, _UPGRADE_FROM_4))
 
 
 class DatabaseError(Exception):
