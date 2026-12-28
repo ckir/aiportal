@@ -5,6 +5,7 @@ No gateway call is made inside a transaction.
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 
 from aiportal import pictures
 from aiportal.db import to_db, transaction
@@ -37,19 +38,20 @@ class Unreached:
 
 def remake(newsroom: Newsroom, editor: Editor, painter: Painter, made_by: str) -> Made | Failed | Unreached:
     """New words and a new picture."""
+    began = newsroom.clock()
     if not _pictures_work():
-        return _pillow_missing(newsroom, editor.id, made_by)
+        return _pillow_missing(newsroom, editor.id, made_by, began)
     seen = _states(newsroom, editor.id)
-    words_id = _ask_for_words(newsroom, editor, made_by)
+    words_id = _ask_for_words(newsroom, editor, made_by, began)
     if not isinstance(words_id, int):
         return words_id
-    return _paint(newsroom, words_id, painter, made_by, seen)
+    return _paint(newsroom, words_id, painter, made_by, seen, began)
 
 
 def repaint(newsroom: Newsroom, editor_id: str, painter: Painter, made_by: str) -> Made | Failed | Unreached:
     """A new picture of words that have passed: kept ones, else the public portrait's, else the last changed."""
-    if not _pictures_work():
-        return _pillow_missing(newsroom, editor_id, made_by)
+    began = newsroom.clock()
+    seen = _states(newsroom, editor_id)  # before the words are chosen: a change in between must show
     source = newsroom.db.execute(
         "SELECT id FROM portrait WHERE editor_id = ?"
         " ORDER BY state = 'words' DESC, state = 'public' DESC, changed_at DESC, id DESC LIMIT 1",
@@ -57,7 +59,9 @@ def repaint(newsroom: Newsroom, editor_id: str, painter: Painter, made_by: str) 
     ).fetchone()
     if source is None:
         raise ValueError(f"{editor_id} has no words to paint; use portrait-remake")
-    return _paint(newsroom, source["id"], painter, made_by, _states(newsroom, editor_id))
+    if not _pictures_work():
+        return _pillow_missing(newsroom, editor_id, made_by, began)
+    return _paint(newsroom, source["id"], painter, made_by, seen, began)
 
 
 def work_portrait(newsroom: Newsroom) -> str | None:
@@ -76,6 +80,8 @@ def work_portrait(newsroom: Newsroom) -> str | None:
         if _has_words_to_paint(newsroom, editor.id):
             outcome = repaint(newsroom, editor.id, painter, "timer")
             break
+        if not editor.upstream_ids:
+            continue  # no answer could be proved its own
         if on_duty is None:
             try:
                 on_duty = {ready.id for ready in _on_duty(newsroom)}
@@ -105,12 +111,13 @@ def _due(newsroom: Newsroom, day: str) -> list[Editor]:
 
 
 def _has_words_to_paint(newsroom: Newsroom, editor_id: str) -> bool:
-    """Kept words that the timer has not yet given up."""
+    """Kept words that the timer has not yet given up; a day without Pillow says nothing against them."""
     return (
         newsroom.db.execute(
             "SELECT 1 FROM portrait AS kept WHERE kept.editor_id = ? AND kept.state = 'words'"
             " AND (SELECT count(*) FROM portrait_failure AS failure WHERE failure.editor_id = kept.editor_id"
-            " AND failure.step = 'picture' AND failure.made_by = 'timer' AND failure.at >= kept.words_at) < ?",
+            " AND failure.step = 'picture' AND failure.made_by = 'timer' AND failure.reason != 'pillow_missing'"
+            " AND failure.at >= kept.words_at) < ?",
             (editor_id, _PICTURE_TRIES),
         ).fetchone()
         is not None
@@ -137,10 +144,15 @@ def _states(newsroom: Newsroom, editor_id: str) -> list[tuple]:
     ]
 
 
-def _note_failure(newsroom: Newsroom, editor_id: str, step: str, reason: str, made_by: str) -> Failed:
-    """One statement, so it may be used inside a transaction or on its own."""
+def _note_failure(
+    newsroom: Newsroom, editor_id: str, step: str, reason: str, made_by: str, began: datetime
+) -> Failed:
+    """One statement, so it may be used inside a transaction or on its own.
+
+    The day is the one on which the try began, so that a try across midnight does not use up the next day too.
+    """
     now = newsroom.clock()
-    day = now.astimezone(newsroom.config.timezone).date().isoformat()
+    day = began.astimezone(newsroom.config.timezone).date().isoformat()
     newsroom.db.execute(
         "INSERT INTO portrait_failure (editor_id, day, at, step, reason, made_by) VALUES (?, ?, ?, ?, ?, ?)",
         (editor_id, day, to_db(now), step, reason, made_by),
@@ -148,12 +160,12 @@ def _note_failure(newsroom: Newsroom, editor_id: str, step: str, reason: str, ma
     return Failed(step, reason)
 
 
-def _pillow_missing(newsroom: Newsroom, editor_id: str, made_by: str) -> Failed:
-    return _note_failure(newsroom, editor_id, "picture", "pillow_missing", made_by)
+def _pillow_missing(newsroom: Newsroom, editor_id: str, made_by: str, began: datetime) -> Failed:
+    return _note_failure(newsroom, editor_id, "picture", "pillow_missing", made_by, began)
 
 
 def _take_no_reply(
-    newsroom: Newsroom, attempt_id: int, editor_id: str, step: str, reply: Attempt, made_by: str
+    newsroom: Newsroom, attempt_id: int, editor_id: str, step: str, reply: Attempt, made_by: str, began: datetime
 ) -> Failed | Unreached:
     """A closed gateway, a refusal, a timeout or an error."""
     reason = reply.outcome
@@ -163,10 +175,10 @@ def _take_no_reply(
         _close_attempt(newsroom, attempt_id, reply, accepted=False)
         if reply.outcome == "unreachable":
             return Unreached()
-        return _note_failure(newsroom, editor_id, step, reason, made_by)
+        return _note_failure(newsroom, editor_id, step, reason, made_by, began)
 
 
-def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str) -> int | Failed | Unreached:
+def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str, began: datetime) -> int | Failed | Unreached:
     """Ask the model who it would be; the id of the row that keeps words that passed."""
     config = newsroom.portraits
     others = [
@@ -184,7 +196,7 @@ def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str) -> int | Fa
         timeout_s=config.portrait_timeout_s,
     )
     if reply.outcome != "answered":
-        return _take_no_reply(newsroom, attempt_id, editor.id, "words", reply, made_by)
+        return _take_no_reply(newsroom, attempt_id, editor.id, "words", reply, made_by, began)
     text = _clean(reply.text or "")
     if authorship_ok(editor, reply.routed_via):
         codes = check_words(
@@ -199,7 +211,7 @@ def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str) -> int | Fa
     with transaction(newsroom.db):
         _close_attempt(newsroom, attempt_id, reply, codes, not codes)
         if codes:
-            return _note_failure(newsroom, editor.id, "words", ",".join(codes), made_by)
+            return _note_failure(newsroom, editor.id, "words", ",".join(codes), made_by, began)
         at = to_db(newsroom.clock())
         newsroom.db.execute("DELETE FROM portrait WHERE editor_id = ? AND state = 'words'", (editor.id,))
         return newsroom.db.execute(
@@ -210,7 +222,7 @@ def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str) -> int | Fa
 
 
 def _paint(
-    newsroom: Newsroom, source_id: int, painter: Painter, made_by: str, seen: list[tuple]
+    newsroom: Newsroom, source_id: int, painter: Painter, made_by: str, seen: list[tuple], began: datetime
 ) -> Made | Failed | Unreached:
     """Paint the words of one row and publish the portrait; `seen` is the model's portraits at the start."""
     source = newsroom.db.execute("SELECT * FROM portrait WHERE id = ?", (source_id,)).fetchone()
@@ -224,7 +236,7 @@ def _paint(
     )
     reply = painting.attempt
     if reply.outcome != "answered":
-        return _take_no_reply(newsroom, attempt_id, editor_id, "picture", reply, made_by)
+        return _take_no_reply(newsroom, attempt_id, editor_id, "picture", reply, made_by, began)
     made, codes = None, []
     if painting.painted_by != painter.id:
         codes = ["wrong_painter"]
@@ -238,7 +250,7 @@ def _paint(
     with transaction(newsroom.db):
         _close_attempt(newsroom, attempt_id, reply, codes, not codes)
         if codes:
-            return _note_failure(newsroom, editor_id, "picture", ",".join(codes), made_by)
+            return _note_failure(newsroom, editor_id, "picture", ",".join(codes), made_by, began)
         return _publish(newsroom, source, painter, made, made_by, seen)
 
 

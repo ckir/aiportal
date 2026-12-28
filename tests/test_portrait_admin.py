@@ -20,7 +20,9 @@ NOW = datetime(2026, 12, 29, 8, 0, tzinfo=UTC)
 AT = datetime(2026, 12, 29, 4, 15, tzinfo=UTC)
 NAMES = ("flux-2-klein-9b", "flux-2-klein-4b", "flux-2-dev", "flux-1-schnell", "lucid-origin", "phoenix-1.0")
 CONFIG = ListingConfig(ATHENS, tuple(Painter(name, f"@cf/{name}") for name in NAMES))
-ROSTER = Roster(tuple(Editor(id, id, "family", "maker", ()) for id in ("gpt-oss-120b", "gemma-4-31b", "glm-5.3")))
+ROSTER = Roster(
+    tuple(Editor(id, id, "family", "maker", (f"up/{id}",)) for id in ("gpt-oss-120b", "gemma-4-31b", "glm-5.3"))
+)
 PAINTERS_LINE = (
     "painters: flux-2-klein-9b (default), flux-2-klein-4b, flux-2-dev, flux-1-schnell, lucid-origin, phoenix-1.0"
 )
@@ -71,6 +73,14 @@ def test_no_portraits(db):
         "without a portrait: gpt-oss-120b, gemma-4-31b, glm-5.3",
         PAINTERS_LINE,
     ]
+
+
+def test_a_model_without_an_upstream_id_cannot_be_asked(db):
+    roster = Roster((*ROSTER.editors[:2], Editor("glm-5.3", "glm-5.3", "family", "maker", ())))
+
+    assert list_portraits(db, roster, CONFIG)[1] == (
+        "without a portrait: gpt-oss-120b, gemma-4-31b, glm-5.3 (cannot be asked)"
+    )
 
 
 def test_the_list_newest_first_with_local_dates(db):

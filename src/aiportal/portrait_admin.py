@@ -45,7 +45,12 @@ def list_portraits(db: sqlite3.Connection, roster: Roster, config: ListingConfig
     lines = lines or ["no portraits yet"]
     if kept:
         lines.append(f"words kept, not painted: {', '.join(kept)}")
-    without = [one_line(editor.id) for editor in roster.editors if editor.id not in had]
+    without = [
+        # With no upstream id no answer can be proved the model's own, so the timer does not ask it.
+        one_line(editor.id) if editor.upstream_ids else f"{one_line(editor.id)} (cannot be asked)"
+        for editor in roster.editors
+        if editor.id not in had
+    ]
     if without:
         lines.append(f"without a portrait: {', '.join(without)}")
     if config.painters:

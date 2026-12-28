@@ -673,12 +673,12 @@ def _paint_command(args: argparse.Namespace) -> int:
                 newsroom = Newsroom(db, client, roster, (), config, clock=_now, portraits=portraits)
                 if args.command == "portrait-remake":
                     outcome = remake(newsroom, editor, painter, "command")
-                # Asked here: without Pillow, `repaint` would note a failure before it looked for words.
-                elif db.execute("SELECT 1 FROM portrait WHERE editor_id = ?", (args.model_id,)).fetchone() is None:
-                    print(f"{one_line(args.model_id)} has no words to paint; use portrait-remake", file=sys.stderr)
-                    return 1
                 else:
-                    outcome = repaint(newsroom, args.model_id, painter, "command")
+                    try:
+                        outcome = repaint(newsroom, args.model_id, painter, "command")
+                    except ValueError as error:  # there are no words to paint
+                        print(one_line(str(error)), file=sys.stderr)
+                        return 1
                 line = _portrait_outcome(db, args.model_id, painter, outcome)
     except OSError as error:
         return _cannot_use(error, settings.data_dir)

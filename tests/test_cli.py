@@ -1139,6 +1139,29 @@ def test_a_bad_interview_file_does_not_stop_the_matchup(newsroom_cli, bad_interv
         assert db.execute("SELECT count(*) FROM interview").fetchone()[0] == 0
 
 
+@pytest.fixture(params=["bad", "missing"])
+def bad_portraits_file(request, monkeypatch, tmp_path):
+    path = tmp_path / "bad-portraits.toml"
+    if request.param == "bad":
+        path.write_text("painters = ", encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", str(path))
+    return path
+
+
+def test_a_bad_portraits_file_does_not_stop_the_matchup(newsroom_cli, bad_portraits_file, roster, tmp_path, capsys):
+    full_edition(newsroom_cli, roster)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none\n"
+    assert str(bad_portraits_file) in captured.err
+    assert len(captured.err.splitlines()) == 1
+    assert "Traceback" not in captured.err
+    with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+        assert db.execute("SELECT count(*) FROM portrait").fetchone()[0] == 0
+
+
 def test_status_names_a_bad_interview_file(newsroom_cli, bad_interview_file, tmp_path, capsys):
     with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
         interview_id = add_interview(db, "glm-5.3", "2026-12-13", "published", answered=2, calls=2)
