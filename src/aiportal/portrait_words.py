@@ -73,7 +73,7 @@ _GROWN = re.compile(
     rf"|{_WHO}{_ABOUT}{_AGE}[- ]year[- ]old(?![\w'])"
     rf"|(?:{_WHO_IS})?in my (?:(?:early|mid|late) |mid-)?"
     rf"(?:twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)(?![\w-])"
-    rf"|{_WHO_IS}of {_ABOUT}{_AGE}{_AFTER_AGE})"
+    rf"|{_WHO_IS}of {_ABOUT}{_AGE}(?:{_AFTER_AGE}| (?:from|in|who|whose)(?![\w-])))"
 )
 
 

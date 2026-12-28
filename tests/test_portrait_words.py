@@ -259,3 +259,12 @@ def test_nearly_twenty_is_no_grown_age(sentence):
 ])
 def test_nearly_more_than_twenty_is_grown(sentence):
     assert states_grown_age(sentence)
+
+
+@pytest.mark.parametrize("sentence", [
+    "I am a woman of sixty-three from Naples", "I am a man of fifty-four in a blue shirt",
+    "I am a woman of sixty-seven who mends nets", "I am a man of seventy whose hands are cracked",
+])
+def test_a_place_or_a_clause_may_follow_the_age_of_a_woman_or_man(sentence):
+    assert states_grown_age(sentence)
+    assert check(sentence + " " + words(60 - len(sentence.split()))) == []

@@ -18,8 +18,9 @@ if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FD
 wsgi_app = "aiportal.frontdesk.wsgi:build_app()"
 workers = 1  # the vote rate limiter and the page totals live in this one process
 worker_class = "gthread"
-# A page is a few short reads; more threads would only queue for the database. A portrait's picture is up to about
-# 300 KB, and Caddy takes it whole (response_buffers in the Caddyfile), so that a slow reader holds no thread.
+# A page is a few short reads; more threads would only queue for the database. A portrait's picture is 138 to 267 KiB
+# at 1024 a side, what the painters send, and can reach 1069 KiB at 2048, the largest permitted; Caddy takes it whole
+# (response_buffers 4MiB in the Caddyfile), so that a slow reader holds no thread.
 threads = 8
 worker_connections = 256
 keepalive = 5

@@ -105,20 +105,33 @@ reads the same cache.
 
 The release does not install the Caddyfile, and the portraits need its `response_buffers` line. As in
 Stage D, the owner looks at the difference, keeps the old file beside the new one, validates the new
-one, installs it and reloads Caddy. In the working repository, with `COMMIT` checked out:
+one, installs it and reloads Caddy. In the working repository, with `COMMIT` checked out, first the
+difference:
 
 ```sh
 diff /etc/caddy/Caddyfile ops/public/Caddyfile
-sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-portraits
-new="$(mktemp -d)" && chmod 755 "$new" && install -m 644 ops/public/Caddyfile "$new/Caddyfile"
-sudo -u caddy caddy validate --adapter caddyfile --config "$new/Caddyfile" &&
-  sudo install -o root -g root -m 644 "$new/Caddyfile" /etc/caddy/Caddyfile &&
-  sudo systemctl reload caddy
-rm -rf -- "$new"
 ```
 
-Go on only if the difference is what this release changes. If the site or the machine's other site
-does not answer afterwards, put the copy back and reload.
+The only difference must be one added line, `response_buffers 4MiB` under `request_buffers 32k`. If
+there is anything else, or nothing, stop here. Otherwise:
+
+```sh
+old="/etc/caddy/Caddyfile.before-portraits-$(date -u +%Y%m%dT%H%M%SZ)" &&
+  new="$(mktemp -d)" && chmod 755 "$new" && install -m 644 ops/public/Caddyfile "$new/Caddyfile" &&
+  sudo test ! -e "$old" && sudo cp -p /etc/caddy/Caddyfile "$old" && echo "kept: $old" &&
+  sudo -u caddy caddy validate --adapter caddyfile --config "$new/Caddyfile" &&
+  sudo install -o root -g root -m 644 "$new/Caddyfile" /etc/caddy/Caddyfile &&
+  sudo systemctl reload caddy &&
+  rm -rf -- "$new"
+```
+
+The way back, if the site or the machine's other site does not answer afterwards. `CADDYFILE_COPY` is
+the file named after `kept:` above:
+
+```sh
+sudo install -o root -g root -m 644 CADDYFILE_COPY /etc/caddy/Caddyfile &&
+  sudo systemctl reload caddy
+```
 
 Once a portrait is public, the check of slow visitors (Stage E) is repeated on a picture: while
 sixteen readers take `https://kirgoussios.com/portraits/NUMBER` slowly, an ordinary page still
