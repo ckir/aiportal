@@ -27,15 +27,22 @@ _PAINTER = (
 
 _N = r"(?:[2-9]|1[0-7]|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
 _I = r"\bi(?:'m| am) (?:(?:just|only|now|barely|about|almost|nearly|still|turned) )*"
+_END = r"\s*(?:[.,;:!?()\u2026]|$)"
 # "an only child" may be sixty
 _NOUN = (r"(?:teen|teenager|adolescent|(?<!only )(?<!middle )(?<!eldest )(?<!oldest )(?<!youngest )child"
          r"|kid|toddler|schoolboy|schoolgirl|minor(?! \w))")
+# After these the noun or the age is somebody else's, or is denied.
+_OTHER = r"(?:of|to|and|who|whose|by|with|in|raising|holding|after|beside|near|my|our|her|his|their|not|no|never)"
 _YOUNG = re.compile(
-    rf"{_I}(?:aged? )?{_N}(?=[- ]years?[- ]old\b| years? of age\b| (?:and(?! a half (?:years (?!old)|hours|miles|days|weeks|months))|or|with|now|today|going on)\b|\s*[.,;:!?()]|\s*$| ?-(?!\w))"
-    rf"|{_I}an? (?:(?!(?:of|to|and|who|by|with|raising|after)\b|[\w-]*-old\b)[\w-]+,? ){{0,6}}?(?:{_N}[- ]years?[- ]old\b"
-    rf"|{_NOUN}\b(?! of\b)|(?:boy|girl|child|youth) of {_N}(?![\w-]))"
+    rf"{_I}(?:aged? )?{_N}(?=[- ]years?[- ]old\b| years? of age\b"
+    rf"| (?:and(?! a half (?:years (?!old)|hours|miles|days|weeks|months))|or|with|now|today|going on)\b"
+    rf"|{_END}| ?-(?!\w))"
+    rf"|{_I}an? (?:(?!{_OTHER}\b|[\w-]*-old\b)[\w-]+,? ){{0,6}}?(?:{_N}[- ]years?[- ]old\b"
+    rf"|{_NOUN}\b(?! of\b)"
+    rf"|(?:boy|girl|child|youth)(?: of (?:about |only |just |barely |almost |nearly )?{_N}(?![\w-])|, (?:only |just |barely )?{_N}(?={_END})))"
     rf"|{_I}in my (?:early |mid[- ]|late )?teens\b"
     rf"|^\W*(?:aged? )?{_N}[- ]years?[- ]old\b"
+    rf"|[.!?\u2026] (?:aged? )?{_N}[- ]years?[- ]old, i\b"
     rf"|\bmy age is {_N}(?![\w-])"
 )
 
