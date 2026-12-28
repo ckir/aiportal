@@ -8,7 +8,7 @@ Description=aiportal front desk (development server on this machine)
 Type=simple
 WorkingDirectory=%h/.local/share/aiportal-runtime/newsroom
 ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal frontdesk
-# It refuses a database the newsroom has not yet created or upgraded; try again after a firing.
+# It refuses a database not yet created by the newsroom or upgraded by `db-upgrade`; try again later.
 Restart=on-failure
 RestartSec=60
 

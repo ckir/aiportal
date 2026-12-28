@@ -628,6 +628,31 @@ def test_newsroom_run_refuses_a_database_of_another_version(newsroom_cli, tmp_pa
     assert newsroom_cli.requests == []
 
 
+def test_only_db_upgrade_upgrades_an_older_database(newsroom_cli, roster, tmp_path, capsys):
+    full_edition(newsroom_cli, roster)
+    path = tmp_path / "data" / "aiportal.db"
+    path.parent.mkdir()
+    version_4_file(path)
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        # The helper's edition is open and has no matchup, which no run leaves behind.
+        db.execute("UPDATE edition SET closed_at = started_at")
+    before = path.read_bytes()
+
+    assert cli.main(["newsroom-run"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"database {path} has schema version 4; this program needs 5: run aiportal db-upgrade\n"
+    assert newsroom_cli.requests == []
+    assert path.read_bytes() == before
+
+    assert cli.main(["db-upgrade"]) == 0
+    capsys.readouterr()
+    assert cli.main(["newsroom-run"]) == 0
+    assert capsys.readouterr().err == ""
+    assert newsroom_cli.requests != []
+
+
 def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
     path = tmp_path / "old.db"
     version_1_file(path)
@@ -662,7 +687,7 @@ def test_db_upgrade_refuses_while_a_newsroom_run_holds_the_lock(monkeypatch, tmp
 def test_db_upgrade_holds_the_newsroom_lock_while_it_upgrades(monkeypatch, tmp_path):
     held = []
 
-    def opener(path):
+    def opener(path, *, upgrade):
         with (tmp_path / "data" / "newsroom.lock").open("a") as other:
             try:
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -670,7 +695,7 @@ def test_db_upgrade_holds_the_newsroom_lock_while_it_upgrades(monkeypatch, tmp_p
                 held.append(True)
             else:
                 held.append(False)
-        return open_db(path)
+        return open_db(path, upgrade=upgrade)
 
     (tmp_path / "data").mkdir()
     version_1_file(tmp_path / "data" / "aiportal.db")

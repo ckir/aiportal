@@ -271,7 +271,7 @@ def _db_upgrade() -> int:
             if not locked:
                 print("a newsroom run is in progress; try again when it has finished", file=sys.stderr)
                 return 1
-            open_db(settings.db_file).close()
+            open_db(settings.db_file, upgrade=True).close()
     except OSError as error:
         return _cannot_use(error, settings.db_file)
     print(f"database {settings.db_file} is at schema version {SCHEMA_VERSION}")

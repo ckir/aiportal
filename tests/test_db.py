@@ -1,9 +1,11 @@
+import ast
 import os
 import re
 import sqlite3
 import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -676,12 +678,12 @@ def version_4_file(path):
         insert(connection, "attempt", edition_id=edition(connection), editor_id="a", purpose="chief", started_at=NOW)
 
 
-def open_eight_at_once(path):
+def open_eight_at_once(path, **options):
     errors = []
 
     def opener():
         try:
-            open_db(path).close()
+            open_db(path, **options).close()
         except Exception as error:  # noqa: BLE001 - the test reports whatever it was
             errors.append(repr(error))
 
@@ -837,7 +839,7 @@ def test_non_empty_file_without_a_version_is_refused(tmp_path):
 def test_a_version_1_file_is_upgraded_and_keeps_its_rows(tmp_path):
     path = tmp_path / "a.db"
     version_1_file(path)  # holds one published matchup with two entries, one open matchup
-    with closing(open_db(path)) as connection:
+    with closing(open_db(path, upgrade=True)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         salts = connection.execute("SELECT state, range_salt, range_v4_bits FROM matchup ORDER BY id").fetchall()
         assert [tuple(row) for row in salts][1] == ("open", None, None)
@@ -850,7 +852,7 @@ def test_an_upgrade_that_cannot_finish_leaves_version_1(tmp_path):
     path = tmp_path / "a.db"
     version_1_file(path, same_family_twice=True)
     with pytest.raises(DatabaseError, match="cannot be moved to schema version 2"):
-        open_db(path)
+        open_db(path, upgrade=True)
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 1
         assert raw.execute("SELECT count(*) FROM sqlite_master WHERE name = 'reaction'").fetchone()[0] == 0
@@ -859,7 +861,7 @@ def test_an_upgrade_that_cannot_finish_leaves_version_1(tmp_path):
 def test_a_version_2_file_is_upgraded_and_keeps_its_rows(tmp_path):
     path = tmp_path / "a.db"
     version_2_file(path)
-    with closing(open_db(path)) as connection:
+    with closing(open_db(path, upgrade=True)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert [row["day"] for row in connection.execute("SELECT day FROM edition")] == ["2026-12-24"]
         rows = connection.execute("SELECT interview_id, position FROM attempt").fetchall()
@@ -879,7 +881,7 @@ def test_an_upgrade_from_2_that_cannot_finish_leaves_version_2(tmp_path):
         raw.execute("ALTER TABLE attempt ADD COLUMN position INTEGER")
         before = shape(raw)
     with pytest.raises(DatabaseError, match="cannot be moved to schema version 3: duplicate column name: position"):
-        open_db(path)
+        open_db(path, upgrade=True)
     with closing(sqlite3.connect(path)) as raw:
         assert shape(raw) == before
         assert ("table", "interview") not in before[0] and "interview_id" not in before[1]
@@ -889,7 +891,7 @@ def test_an_upgrade_from_2_that_cannot_finish_leaves_version_2(tmp_path):
 def test_a_version_3_file_is_upgraded_and_its_suggestions_are_new(tmp_path):
     path = tmp_path / "a.db"
     version_3_file(path)
-    with closing(open_db(path)) as connection:
+    with closing(open_db(path, upgrade=True)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert [tuple(row) for row in connection.execute("SELECT text, handled_at FROM suggestion")] == [("Why?", None)]
 
@@ -900,7 +902,7 @@ def test_an_upgrade_from_3_that_cannot_finish_leaves_version_3(tmp_path):
     with closing(sqlite3.connect(path, isolation_level=None)) as raw:
         raw.execute("ALTER TABLE suggestion ADD COLUMN handled_at TEXT")
     with pytest.raises(DatabaseError, match="cannot be moved to schema version 4: duplicate column name: handled_at"):
-        open_db(path)
+        open_db(path, upgrade=True)
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 3
         assert raw.execute("SELECT count(*) FROM suggestion").fetchone()[0] == 1
@@ -908,7 +910,7 @@ def test_an_upgrade_from_3_that_cannot_finish_leaves_version_3(tmp_path):
 
 def test_a_version_4_file_is_upgraded_and_keeps_its_rows(tmp_path):
     version_4_file(tmp_path / "a.db")
-    with closing(open_db(tmp_path / "a.db")) as connection:
+    with closing(open_db(tmp_path / "a.db", upgrade=True)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert count(connection, "attempt") == 1 and count(connection, "portrait") == 0
 
@@ -927,7 +929,7 @@ def test_an_upgrade_from_4_that_cannot_finish_leaves_version_4(tmp_path):
     with pytest.raises(
         DatabaseError, match="cannot be moved to schema version 5: table portrait_failure already exists"
     ):
-        open_db(path)
+        open_db(path, upgrade=True)
     with closing(sqlite3.connect(path)) as raw:
         assert shape(raw) == before
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 4
@@ -937,7 +939,7 @@ def test_an_upgrade_from_4_that_cannot_finish_leaves_version_4(tmp_path):
 def test_a_version_1_file_goes_through_every_version(tmp_path):
     path = tmp_path / "a.db"
     version_1_file(path)
-    with closing(open_db(path)) as connection:
+    with closing(open_db(path, upgrade=True)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert count(connection, "reaction") == 0 and count(connection, "interview") == 0
 
@@ -951,9 +953,36 @@ def test_eight_upgrades_at_once_all_succeed(tmp_path):
     for round_number in range(20):
         path = tmp_path / f"{round_number}.db"
         version_1_file(path)
-        assert open_eight_at_once(path) == []
+        assert open_eight_at_once(path, upgrade=True) == []
         with closing(sqlite3.connect(path)) as raw:
             assert raw.execute("PRAGMA user_version").fetchone()[0] == 5
+
+
+@pytest.mark.parametrize("version, make", [(1, version_1_file), (2, version_2_file), (3, version_3_file),
+                                           (4, version_4_file)])
+def test_an_older_file_is_refused_and_left_as_it_was(tmp_path, version, make):
+    path = tmp_path / "a.db"
+    make(path)
+    with closing(sqlite3.connect(path, isolation_level=None)) as raw:
+        raw.execute("PRAGMA journal_mode = DELETE")  # so that a change to WAL would show in the file
+    before = path.read_bytes()
+    with pytest.raises(DatabaseError) as refused:
+        open_db(path)
+    assert str(refused.value) == (
+        f"database {path} has schema version {version}; this program needs {SCHEMA_VERSION}: run aiportal db-upgrade"
+    )
+    assert path.read_bytes() == before
+
+
+def test_only_db_upgrade_asks_open_db_to_upgrade():
+    source = Path(__file__).resolve().parents[1] / "src"
+    found = []
+    for file in source.rglob("*.py"):
+        for outer in ast.parse(file.read_text(encoding="utf-8")).body:
+            for node in ast.walk(outer):
+                if isinstance(node, ast.Call) and any(keyword.arg == "upgrade" for keyword in node.keywords):
+                    found.append((file.relative_to(source).as_posix(), getattr(outer, "name", None)))
+    assert found == [("aiportal/cli.py", "_db_upgrade")]
 
 
 def test_two_entries_of_one_family_in_a_matchup_are_refused(c):
@@ -1079,7 +1108,7 @@ def test_an_upgraded_file_and_a_new_file_have_the_same_schema(tmp_path):
     version_4_file(tmp_path / "4.db")
     with closing(open_db(tmp_path / "new.db")) as new:
         for name in ("1.db", "2.db", "3.db", "4.db"):
-            with closing(open_db(tmp_path / name)) as upgraded:
+            with closing(open_db(tmp_path / name, upgrade=True)) as upgraded:
                 assert schema_of(upgraded) == schema_of(new), name
 
 
@@ -1221,7 +1250,7 @@ def test_an_upgrade_that_meets_a_lock_is_tried_again(tmp_path, monkeypatch, fake
         return real(connection)
 
     monkeypatch.setattr(db_module, "transaction", locked_once)
-    with closing(open_db(tmp_path / "a.db")) as connection:
+    with closing(open_db(tmp_path / "a.db", upgrade=True)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     assert len(tries) == 2
 

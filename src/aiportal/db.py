@@ -428,28 +428,47 @@ def _upgrade(connection: sqlite3.Connection, path: Path, statements: tuple[str, 
         raise DatabaseError(f"database {path} cannot be moved to schema version {target}: {why}") from error
 
 
+def _move_up(connection: sqlite3.Connection, path: Path) -> None:
+    """Upgrades an older file, step by step; leaves a new one and one of this version to `_prepare`."""
+    version = _version_of(connection, path, *range(1, SCHEMA_VERSION + 1))
+    if version in (0, SCHEMA_VERSION):
+        return
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute("PRAGMA foreign_keys = ON")
+    for target, statements in _UPGRADES:
+        if version < target:
+            _upgrade(connection, path, statements, target)
+
+
 def _prepare(connection: sqlite3.Connection, path: Path) -> None:
-    """Creates or upgrades the schema. Safe to run again after a lock stopped it."""
+    """Creates the schema of a new file; refuses an older one. Safe to run again after a lock stopped it."""
     if connection.in_transaction:  # a schema script stopped halfway
         connection.execute("ROLLBACK")
     # Look before changing anything: a refused file must stay as it was.
     version = _version_of(connection, path, *range(1, SCHEMA_VERSION + 1))
+    if 0 < version < SCHEMA_VERSION:
+        raise DatabaseError(
+            f"database {path} has schema version {version}; this program needs {SCHEMA_VERSION}:"
+            " run aiportal db-upgrade"
+        )
     connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA foreign_keys = ON")
     if version == 0:
         connection.executescript(_SCHEMA)
-    else:
-        for target, statements in _UPGRADES:
-            if version < target:
-                _upgrade(connection, path, statements, target)
 
 
-def open_db(path: Path) -> sqlite3.Connection:
-    """For the newsroom, the only program that creates or upgrades the database."""
+def open_db(path: Path, *, upgrade: bool = False) -> sqlite3.Connection:
+    """For the newsroom, which creates the database, and for `db-upgrade`.
+
+    Only `db-upgrade` passes `upgrade`: a program of a newer checkout, run by mistake against the live
+    database, would otherwise move it to a version that the running site refuses.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, isolation_level=None)
     try:
         connection.execute("PRAGMA busy_timeout = 5000")
+        if upgrade:
+            _retry_while_locked(lambda: _move_up(connection, path))
         _retry_while_locked(lambda: _prepare(connection, path))
         connection.row_factory = sqlite3.Row
     except BaseException:
