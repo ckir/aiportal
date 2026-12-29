@@ -47,7 +47,7 @@ No page says who runs the site or what it keeps.
 
 - The year-old cookie is never taken as consent. It is removed at the reader's next request; a vote in a duel still open is carried over to the new voting cookie, so that nobody votes twice.
 - The upgrade erases numbers, scrambled addresses and salts of all closed duels. Votes and results do not change. The count of returning readers starts from zero.
-- Only `db-upgrade` changes the database, as always; it makes a backup first. The backups from before the upgrade hold the old data until they leave the fourteen; copies kept by hand are listed for the owner to decide on.
+- Only `db-upgrade` changes the database, as always; on the public server the release runs it, after a backup. The backups from before the upgrade hold the old data until they leave the fourteen; copies kept by hand are listed for the owner to decide on.
 
 ## The operator's details
 
