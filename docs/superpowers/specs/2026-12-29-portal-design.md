@@ -148,7 +148,8 @@ Before the first release both chosen translators each translate six published te
 
 ## The pages
 
-**All pages.** Red wall, white paper for long reading, Source Serif 4 served by the site, in a Latin and a Greek file so that an English page loads no Greek letters.
+**All pages.** Red wall, white paper for long reading, Source Serif 4 served by the site, in a Latin and a Greek file; a page without Greek text loads only the Latin one.
+The word "Ελληνικά" in the switch is set in the reader's own font, or it alone would fetch the Greek file.
 The present links stay (Home, Arena, Interviews, Models, About, Feed), with a switch to the same page in the other language. The line that everything here is written
 by AI models stays on every page, and says on Greek pages that the Greek is a translation by AI. The present dark version goes.
 
@@ -205,6 +206,7 @@ the translations, the blind vote and what is stored.
 | A translator or a painting that fails or hangs leaves edition, interview, portrait and pages as they are | tests |
 | Answer paintings are gone after the first firing that follows the close; a remade translation takes the old paintings away and new ones come | tests |
 | The large face does not depend on who writes in the open duel; pages name their counterpart and mark untranslated text; browser rules, `no-store` and the slow-visitor setting are as written | tests, and once live |
+| The English front page fetches no Greek font file; a new closed duel or interview leads to a new face | Claude, in Chrome; tests |
 | No duel and no interview is ever half Greek or of two translators; both languages share one vote; the stored language is that of the text read | tests |
 | Every translated text and every Greek face names its translators and leads to the original | tests |
 | On a 360 pixel screen: after a vote at the foot of a long answer the flight is on the screen; a tap on the painting does not leave the page; the page scrolls over the painting | Claude, in Chrome |
@@ -218,6 +220,7 @@ the translations, the blind vote and what is stored.
 ## Order of work
 
 0. The portraits release (its own plan) goes first. It waits for the image allowance. Demo B is shown to the owner with the real faces before building starts.
+   If the owner approves it, the small release for the voting cookie, consent and the privacy page (its own design) comes next, before the first release here; the pages here then carry its box and its link.
 1. **First release, unseen:** paintings and translations are made and stored, with their commands and status; the Greek wording of prompts and titles.
    No page changes, and every change to the database's form, and the newsroom's longer time limit, is in this release. The owner looks at real faces and real Greek through the commands.
 2. **Second release:** all pages, both languages, the vote, the feed, the compression line. Not before every public portrait has its face and every older piece is translated, withdrawn, or known to have failed.
@@ -244,7 +247,7 @@ the stroke data, with each sentence's piece, answer and place in it. The demo's 
 
 ## Stand-downs
 
-Panel round 2 (agy, 11 findings): all folded. Round 4 (5 findings): all folded. Round 3 (7 findings): all folded; the Greek first person was changed from the feminine to the neuter after
+Panel round 5 (agy, 1 small finding): folded, and the review ended there. Panel round 2 (agy, 11 findings): all folded. Round 4 (5 findings): all folded. Round 3 (7 findings): all folded; the Greek first person was changed from the feminine to the neuter after
 checking the owner's questions in `config/interview.toml`. Its remark that the original under each Greek sentence in the glass is more than needed: not taken, it is what lets a
 reader check a translation where they stand.
 
