@@ -1624,6 +1624,19 @@ def test_painting_never_upgrades_a_database(portraits_cli, tmp_path, capsys, com
     assert portraits_cli.requests == []
 
 
+@pytest.mark.parametrize("command", ["portrait-remake", "portrait-repaint"])
+def test_painting_never_creates_a_database(portraits_cli, tmp_path, capsys, command):
+    path = tmp_path / "data" / "aiportal.db"
+    path.write_bytes(b"")
+
+    code, out, err = run(capsys, command, PORTRAIT_MODEL)
+
+    assert (code, out) == (1, "")
+    assert "has schema version 0" in err and "Traceback" not in err
+    assert path.read_bytes() == b""
+    assert portraits_cli.requests == []
+
+
 UNKNOWN_UPSTREAM = "minimax-m3.1-flash"  # in the frozen roster with no upstream id
 
 
