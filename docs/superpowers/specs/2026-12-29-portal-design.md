@@ -118,7 +118,9 @@ preferred 1 and changed after painting a face in Greek. **Proposed: 2; the owner
    only in a firing that made no other call (two calls in a row passed in the trial, the third was refused). What is finished of an older piece, whole answers and the parts of a long one, is kept from firing to firing;
    nothing of it is shown before all of it has passed. Translations come after portraits and do not count as an edition's calls or a writer's requests.
 6. **Failure.** A piece that fails its checks or gets no answer is tried again at later firings. After three failures with one translator the next one starts it afresh; after three with
-   the last one it is marked failed and the timer leaves it alone until the owner's command. Refusals for too many calls, and calls that never reached the gateway, are not failures. Noted in `newsroom-status`. The page shows the original, marked as English.
+   the last one it is marked failed and the timer leaves it alone until the owner's command. An open duel does not wait for that: its first failure passes it to the next translator in the same firing.
+   Refusals for too many calls, and calls that never reached the gateway, are not failures; a translator that names a time is not asked before it, and one that has refused an older piece for a whole day
+   gives way to the next. Noted in `newsroom-status`. The page shows the original, marked as English.
 7. **Commands,** each naming a piece: a duel, an interview or a portrait, by its number. `translations` lists them and their state, and shows one in full beside its original;
    `translation-remake` makes a new one, also where there is none yet or it was marked failed, with a translator of choice. The old one stays until the new one succeeds and is then
    replaced by it, not overwritten, so that paintings made from the old wording disappear at once; `translation-withdraw`
@@ -156,19 +158,22 @@ is a second feed, marked as Greek; the present feed's items and identifiers do n
 
 **Front.** The duel's prompt and the opening of each unsigned answer; beside it one large face, which opens on a close detail of words and draws back to the whole;
 below it the other faces, then the latest interview and recent results as now.
-- The large face changes daily by date alone, among all models with a face: never by who writes in the open duel.
+- The large face changes daily by date alone, among all models with a face: never by who writes in the open duel. Its caption says so in a few words ("One of our models, a new one each day"),
+  and the duel says beside its openings that the authors stay hidden until you vote, so that nobody takes the face for a hint.
 - The openings are in random order at each visit and link to the duel, not to an answer. Several open duels: the newest is large, the others are listed.
   On the Greek front the openings name their translator and link to the English duel; the large face names its translators; small faces link to the model's page, where the full credit stands.
   None open: the latest closed one with its result. No faces yet: the duel takes the width.
 
 **A model.** The painting with a reading glass. Under the glass the strokes are drawn sharp; beside it stands the whole sentence, on Greek pages with the original under it,
-and where it comes from. A click, tap or Enter opens the text at that sentence; for an interview, the interview's page at that answer.
+and where it comes from. A click or Enter opens the text at that sentence; for an interview, the interview's page at that answer.
+On a touch screen a tap only places the glass; the sentence stands below the painting with a link to its text. The finger scrolls the page as everywhere, and the glass is dragged only by its own handle.
 Below: its description, rating and record, interviews and closed answers, as now. Credit: "Described by <model>. Painted by <painter>, another AI. Repainted by this site
 out of the model's own words". The credit follows the picture shown, not the page: a Greek face says "translated by <every translator whose lines it holds>", an English face on a
 Greek page says that its words are the English ones, a plain portrait leaves the last sentence out. The plain portrait is one click away.
 
 **A duel.** Identical sealed cards with the whole answers; the form of today. On a vote with scripts, the script sends that same form, reads the page that comes back,
-breaks the seals, and the words of the chosen answer fly from where they stand and paint its author, in at most three seconds. The other faces fade in.
+breaks the seals, and the words of the chosen answer fly from where they stand and paint its author, in at most three seconds. The other faces fade in. If the place where the face appears is not on
+the screen, as on a phone after a long answer, the page first moves there; with reduced motion it jumps.
 - The vote is saved before any painting is asked for. If a painting is missing, the seal breaks and the name appears; the reader is never told the vote failed when it did not.
 - If the page that comes back shows the answers in another order or language, or another choice than the one just made (voted or skipped in another tab, translated meanwhile), it replaces the cards whole and nothing flies. No name is ever put on a card by its position alone.
 - After a skip the seals break and all faces fade in, nothing flies. The same without scripts, on a reload, and with reduced motion.
@@ -202,7 +207,9 @@ the translations, the blind vote and what is stored.
 | The large face does not depend on who writes in the open duel; pages name their counterpart and mark untranslated text; browser rules, `no-store` and the slow-visitor setting are as written | tests, and once live |
 | No duel and no interview is ever half Greek or of two translators; both languages share one vote; the stored language is that of the text read | tests |
 | Every translated text and every Greek face names its translators and leads to the original | tests |
-| The words fly smoothly on a real phone, and the glass follows a finger | **the owner's phone**, before the second release. The demos ran at 22 to 36 frames a second under fourfold slowdown on this machine, which has no graphics card: smoothness is not shown |
+| On a 360 pixel screen: after a vote at the foot of a long answer the flight is on the screen; a tap on the painting does not leave the page; the page scrolls over the painting | Claude, in Chrome |
+| The openings change order between visits; the name check and the other plain checks refuse what they should in Greek | tests |
+| The words fly smoothly on a real phone, and the glass follows a finger on its handle | **the owner's phone**, before the second release. The demos ran at 22 to 36 frames a second under fourfold slowdown on this machine, which has no graphics card: smoothness is not shown |
 | Safari | the owner, if an iPhone is at hand; otherwise it stays untested and is said so |
 | The eight real faces look like oil paintings | the owner: in English in demo B before building starts, in both languages after the first release |
 | The Greek reads well | the owner, on the sample and on the Greek wording of the site |
@@ -237,7 +244,7 @@ the stroke data, with each sentence's piece, answer and place in it. The demo's 
 
 ## Stand-downs
 
-Panel round 2 (agy, 11 findings): all folded. Round 3 (7 findings): all folded; the Greek first person was changed from the feminine to the neuter after
+Panel round 2 (agy, 11 findings): all folded. Round 4 (5 findings): all folded. Round 3 (7 findings): all folded; the Greek first person was changed from the feminine to the neuter after
 checking the owner's questions in `config/interview.toml`. Its remark that the original under each Greek sentence in the glass is more than needed: not taken, it is what lets a
 reader check a translation where they stand.
 
