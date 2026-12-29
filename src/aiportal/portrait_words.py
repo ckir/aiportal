@@ -76,6 +76,12 @@ _GROWN = re.compile(
     rf"|{_WHO_IS}of {_ABOUT}{_AGE}(?:{_AFTER_AGE}| (?:from|in|who|whose)(?![\w-])))"
 )
 
+# A line that begins like a quotation, a rule, a code block or a heading would stand on the page as it is.
+_FORMATTING = re.compile(r"^\s*(?:>|---|```|#+\s)", re.MULTILINE)
+# The share of phrases of three words that makes a copy. In the trial of 2026-12-29 a copy in slightly other words had
+# 0.37 and no other pair of descriptions more than 0.09.
+_COPIED = 0.2
+
 
 def _normalise(text: str) -> str:
     """Lower case, curly apostrophes and dashes made plain, white space joined."""
@@ -112,6 +118,18 @@ def states_grown_age(text: str) -> bool:
     return _GROWN.search(_normalise(text)) is not None
 
 
+def _phrases(text: str) -> set[tuple[str, ...]]:
+    """Every three words that follow each other; case, dashes and punctuation do not count."""
+    found = re.findall(r"[^\W_]+(?:'[^\W_]+)*", _normalise(text))
+    return set(zip(found, found[1:], found[2:], strict=False))
+
+
+def is_copy(text: str, other: str) -> bool:
+    """True when the two share many phrases, measured by the shorter one, so that padding hides nothing."""
+    ours, theirs = _phrases(text), _phrases(other)
+    return bool(ours and theirs) and len(ours & theirs) >= _COPIED * min(len(ours), len(theirs))
+
+
 def check_words(
     text: str,
     finish_reason: str | None,
@@ -119,11 +137,17 @@ def check_words(
     *,
     min_words: int,
     max_words: int,
+    others: Sequence[str] = (),
 ) -> list[str]:
-    """The codes of check_answer, then "young" or else "no_grown_age"; an empty list means the words pass."""
+    """The codes of check_answer, then "young" or else "no_grown_age", "formatting", and "copied" for words too near to
+    one of the others' descriptions; an empty list means the words pass."""
     codes = check_answer(text, finish_reason, names, min_words=min_words, max_words=max_words)
     if is_young(text):
         codes.append("young")
     elif not states_grown_age(text):
         codes.append("no_grown_age")
+    if _FORMATTING.search(text):
+        codes.append("formatting")
+    if any(is_copy(text, other) for other in others):
+        codes.append("copied")
     return codes

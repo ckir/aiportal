@@ -60,7 +60,8 @@ PICTURE = picture()
 
 
 def words(mark="plain", age="sixty-one"):
-    return f"I am {age}. My mark is {mark}. " + " ".join(["word"] * 60)
+    """Words that pass; those of two marks are no copies of each other."""
+    return f"I am {age}. My mark is {mark}. " + " ".join(f"{mark}{number}" for number in range(60))
 
 
 @pytest.fixture
@@ -265,6 +266,35 @@ def test_bad_words_are_noted_and_the_painter_is_not_called(newsroom, g, code, te
     assert (attempt["purpose"], attempt["accepted"]) == ("portrait", 0)
     assert code in json.loads(attempt["check_codes"])
     assert asked(g) == [A]
+
+
+def test_a_copy_of_anothers_portrait_is_not_painted_and_asked_again_the_next_day(newsroom, g):
+    ready_to_paint(newsroom, g, A, B)
+    answers(g, B, words(MARKS[A]))
+
+    assert work_portrait(newsroom) == "made"
+    assert work_portrait(newsroom) == "failed"
+
+    assert failures(newsroom) == [(B, "2026-12-25", "words", "copied", "timer")]
+    assert [row["editor_id"] for row in rows(newsroom, "SELECT editor_id FROM portrait")] == [A]
+    assert asked(g).count(painter(newsroom).id) == 1
+    newsroom.clock.now += timedelta(days=1)
+    no_edition_today(newsroom)
+    answers(g, B, words(MARKS[B]))
+    assert work_portrait(newsroom) == "made"
+
+
+def test_a_remake_may_be_like_the_models_own_last_portrait(newsroom, g):
+    add_portrait(newsroom, A, "public", words(MARKS[A]))
+    ready_to_paint(newsroom, g, A)
+    assert isinstance(remake(newsroom, newsroom.roster.get(A), painter(newsroom), "command"), Made)
+
+
+def test_blank_lines_around_the_words_are_not_kept(newsroom, g):
+    ready_to_paint(newsroom, g, A)
+    answers(g, A, "\n\n" + words(MARKS[A]) + "\n ")
+    assert work_portrait(newsroom) == "made"
+    assert one(newsroom, "SELECT words FROM portrait")["words"] == words(MARKS[A])
 
 
 def test_a_failed_model_waits_for_the_next_local_day_and_others_go_on(newsroom, g):

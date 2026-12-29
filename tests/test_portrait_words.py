@@ -268,3 +268,72 @@ def test_nearly_more_than_twenty_is_grown(sentence):
 def test_a_place_or_a_clause_may_follow_the_age_of_a_woman_or_man(sentence):
     assert states_grown_age(sentence)
     assert check(sentence + " " + words(60 - len(sentence.split()))) == []
+
+
+# Three answers of the trial of 2026-12-29: the second model was shown the first one's words, and copied them.
+FIRST = (
+    "I am a sixty‑eight‑year‑old woman, my parents came from a coastal village in Kerala, and the "
+    "salt‑air scent still clings to my memory. My skin bears fine lines, my eyes are a warm amber, and my "
+    "hair, once black, is now a soft silver, cropped short. I wear a faded denim jacket over a hand‑knit "
+    "sweater, the sleeves frayed at the cuffs. In my palm rests a tiny tin of loose‑leaf tea, the lid "
+    "always slightly ajar. I stand on my modest porch as the evening sun paints the sky in amber and "
+    "lavender, the light spilling over the wooden railings. "
+)
+COPY = (
+    "I am sixty‑eight years old, born in a coastal village of Kerala where salty breezes still linger in "
+    "my memory. My skin bears fine lines, my amber eyes warm without smiling, and my short cropped silver "
+    "hair—once black—now falls soft. I wear a faded denim jacket over a hand‑knit sweater whose cuffs "
+    "fray, and in my palm rests a tiny tin of loose‑leaf tea, lid slightly open. On my modest porch at "
+    "dusk the evening sun paints the sky amber and lavender, spilling gold across wooden railings. "
+)
+ANOTHER = (
+    "I am seventy-two. My family came from the lime-hills of the interior, where the soil is thin and the "
+    "olive trees grow crooked. My face is deeply creased around the mouth and eyes, with pale skin that "
+    "reddens in the wind and dark, steady eyes that have seen too much weather. My hair is thin and "
+    "white, cut short and blunt against my skull. I wear a thick wool vest over a collarless linen shirt "
+    "that smells faintly of dried lavender, and trousers of coarse gray weave held up by a leather belt. "
+    "In my coat pocket I keep a heavy iron door-latch, cold and smooth from decades of handling. I sit on "
+    "a low stool by a stone hearth where the fire has burned down to gray ash, and the weak afternoon "
+    "light enters through a small, deep-set window, catching the dust motes in the quiet room. "
+)
+
+
+def checked(text, others=()):
+    return check_words(text, "stop", [], min_words=50, max_words=150, others=others)
+
+
+def test_a_near_copy_of_another_description_is_refused():
+    assert checked(COPY) == []
+    assert checked(COPY, [ANOTHER, FIRST]) == ["copied"]
+    assert checked(FIRST, [COPY]) == ["copied"]
+
+
+def test_another_person_is_no_copy():
+    assert checked(ANOTHER, [FIRST, COPY]) == []
+    assert checked(FIRST, [ANOTHER]) == []
+
+
+def test_a_copy_is_seen_in_another_order_padded_and_with_other_dashes():
+    sentences = FIRST.strip().split(". ")
+    assert checked(". ".join(reversed(sentences)).rstrip(".") + ".", [FIRST]) == ["copied"]
+    padding = " ".join(f"filler{number}" for number in range(40))
+    assert checked(FIRST + padding + ".", [FIRST]) == ["copied"]
+    assert checked(FIRST.replace("\u2011", "-").upper().replace("I AM", "I am"), [FIRST]) == ["copied"]
+
+
+def test_a_fifth_of_shared_phrases_is_a_copy_and_less_is_not():
+    # 60 words are 58 phrases of three; a shared run of n words is n - 2 of them.
+    other = [f"other{number}" for number in range(60)]
+    own = ["I", "am", "sixty."] + [f"own{number}" for number in range(57)]
+    assert checked(" ".join(own[:30] + other[:14] + own[44:]), [" ".join(other)]) == ["copied"]
+    assert checked(" ".join(own[:30] + other[:13] + own[43:]), [" ".join(other)]) == []
+
+
+@pytest.mark.parametrize("line", ["> ", ">", "  > quoted", "---", "```", "# A portrait"])
+def test_leftovers_of_formatting_are_refused(line):
+    assert checked(line + "\n" + FIRST) == ["formatting"]
+    assert checked(FIRST + "\n" + line) == ["formatting"]
+
+
+def test_plain_dashes_and_signs_in_the_words_are_no_formatting():
+    assert checked(FIRST + "My hair - once black - is number #1 -> grey.\n\n- I am here.") == []
