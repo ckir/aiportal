@@ -1417,6 +1417,34 @@ def test_portrait_remake_and_repaint_make_a_public_portrait(portraits_cli, portr
     assert {row[0] for row in portrait_db.execute("SELECT made_by FROM portrait")} == {"command"}
 
 
+def test_newsroom_run_makes_a_portrait_when_nothing_else_is_due(portraits_cli, portrait_db, roster, capsys):
+    full_edition(portraits_cli, roster)
+    assert cli.main(["newsroom-run"]) == 0
+    assert capsys.readouterr().out.endswith(" portrait=none\n")  # the edition comes first
+    for id in (CHIEF, *WRITERS):
+        answers(portraits_cli, roster, id, WORDS)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    assert capsys.readouterr().out.endswith(" portrait=made\n")
+    assert portrait_states(portrait_db) == [(1, "public")]
+    assert portrait_db.execute("SELECT made_by FROM portrait").fetchone()[0] == "timer"
+
+
+def test_the_list_of_portraits_is_of_one_moment(portraits_cli, portrait_db, monkeypatch, capsys):
+    run(capsys, "portrait-remake", PORTRAIT_MODEL)
+    before = run(capsys, "portraits")
+    load_roster = cli.load_roster
+
+    def changed_meanwhile(path):
+        portrait_db.execute("UPDATE portrait SET state = 'withdrawn'")
+        return load_roster(path)
+
+    monkeypatch.setattr(cli, "load_roster", changed_meanwhile)
+    assert run(capsys, "portraits") == before
+    assert run(capsys, "portraits") != before  # the change was a real one
+
+
 def test_the_portraits_commands_list_withdraw_and_restore(portraits_cli, portrait_db, capsys):
     add_portrait(portrait_db, PORTRAIT_MODEL, "public", at=NOW)
 

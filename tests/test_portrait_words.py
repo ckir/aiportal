@@ -148,6 +148,13 @@ def test_check_words_never_passes_a_young_sitter(sentence):
     assert codes in (["young"], ["no_grown_age"])
 
 
+@pytest.mark.parametrize("sentence", ["I am sixteen.", "I am a teenager.", "I am in my teens."])
+def test_a_young_age_is_refused_beside_a_grown_one(sentence):
+    for text in (f"I am sixty. {sentence} ", f"{sentence} I am sixty. "):
+        assert states_grown_age(text)
+        assert check_words(text + "word " * 60, "stop", [], min_words=50, max_words=150) == ["young"]
+
+
 def test_check_words_too_short_boundary():
     assert check("I am sixty. " + words(46)) == ["too_short"]
     assert check("I am sixty. " + words(47)) == []
