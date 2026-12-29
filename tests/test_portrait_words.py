@@ -321,15 +321,40 @@ def test_a_copy_is_seen_in_another_order_padded_and_with_other_dashes():
     assert checked(FIRST.replace("\u2011", "-").upper().replace("I AM", "I am"), [FIRST]) == ["copied"]
 
 
-def test_a_fifth_of_shared_phrases_is_a_copy_and_less_is_not():
+# Two people in as few words as may be, each answering the question part by part.
+SHORT = [
+    ("I am fifty years old. My family comes from a small village in Poland. My face is round and my hair is short and "
+    "grey, and my expression is calm. I wear a blue work jacket and heavy boots. In my pocket I keep a folding ruler. "
+    "I stand in a workshop, and the light comes from a lamp."),
+    ("I am sixty years old. My family comes from a small island in Greece. My face is thin and my hair is long and "
+    "white, and my expression is stern. I wear a black dress and a headscarf. In my pocket I keep a silver thimble. "
+    "I stand in a courtyard, and the light comes from the sea."),
+]
+
+
+def test_the_plain_sentences_every_short_answer_has_make_no_copy():
+    assert checked(SHORT[0], [SHORT[1]]) == []
+    assert checked(SHORT[1], [SHORT[0]]) == []
+    assert checked(SHORT[0].replace("fifty", "forty"), [SHORT[0]]) == ["copied"]
+
+
+def test_the_shorter_text_is_the_measure():
+    copied = [f"copied{number}" for number in range(12)]
+    short = " ".join(["I am sixty."] + copied + [f"short{number}" for number in range(40)])
+    long = " ".join(["I am seventy."] + copied + [f"long{number}" for number in range(130)])
+    assert checked(short, [long]) == ["copied"]
+    assert checked(long, [short]) == ["copied"]
+
+
+def test_the_share_of_phrases_that_makes_a_copy():
     # 60 words are 58 phrases of three; a shared run of n words is n - 2 of them.
     other = [f"other{number}" for number in range(60)]
     own = ["I", "am", "sixty."] + [f"own{number}" for number in range(57)]
-    assert checked(" ".join(own[:30] + other[:14] + own[44:]), [" ".join(other)]) == ["copied"]
-    assert checked(" ".join(own[:30] + other[:13] + own[43:]), [" ".join(other)]) == []
+    assert checked(" ".join(own[:30] + other[:11] + own[41:]), [" ".join(other)]) == ["copied"]
+    assert checked(" ".join(own[:30] + other[:10] + own[40:]), [" ".join(other)]) == []
 
 
-@pytest.mark.parametrize("line", ["> ", ">", "  > quoted", "---", "```", "# A portrait"])
+@pytest.mark.parametrize("line", ["> ", ">", "  > quoted", "---", "```", "# A portrait", "#"])
 def test_leftovers_of_formatting_are_refused(line):
     assert checked(line + "\n" + FIRST) == ["formatting"]
     assert checked(FIRST + "\n" + line) == ["formatting"]

@@ -52,12 +52,12 @@ judge a face and that a bad picture stays public until it is withdrawn.
    first design only refused the young forms, and four versions of that check each missed new ones.) Words that
    contradict themselves later, and a face painted too young, cannot be caught by plain code; the painter's
    instruction asks for an adult in any case.
-   Words that share a fifth or more of their three-word phrases with a public description of another model are
-   refused as a copy, before anything is painted, and the timer asks that model again the next day. Blank space
+   Words that share 15 % or more of their three-word phrases with a public description of another model are
+   refused as a copy (phrases of only small words, or of words any answer needs, such as "my hair is", do not count), before anything is painted, and the timer asks that model again the next day. Blank space
    around the words is removed; words with leftovers of formatting (a line that begins with `>`, `---`, three
    backquotes or `#`) are refused. (Owner's word of 2026-12-29, "fix the copying": in the trial the third model
    gave back the first one's person in slightly other words, 37 % of the phrases, where no other pair had more
-   than 9 %. A person told again in wholly other words, or two faces painted alike, plain code does not catch.)
+   than 7 %. A person told again in wholly other words, or two faces painted alike, plain code does not catch.)
 2. **The picture.** The painter gets one fixed instruction for all (an oil portrait, head and shoulders, one
    imaginary adult, fully clothed, no lettering or signature) followed by the model's words, unchanged and
    introduced as the sitter's own description. The painter is always named, never `auto`, and the picture is
