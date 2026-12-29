@@ -22,44 +22,51 @@ No page says who runs the site or what it keeps.
 | Voting cookie: a random number for each duel still open | who votes or skips | one vote per duel; showing the names after it | when the last of those duels closes, at most a day |
 | The vote or skip | the same | the result | stays, tied to nobody |
 | Random number and scrambled network address beside it, and the duel's scrambling salt | the same | one vote per duel and per network | erased at the first firing after the duel closes |
-| Counting cookie: another random number | who ticks the box | counting returning readers | 180 days after the tick; asked again after that |
+| Counting cookie: another random number | who ticks the box | counting returning readers | 180 days after the tick, which the signed cookie itself states and the server checks; later visits do not lengthen it; asked again after that |
 | The days that number acted, and nothing about duel, choice or network | the same | the same | each day 180 days after it, or at once on "Stop counting me" |
 
 - The two numbers are never stored together, and a voting number is different for each duel.
-- Backups lose erased data within 14 days. The site writes no reader's address to its logs.
-- After a duel closes the site no longer knows which answer a reader chose, and does not show it to them any more.
+- The site keeps its fourteen latest daily backups, so erased data is normally gone from them after 14 days; the privacy page says it in these words. The site writes no reader's address to its logs.
+- Both cookies are signed, each with a salt of its own, and are sent only over HTTPS, only to this site, and never to a script.
+- From the moment a duel closes the site does not show a reader any more which answer they chose, also before the next firing has erased the number.
 
 ## What the reader sees
 
 - Beside vote and skip, not ticked: "Remember this browser, so the site can count how many readers come back. You can vote without this."
   Voting works the same with and without it. Whoever has ticked it sees instead that they are counted, with a link to the privacy page.
-  A form without the tick, from another tab, does not withdraw an earlier yes.
+  A form without the tick, from another tab, does not withdraw an earlier yes; a second tick keeps the first number and its 180 days.
+  A tick counts whenever the site accepts the form, also when the vote itself was given before or does not count because of the network; not when the form is refused or the duel has closed. Days are UTC days, as in the rest of the site.
 - "Privacy" at the foot of every page leads to `/privacy`: the operator's name and contact, the table above in plain words, the legal ground of each line, the rights of the reader
   and the Greek authority for complaints. In English and in Greek, both on that one page until the site has Greek pages.
-- There, "Stop counting me" erases the days and the counting cookie at once. It works without scripts, only from the site's own page, and also for a reader without an IPv4 address, who cannot vote.
+- There, "Stop counting me" erases the days and the counting cookie at once. It works without scripts and also for a reader without an IPv4 address, who cannot vote.
+  Only the site's own page can send it: the form carries a signed value tied to the counting cookie, not to a network address, and a request that names another origin is refused. It has the same limit on requests as a vote.
 
 ## What the owner sees
 
 - `readers` calls the count "readers who agreed to be counted", and shows votes and skips per day beside it. It is a lower bound.
-- `newsroom-status` warns of closed duels whose numbers are not yet erased. The erasing is the first thing of a firing, so that no fault of the gateway delays it; a command does it by hand.
+- `newsroom-status` warns of closed duels whose numbers are not yet erased and of counted days older than 180 days. Erasing both is the first thing of a firing, before the prompts, the gateway's key
+  and the gateway are looked at, so that no fault of theirs delays it; a command does it by hand.
 
 ## The change-over
 
-- The year-old cookie is never taken as consent. It is removed at the reader's next request; a vote in a duel still open is carried over to the new voting cookie, so that nobody votes twice.
+- The year-old cookie is never taken as consent. It is removed at the reader's next page or vote (not at pictures or the feed); a vote in a duel still open is carried over to the new voting cookie, so that nobody votes twice.
+  A form sent from a page that was opened before the release is judged by the old cookie first, then by what the form carries.
 - The upgrade erases numbers, scrambled addresses and salts of all closed duels. Votes and results do not change. The count of returning readers starts from zero.
 - Only `db-upgrade` changes the database, as always; on the public server the release runs it, after a backup. The backups from before the upgrade hold the old data until they leave the fourteen; copies kept by hand are listed for the owner to decide on.
 
 ## The operator's details
 
-In a file on the server, outside the repository, which is public; an example file without real data is in it. The public site does not start without a complete file, and the release checks that before it stops anything.
-In development a placeholder stands there. **Open:** the owner's spelling, postal address and e-mail address.
+In a file on the server, outside the repository, which is public; an example file without real data is in it. The public site does not start without a complete file and refuses the placeholder that stands there in development.
+The owner installs the file and names it in the site's settings before the release; the release checks, before it stops anything, that it is complete and that the front desk's account can read it. **Open:** the owner's spelling, postal address and e-mail address.
 
 ## Acceptance
 
 | Line | Checked by |
 |---|---|
-| Reading any page sets no cookie; voting without the tick sets only the voting cookie, which ends with the duel | tests, and once live |
-| One vote per duel and per network holds as before while the duel is open, also over the change-over | tests |
+| Reading any page sets no cookie, except the one-time change of an old voting cookie into a new one; voting without the tick sets only the voting cookie, which ends with the duel | tests, and once live |
+| One vote per duel and per network holds as before while the duel is open, also over the change-over with a page opened before it | tests |
+| Another site cannot stop a reader's counting; a reader with only IPv6 can | tests |
+| A counting cookie older than 180 days counts nothing, and its days are erased, also when the gateway is down | tests |
 | After closing, no number, scrambled address or salt is left in the database; votes and results are the same | tests, and once live |
 | No stored row ties a counting number to a duel, a choice or a time of day | tests |
 | "Stop counting me" leaves no row and no counting cookie; the names of today's duel stay visible | tests, and Claude in Chrome |
@@ -74,3 +81,7 @@ In development a placeholder stands there. **Open:** the owner's spelling, posta
 ## Left to the builder
 
 Names, tables, the form of the cookies. The release is its own, after the portraits and before the portal; the portal's pages carry the box and the link over.
+
+## Stand-downs
+
+Panel round 1 (agy, 2026-12-29, 9 findings): all folded. On backups the wording was changed, not the rule: pruning by age could leave no backup at all after a longer stop.
