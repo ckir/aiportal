@@ -121,7 +121,7 @@ preferred 1 and changed after painting a face in Greek. **Proposed: 2; the owner
 | DeepSeek V4.1 Flash | very good Greek; whole text at once ran out of length after 21 sentences; in parts of 9 and 10 complete in 13 to 15 s; refused (429) once when three calls ran together |
 | Gemini 3.5 Flash Lite, GPT-OSS 120B | good Greek, 5 s; both write for the site, so not used |
 | Mistral Small 3.2 | poor ("misconception" became "delirium") |
-| Twelve others asked | one unusable, ten failed or timed out, one no longer offered |
+| Eleven others asked | one unusable, nine failed or timed out, one no longer offered |
 
 Before the first release both chosen translators each translate six published texts one call at a time, and the owner reads them.
 
