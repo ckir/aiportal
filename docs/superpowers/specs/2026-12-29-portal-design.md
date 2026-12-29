@@ -1,6 +1,6 @@
 # The portal: faces painted out of words, in Greek and English
 
-Status: draft of 2026-12-29, not yet approved by the owner.
+Status: approved by the owner on 2026-12-29, with all five points below.
 
 ## Intent
 
@@ -45,9 +45,9 @@ keeps it inside the two, because the owner asked for it in this build and the fi
 
 **The faces on Greek pages.** (1) The original English words on both; always the model's own, but unreadable to a Greek reader, and the
 words of a Greek answer could not fly into its face. (2) A second painting from the translated words, credited as such. agy recommends 2; Claude first
-preferred 1 and changed after painting a face in Greek. **Proposed: 2; the owner confirms with this design.**
+preferred 1 and changed after painting a face in Greek. **The owner confirmed 2** (2026-12-29).
 
-## To be confirmed by the owner with this design
+## Confirmed by the owner with this design (2026-12-29)
 
 1. Faces also appear, without the flying words, when a reader skips ("Skip and show me who wrote these") and on duels whose voting has closed.
    Approved so far is only "after the reader has voted".
@@ -220,7 +220,7 @@ the translations, the blind vote and what is stored.
 ## Order of work
 
 0. The portraits release (its own plan) goes first. It waits for the image allowance. Demo B is shown to the owner with the real faces before building starts.
-   If the owner approves it, the small release for the voting cookie, consent and the privacy page (its own design) comes next, before the first release here; the pages here then carry its box and its link.
+   The small release for the voting cookie, consent and the privacy page (approved 2026-12-29, its own design) comes next, before the first release here; the pages here then carry its box and its link.
 1. **First release, unseen:** paintings and translations are made and stored, with their commands and status; the Greek wording of prompts and titles.
    No page changes, and every change to the database's form, and the newsroom's longer time limit, is in this release. The owner looks at real faces and real Greek through the commands.
 2. **Second release:** all pages, both languages, the vote, the feed, the compression line. Not before every public portrait has its face and every older piece is translated, withdrawn, or known to have failed.
