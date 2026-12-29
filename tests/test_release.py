@@ -231,8 +231,8 @@ def test_a_former_commit_that_is_the_released_one_is_said_to_be_no_way_back(monk
     lines = capsys.readouterr().err.split("\n")
     former = [C if which in stood else commit for which, commit in enumerate((FORMER_N, FORMER_F))]
     after = lines[lines.index(f"former commits: newsroom {former[0]}, front desk {former[1]}") + 1]
-    note = (f"note: {said} stood at the released commit before this run; if an earlier try failed, its report names "
-            "the former commit")
+    note = (f"note: {said} stood at the released commit before this run; if an earlier try failed, go back by its "
+            "report: that one names the former commit, and its backup is from before the upgrade")
     assert [line for line in lines if line.startswith("note:")] == ([note] if said else [])
     assert (after == note) == bool(said)
 

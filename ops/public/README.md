@@ -150,6 +150,9 @@ copy of the present Caddyfile serves; the account `caddy` must be able to read i
 that Stage C is complete. For a Stage C that stopped before its end there is a separate way back,
 `c-back.sh`, which was kept with the plan's written-out commands during the installation.
 
+Run it only when the last release ended well or was taken back: after one that stopped halfway, the
+newsroom's checkout and the database may differ in schema version, and its programs would refuse the database.
+
 It lists its steps and waits for the word `undo`. It puts the old Caddyfile back, stops and disables
 the front desk's system units, copies the current database to its old place, keeps a copy of the
 cookie secret that stands there, copies the public one over it, points the owner's settings file there, and starts the timers and the private front desk on

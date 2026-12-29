@@ -282,12 +282,13 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         backup = backup or None  # an empty path names nothing
         lines = [f"failed: {doing}", "interrupted" if stopped_by_hand else str(error), timers,
                  f"former commits: newsroom {former[0]}, front desk {former[1]}"]
-        # A second try of a release finds the commit checked out already: the way back would not leave it.
+        # A second try of a release finds the commit checked out already: the way back would not leave it. Its
+        # backup may be of the upgraded database, which the former commit refuses.
         stood = [name for name, commit in zip(("newsroom", "front desk"), former) if commit == full]
         if stood:
             which = "both checkouts" if len(stood) == 2 else stood[0]
-            lines.append(f"note: {which} stood at the released commit before this run; if an earlier try failed, its "
-                         "report names the former commit")
+            lines.append(f"note: {which} stood at the released commit before this run; if an earlier try failed, go "
+                         "back by its report: that one names the former commit, and its backup is from before the upgrade")
         if backup:
             lines.append(f"backup: {backup}")
         message = "\n".join([*lines, *_way_back(checkouts, former, backup)])
