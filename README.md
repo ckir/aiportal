@@ -84,7 +84,7 @@ file only and is never printed or logged.
 | `uv run aiportal poll-report` | summarises what the poll has recorded |
 | `uv run aiportal newsroom-run` | one firing of the newsroom |
 | `uv run aiportal newsroom-status` | says what the newsroom has done; calls no model |
-| `uv run aiportal db-upgrade` | moves the database to the schema version of this code; no other command upgrades the database; refuses while a newsroom run is in progress |
+| `uv run aiportal db-upgrade` | moves the database to the schema version of this code; no other command upgrades the database; on the public server only `ops/public/release.py` runs it, after a backup; refuses while a newsroom run is in progress |
 | `uv run aiportal db-backup` | copies the database into the backups folder, checks the copy and keeps the newest fourteen |
 | `uv run aiportal frontdesk` | serves the site on this machine |
 | `uv run aiportal readers` | prints each day's page totals and how many readers acted, and how many came back |
@@ -145,8 +145,8 @@ gateway's own estimate.
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
 machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
 would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes
-are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that the newsroom has not yet moved to
-schema version 5.
+are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that
+`db-upgrade` has not yet moved to schema version 5.
 
 The unit files in `ops/dev/` are for development on one machine. They run a frozen checkout
 under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a

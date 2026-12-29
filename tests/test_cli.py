@@ -642,7 +642,10 @@ def test_only_db_upgrade_upgrades_an_older_database(newsroom_cli, roster, tmp_pa
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"database {path} has schema version 4; this program needs 5: run aiportal db-upgrade\n"
+    assert captured.err == (
+        f"database {path} has schema version 4; this program needs 5. On the public server only"
+        " ops/public/release.py upgrades it; elsewhere run aiportal db-upgrade\n"
+    )
     assert newsroom_cli.requests == []
     assert path.read_bytes() == before
 
