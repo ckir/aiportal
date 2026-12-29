@@ -55,7 +55,8 @@ preferred 1 and changed after painting a face in Greek. **Proposed: 2; the owner
 3. The translators, after reading the sample (see Translations). The second one, Gemini 3.6 Flash, is of the same family as a writer,
    Gemini 3.5 Flash Lite. It tells nothing about an author, but it could be kinder to its own family's style.
 4. One line in the server's Caddy configuration, for compression.
-5. How a model speaks of itself in Greek. Proposed: in duels and interviews always in the feminine, as "η τεχνητή νοημοσύνη"; in a portrait's description as the person described.
+5. How a model speaks of itself in Greek. Proposed: in duels and interviews always in the neuter, as "το μοντέλο", which is how the owner's own
+   Greek interview questions address it ("πιο σοφό", "εσένα το ίδιο"); in a portrait's description as the person described; where a text speaks as somebody else, as that person.
    In the trial one translator chose the feminine and another the masculine for the same text; in a duel a form that differs between answers would look like a hint.
 
 ## The paintings
@@ -77,7 +78,7 @@ preferred 1 and changed after painting a face in Greek. **Proposed: 2; the owner
 
 - In the newsroom's firing, in this order: edition, interview, portrait, translations, paintings. Of the paintings first the entries of an open duel, then at most two faces,
   one after another at low priority. A portrait is never held up by a translation's call.
-- A face is painted again when its portrait or its set of visible texts changes, or the way of painting does.
+- A face is painted again when its portrait or its set of visible texts changes, or the way of painting does. So is an open duel's answer painting when its author's portrait or its translation changes.
 - An answer painting is deleted at the first firing after voting closes. A closed duel shows its authors' faces instead.
   (Kept for ever, answer paintings would add 1.5 to 2.6 GB a year to the fourteen backups.)
 - Each painting records the portrait, the interviews and the translations it was made from.
@@ -87,11 +88,11 @@ preferred 1 and changed after painting a face in Greek. **Proposed: 2; the owner
 ### Who may see one
 
 - **One rule:** a painting is shown only while its portrait is public **and** every text and translation it records is visible to this reader. The rule is asked at every
-  request, by the page that would show it as by the picture's own address: no page points to a picture that is refused. So withdrawing a portrait, an interview or a translation takes its paintings away at once, without waiting for a firing.
+  request, by the page that would show it as by every address of the painting, its pictures and its strokes alike: no page points to a picture that is refused. So withdrawing a portrait, an interview or a translation takes its paintings away at once, without waiting for a firing.
 - An answer painting can be fetched only by a reader who has voted or skipped in that duel, only while voting is open, at an address
   that holds the duel's number and the position in that reader's own order. Everyone else gets "no such page", the same as for a duel that
   does not exist. No address, file name or size of anything sent before the vote differs by author.
-- No painting may be kept by a browser (`no-store`), as with portraits today.
+- Neither a painting nor its strokes, which hold whole sentences, may be kept by a browser (`no-store`), as with portraits today.
 - When a painting is missing: a Greek face gives way to the English face, that to the plain portrait, that to no picture. An answer painting is always in the language
   of the text that stands on the card; a missing one gives way to the author's face, never to a painting in the other language.
 - They live in the database, beside the portraits: one access rule, one backup, nothing left behind.
@@ -101,7 +102,8 @@ preferred 1 and changed after painting a face in Greek. **Proposed: 2; the owner
 1. **Who.** An ordered list in the settings of models that never write for the site, so that naming one on an open duel tells nothing about its authors. Proposed:
    DeepSeek V4.1 Flash first (no writer is of its family), Gemini 3.6 Flash second. All answers of a duel are translated by the same one; if it fails half
    way, the next one starts that duel afresh. A refusal for too many calls is waited out if the
-   provider names a wait of at most three minutes, once in a firing and only for an open duel; otherwise the next translator is asked, and an older piece waits for the next firing. The answer must come from the model that was asked, as everywhere on the site.
+   provider names a wait of at most three minutes, once in a firing and only for an open duel; otherwise an open duel goes to the next translator, while an older piece keeps what it has and asks
+   the same translator at the next firing. The answer must come from the model that was asked, as everywhere on the site.
 2. **What.** Duel answers, interview answers and portrait descriptions, English to Greek. Texts written in Greek or fixed on the site are
    not translated by a model: the interview questions are the owner's own Greek; the duel prompts and the site's own text get
    a Greek wording in the repository, written by Claude and corrected by the owner. The six Greek interview titles, now in capitals, are rewritten with accents.
@@ -113,10 +115,13 @@ preferred 1 and changed after painting a face in Greek. **Proposed: 2; the owner
    settled on the trial's texts. **Plain code cannot tell whether a translation is good or flattens a voice.** The owner reads a sample before each release.
 5. **When.** After publication, in the same firing, so an edition never waits. The Greek page of a duel turns Greek only when all its answers have
    passed; until then it shows the originals and says so in Greek. The same holds for the openings on the front page. The older pieces follow, newest first, at most two calls a firing and
-   only in a firing that made no other call (two calls in a row passed in the trial, the third was refused). An interview's six answers are collected over firings and shown together when all have passed. Translations come after portraits and do not count as an edition's calls or a writer's requests.
-6. **Failure.** Tried again at later firings, each piece on three firings a day at most, not counting those that never reached the gateway; noted in `newsroom-status`. The page shows the original, marked as English.
+   only in a firing that made no other call (two calls in a row passed in the trial, the third was refused). What is finished of an older piece, whole answers and the parts of a long one, is kept from firing to firing;
+   nothing of it is shown before all of it has passed. Translations come after portraits and do not count as an edition's calls or a writer's requests.
+6. **Failure.** A piece that fails its checks or gets no answer is tried again at later firings. After three failures with one translator the next one starts it afresh; after three with
+   the last one it is marked failed and the timer leaves it alone until the owner's command. Refusals for too many calls, and calls that never reached the gateway, are not failures. Noted in `newsroom-status`. The page shows the original, marked as English.
 7. **Commands,** each naming a piece: a duel, an interview or a portrait, by its number. `translations` lists them and their state, and shows one in full beside its original;
-   `translation-remake` makes a new one, also where there is none yet, with a translator of choice, the old one staying until it succeeds; `translation-withdraw`
+   `translation-remake` makes a new one, also where there is none yet or it was marked failed, with a translator of choice. The old one stays until the new one succeeds and is then
+   replaced by it, not overwritten, so that paintings made from the old wording disappear at once; `translation-withdraw`
    and `translation-restore` act at once. A duel's answers and an interview's answers are always handled together, so that no duel and no interview mixes translators or languages.
    Pages that gather several pieces (a model, a question) may, and credit each.
    A withdrawn one is never remade by the timer.
@@ -153,18 +158,19 @@ is a second feed, marked as Greek; the present feed's items and identifiers do n
 below it the other faces, then the latest interview and recent results as now.
 - The large face changes daily by date alone, among all models with a face: never by who writes in the open duel.
 - The openings are in random order at each visit and link to the duel, not to an answer. Several open duels: the newest is large, the others are listed.
+  On the Greek front the openings name their translator and link to the English duel; the large face names its translators; small faces link to the model's page, where the full credit stands.
   None open: the latest closed one with its result. No faces yet: the duel takes the width.
 
 **A model.** The painting with a reading glass. Under the glass the strokes are drawn sharp; beside it stands the whole sentence, on Greek pages with the original under it,
-and where it comes from. A click, tap or Enter opens the text at that sentence; for an interview, the interview's page at that sentence,
-or at that answer without scripts.
+and where it comes from. A click, tap or Enter opens the text at that sentence; for an interview, the interview's page at that answer.
 Below: its description, rating and record, interviews and closed answers, as now. Credit: "Described by <model>. Painted by <painter>, another AI. Repainted by this site
-out of the model's own words"; on Greek pages "out of the model's words, translated by <every translator whose lines it holds>". The plain portrait is one click away.
+out of the model's own words". The credit follows the picture shown, not the page: a Greek face says "translated by <every translator whose lines it holds>", an English face on a
+Greek page says that its words are the English ones, a plain portrait leaves the last sentence out. The plain portrait is one click away.
 
 **A duel.** Identical sealed cards with the whole answers; the form of today. On a vote with scripts, the script sends that same form, reads the page that comes back,
 breaks the seals, and the words of the chosen answer fly from where they stand and paint its author, in at most three seconds. The other faces fade in.
 - The vote is saved before any painting is asked for. If a painting is missing, the seal breaks and the name appears; the reader is never told the vote failed when it did not.
-- If the page that comes back shows the answers in another order or language (voted in another tab, translated meanwhile), it replaces the cards whole. No name is ever put on a card by its position alone.
+- If the page that comes back shows the answers in another order or language, or another choice than the one just made (voted or skipped in another tab, translated meanwhile), it replaces the cards whole and nothing flies. No name is ever put on a card by its position alone.
 - After a skip the seals break and all faces fade in, nothing flies. The same without scripts, on a reload, and with reduced motion.
 - A closed duel shows the authors' faces beside their answers, with the counted votes as now.
 
@@ -185,13 +191,16 @@ the translations, the blind vote and what is stored.
 
 | Line | Checked by |
 |---|---|
-| Without a vote, every address of an open duel's paintings answers 404, and no response differs by author | tests, and a direct request on the live site |
+| Without a vote, every address of an open duel's paintings, strokes included, answers 404, and no response differs by author | tests, and a direct request on the live site |
 | Withdrawing a portrait, interview or translation makes every painting of it answer 404 at the next request, and no page shows a broken picture | tests, and once live |
 | All pages can be read, and a duel voted on, without scripts; all works by keyboard; nothing flies with reduced motion | Claude, in Chrome |
 | No sideways scrolling at 360 pixels, no console errors, at most 450 KB on a screen of three pixels to the point, in both languages | Claude, in Chrome |
 | The present feed keeps its items' identifiers; the Greek feed holds no author of an open duel | tests |
 | A vote before the paintings exist; a vote after voting in another tab; a translation that arrives between reading and voting: the right name stands on each answer | tests, and Claude in Chrome |
-| A duel is never half Greek; both languages share one vote; the stored language is that of the text read | tests |
+| A translator or a painting that fails or hangs leaves edition, interview, portrait and pages as they are | tests |
+| Answer paintings are gone after the first firing that follows the close; a remade translation takes the old paintings away and new ones come | tests |
+| The large face does not depend on who writes in the open duel; pages name their counterpart and mark untranslated text; browser rules, `no-store` and the slow-visitor setting are as written | tests, and once live |
+| No duel and no interview is ever half Greek or of two translators; both languages share one vote; the stored language is that of the text read | tests |
 | Every translated text and every Greek face names its translators and leads to the original | tests |
 | The words fly smoothly on a real phone, and the glass follows a finger | **the owner's phone**, before the second release. The demos ran at 22 to 36 frames a second under fourfold slowdown on this machine, which has no graphics card: smoothness is not shown |
 | Safari | the owner, if an iPhone is at hand; otherwise it stays untested and is said so |
@@ -228,7 +237,9 @@ the stroke data, with each sentence's piece, answer and place in it. The demo's 
 
 ## Stand-downs
 
-Panel round 2 (agy, 11 findings): all folded.
+Panel round 2 (agy, 11 findings): all folded. Round 3 (7 findings): all folded; the Greek first person was changed from the feminine to the neuter after
+checking the owner's questions in `config/interview.toml`. Its remark that the original under each Greek sentence in the glass is more than needed: not taken, it is what lets a
+reader check a translation where they stand.
 
 Panel round 1 (agy, 2026-12-29, 21 findings), not folded or only in part:
 
