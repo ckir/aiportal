@@ -23,11 +23,12 @@ No page says who runs the site or what it keeps.
 | The vote or skip | the same | the result | stays, tied to nobody |
 | Random number and scrambled network address beside it, and the duel's scrambling salt | the same | one vote per duel and per network | erased at the first firing after the duel closes |
 | Counting cookie: another random number | who ticks the box | counting returning readers | 180 days after the tick, which the signed cookie itself states and the server checks; later visits do not lengthen it; asked again after that |
-| The days that number acted, and nothing about duel, choice or network | the same | the same | each day 180 days after it, or at once on "Stop counting me" |
+| The days that number acted, and nothing about duel, choice or network | the same | the same | all of them 180 days after the tick, or at once on "Stop counting me" |
 
 - The two numbers are never stored together, and a voting number is different for each duel.
 - The site keeps its fourteen latest daily backups, so erased data is normally gone from them after 14 days; the privacy page says it in these words. The site writes no reader's address to its logs.
-- Both cookies are signed, each with a salt of its own, and are sent only over HTTPS, only to this site, and never to a script.
+- With the counting number its end is stored, so that the server can erase its days without the cookie.
+- Both cookies are signed, each with a salt of its own, `HttpOnly`, `SameSite=Lax` as today (a link from another site must still show a voter the names), and on the public site `Secure`.
 - From the moment a duel closes the site does not show a reader any more which answer they chose, also before the next firing has erased the number.
 
 ## What the reader sees
@@ -44,20 +45,21 @@ No page says who runs the site or what it keeps.
 ## What the owner sees
 
 - `readers` calls the count "readers who agreed to be counted", and shows votes and skips per day beside it. It is a lower bound.
-- `newsroom-status` warns of closed duels whose numbers are not yet erased and of counted days older than 180 days. Erasing both is the first thing of a firing, before the prompts, the gateway's key
+- `newsroom-status` warns of closed duels whose numbers are not yet erased and of counting numbers past their end. Erasing both is the first thing of a firing, before the prompts, the gateway's key
   and the gateway are looked at, so that no fault of theirs delays it; a command does it by hand.
 
 ## The change-over
 
 - The year-old cookie is never taken as consent. It is removed at the reader's next page or vote (not at pictures or the feed); a vote in a duel still open is carried over to the new voting cookie, so that nobody votes twice.
-  A form sent from a page that was opened before the release is judged by the old cookie first, then by what the form carries.
+  For every vote the number is taken from the new voting cookie if it has one for that duel, else from the old cookie, else from the form; so also a page opened before the release cannot vote again.
 - The upgrade erases numbers, scrambled addresses and salts of all closed duels. Votes and results do not change. The count of returning readers starts from zero.
 - Only `db-upgrade` changes the database, as always; on the public server the release runs it, after a backup. The backups from before the upgrade hold the old data until they leave the fourteen; copies kept by hand are listed for the owner to decide on.
 
 ## The operator's details
 
 In a file on the server, outside the repository, which is public; an example file without real data is in it. The public site does not start without a complete file and refuses the placeholder that stands there in development.
-The owner installs the file and names it in the site's settings before the release; the release checks, before it stops anything, that it is complete and that the front desk's account can read it. **Open:** the owner's spelling, postal address and e-mail address.
+The owner installs the file before the release, at a fixed place beside the front desk's settings. No settings file gets a new line: the former program refuses lines it does not know,
+and could then not be started again. The release checks, before it stops anything, that it is complete and that the front desk's account can read it. **Open:** the owner's spelling, postal address and e-mail address.
 
 ## Acceptance
 
@@ -65,8 +67,9 @@ The owner installs the file and names it in the site's settings before the relea
 |---|---|
 | Reading any page sets no cookie, except the one-time change of an old voting cookie into a new one; voting without the tick sets only the voting cookie, which ends with the duel | tests, and once live |
 | One vote per duel and per network holds as before while the duel is open, also over the change-over with a page opened before it | tests |
-| Another site cannot stop a reader's counting; a reader with only IPv6 can | tests |
-| A counting cookie older than 180 days counts nothing, and its days are erased, also when the gateway is down | tests |
+| A request to stop counting is refused with a foreign origin, and also without the signed value or with a false one; a reader with only IPv6 can stop it | tests |
+| With the operator's file in place the former program still starts | a test with the former commit, before the release |
+| 180 days after the tick the cookie counts nothing and all its days are erased, also one of the day before, and also when the gateway is down | tests |
 | After closing, no number, scrambled address or salt is left in the database; votes and results are the same | tests, and once live |
 | No stored row ties a counting number to a duel, a choice or a time of day | tests |
 | "Stop counting me" leaves no row and no counting cookie; the names of today's duel stay visible | tests, and Claude in Chrome |
@@ -85,3 +88,4 @@ Names, tables, the form of the cookies. The release is its own, after the portra
 ## Stand-downs
 
 Panel round 1 (agy, 2026-12-29, 9 findings): all folded. On backups the wording was changed, not the rule: pruning by age could leave no backup at all after a longer stop.
+Panel round 2 (5 findings): all folded.
