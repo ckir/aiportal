@@ -292,6 +292,19 @@ def test_the_eleventh_request_in_a_minute_is_refused(app, db, clock):
     assert stop(reader, SIGNER.stop_value(consent.number)).status_code == 303
 
 
+@pytest.mark.parametrize("path", ["/privacy/stop", "/matchup/{m}/react"])
+def test_requests_from_another_origin_do_not_use_up_the_limit(app, db, clock, path):
+    # Another site can send them through a reader's browser: neither the vote nor the stop may be lost to them.
+    m = add_matchup(db)
+    reader, consent = a_counted_reader(db, clock)
+    for _ in range(CONFIG.reactions_per_minute + 1):
+        foreign = reader.post(path.format(m=m), data={"value": "x"}, headers={"Origin": "https://elsewhere.test"})
+        assert foreign.status_code == 403
+    assert reader.post(f"/matchup/{m}/react", data={"token": "x"}).status_code == 400
+    assert stop(reader, SIGNER.stop_value(consent.number)).status_code == 303
+    assert counted(db)[0] == []
+
+
 def test_stopping_an_unknown_number_removes_the_cookie(app, db, clock):
     reader = browser()
     consent = Consent("0" * 32, clock.now.date() + timedelta(days=1))

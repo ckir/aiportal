@@ -213,6 +213,21 @@ def test_the_erased_text_is_not_in_the_files_bytes(tmp_path, sqlite_leaves_delet
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
+@pytest.mark.parametrize("due", [Due(duels=1, readers=0), Due(duels=0, readers=1)], ids=["duels", "readers"])
+def test_the_erased_text_leaves_the_files_after_one_kind_alone(tmp_path, sqlite_leaves_deleted_text, due):  # noqa: F811
+    path = tmp_path / "a.db"
+    number = made_up("counting", 1, 32)
+    with closing(open_db(path)) as db, closing(open_db(path)):
+        closed, _ = fill(db, 20)
+        add_reader(db, number, "2026-12-01" if due.readers else "2027-12-01", "2026-11-30")
+        erased = [number] if due.readers else closed
+        assert found_in(stored_bytes(path), erased) == erased
+
+        assert erase(db, CLOSES if due.duels else T0) == due
+
+        assert found_in(stored_bytes(path), erased) == []
+
+
 def test_the_indexes_are_rebuilt_when_reactions_were_emptied(db):
     # Split index pages keep copies of a few keys, which only chance would show in the bytes: so the statement itself.
     add_matchup(db)

@@ -417,6 +417,13 @@ def test_ipv6_readers_can_read_but_not_vote(app, db):
     assert reactions(db) == []
 
 
+def test_an_ipv6_reader_at_a_closed_duel_is_told_that_voting_has_closed(app, db, clock):
+    m = add_matchup(db)
+    token, _ = form(browser().get(f"/matchup/{m}"))
+    clock.advance(hours=24)
+    assert_refused(react(browser("2001:db8::1"), m, token, "1"), 409, "Voting has closed.", m)
+
+
 def test_the_eleventh_reaction_in_a_minute_is_refused(app, db, clock):
     m = add_matchup(db)
     reader = browser()
