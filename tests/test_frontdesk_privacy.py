@@ -1,7 +1,9 @@
 """The privacy page, and "Stop counting me"."""
 
 import html
+import logging
 import re
+import sqlite3
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -35,7 +37,14 @@ SIGNER = Signer(SECRET)
 APPROVED = (Path(__file__).parent / "data" / "privacy.txt").read_text(encoding="utf-8")
 NOT_COUNTED = ("This browser is not counted.\n", "Αυτός ο browser δεν μετριέται.\n")
 COUNTED = ("This browser is counted.\nStop counting me\n", "Αυτός ο browser μετριέται.\nΜη με μετράτε πια\n")
+UNKNOWN = ("The site cannot tell right now whether this browser is counted.\n",
+           "Ο ιστότοπος δεν μπορεί να πει αυτή τη στιγμή αν αυτός ο browser μετριέται.\n")
 CANNOT_DO = "The site could not do this right now. Please try again later."
+STALE = "This page is out of date. Open the Privacy page again."
+
+
+def main_of(response):
+    return text_of(response).split("<main>")[1].split("</main>")[0]
 
 
 def counted(db):
@@ -76,10 +85,16 @@ def test_the_page_is_built_of_headings_lists_and_links(app, db, clock):
     reader, _ = a_counted_reader(db, clock)
     text = page("/privacy", reader)
     assert re.findall(r"<h1>([^<]*)</h1>", text) == ["Privacy"]
-    english, greek = text.split('<section lang="el">')
-    assert "<h2>Απόρρητο</h2>" in greek and "<h2" not in english
+    english, greek = text.split('<section lang="el"')
+    english_parts = ["Who runs this site", "Reading", "Voting or skipping", "Being counted as a returning reader",
+                     "Backups", "Who else handles this", "Your rights"]
+    assert re.findall(r"<h([23])>([^<]*)</h[23]>", english) == [("2", part) for part in english_parts]
+    levels = [level for level, _ in re.findall(r"<h([23])>([^<]*)</h[23]>", greek)]
+    assert levels == ["2"] + ["3"] * 7 and "<h2>Απόρρητο</h2>" in greek
+    assert re.search(r'</h1>\s*<p class="to-greek"><a href="#greek" lang="el">Ελληνικά</a></p>', english)
+    assert greek.startswith(' id="greek">') and "<strong>" not in text
     for part in (english, greek):
-        assert part.count("<ul>") == 2 and part.count("<li>") == 5
+        assert part.count("<ul>") == 2 and part.count("<li>") == 6
         assert "<code>aiportal_vote</code>" in part and "<code>aiportal_count</code>" in part
         assert '<a href="mailto:maro@dokimi.test">maro@dokimi.test</a>' in part
         assert '<a href="https://www.dpa.gr">www.dpa.gr</a>' in part
@@ -135,16 +150,45 @@ def test_a_cookie_that_counts_nothing_is_no_error(app, db, clock, case):
     client.set_cookie(COUNT_COOKIE, value)
     assert "This browser is not counted." in page("/privacy", client)
     response = stop(client, SIGNER.stop_value(consent.number))
-    assert response.status_code == 400 and OUT_OF_DATE in text_of(response)
+    assert response.status_code == 400 and STALE in text_of(response)
     assert counted(db)[0] == [consent.number]
 
 
-def test_without_the_database_nobody_is_told_they_are_not_counted(app, db, clock):
+@pytest.mark.parametrize("case", ["gone", "not a database", "cannot read"])
+def test_a_consent_that_cannot_be_read_is_said_to_be_unknown(app, db, clock, monkeypatch, caplog, case):
     reader, _ = a_counted_reader(db, clock)
-    remove_database(db)
-    assert "This browser is not counted." in page("/privacy")  # without a counting cookie nothing is read
-    response = reader.get("/privacy")
-    assert response.status_code == 503 and "not counted" not in text_of(response)
+    if case == "gone":
+        remove_database(db)
+    elif case == "not a database":
+        def fail(*args, **kwargs):
+            raise sqlite3.DatabaseError("private text")
+
+        monkeypatch.setattr(counting, "is_counted", fail)
+    else:
+        def fail(*args, **kwargs):
+            raise PermissionError("private text")
+
+        monkeypatch.setattr(counting, "is_counted", fail)
+    expected = APPROVED
+    for before, after in zip(NOT_COUNTED, UNKNOWN, strict=True):
+        expected = expected.replace(before, after)
+    text = page("/privacy", reader)  # 200: the notice is read all the same
+    assert text_lines(text) == expected and "<button" not in text
+    [record] = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    error = {"gone": "DatabaseError", "not a database": "DatabaseError", "cannot read": "PermissionError"}[case]
+    assert record.getMessage() == f"could not read a consent: {error}"
+    # Without a counting cookie nothing is read, so nothing is unknown.
+    assert text_lines(page("/privacy")) == APPROVED
+
+
+def test_only_the_stop_form_s_refusal_leads_to_the_page(app, db, clock):
+    m = add_matchup(db)
+    link = '<a href="/privacy">Privacy</a>'
+    response = stop(browser(), "x")
+    assert response.status_code == 400 and link in main_of(response)
+    for data in ({"token": "x"}, {}):
+        refused = browser().post(f"/matchup/{m}/react", data=data | {"choice": "1"})
+        assert refused.status_code == 400 and OUT_OF_DATE in text_of(refused) and link not in main_of(refused)
 
 
 def test_stopping_erases_the_number_its_days_and_the_cookie(app, db, clock):
@@ -177,7 +221,7 @@ def test_a_second_tab_stops_nothing_more(app, db, clock):
     value = values(page("/privacy", reader))[0]
     assert stop(reader, value).status_code == 303
     response = stop(reader, value)
-    assert response.status_code == 400 and OUT_OF_DATE in text_of(response)
+    assert response.status_code == 400 and STALE in text_of(response)
 
 
 @pytest.mark.parametrize("address", ["2001:db8::1", "fe80::1%eth0"])
@@ -229,7 +273,7 @@ def test_stopping_needs_the_value_of_this_cookie(app, db, clock, case):
              "another reader's": SIGNER.stop_value(other.number),
              "no cookie": SIGNER.stop_value(consent.number)}[case]
     response = stop(reader, value)
-    assert response.status_code == 400 and OUT_OF_DATE in text_of(response)
+    assert response.status_code == 400 and STALE in text_of(response)
     assert "Set-Cookie" not in response.headers
     assert counted(db)[0] == sorted([consent.number, other.number])
 

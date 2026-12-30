@@ -13,8 +13,8 @@ OPERATOR_FILE = "operator.toml"  # beside the front desk's settings
 # The rules stand once more in ops/public/release.py, which can import nothing from here;
 # test_the_script_and_the_program_refuse_the_same_files holds the two together.
 _LONGEST = 200
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-_PLAIN_KEY = re.compile(r"[A-Za-z0-9_-]{1,40}")
+# No "?", "#", "%" or "&": the address stands in a `mailto:` link, which they would change.
+_EMAIL = re.compile(r"[^@\s?#%&]+@[^@\s?#%&]+\.[^@\s?#%&]+")
 _EXAMPLES = ("example", "παραδειγμα")
 
 
@@ -57,10 +57,8 @@ def load_operator(path: Path, *, public: bool) -> Operator:
             raise ConfigError(f"{path}: {key} is missing")
     for key in values:
         if key not in names:
-            # Anything else may be a detail that stands where a key belongs.
-            if not _PLAIN_KEY.fullmatch(key):
-                raise ConfigError(f"{path}: a key that is no plain word is not known")
-            raise ConfigError(f"{path}: {key} is not a known key")
+            # Never named: it may be a detail that stands where a key belongs.
+            raise ConfigError(f"{path}: a key that is not one of the seven")
     for key in names:
         value = values[key]
         if not isinstance(value, str) or not value.strip():

@@ -27,7 +27,7 @@ NOT_TEXT = "must be a text that is not blank"
 NOT_ONE_LINE = "must be one line of printable characters"
 TOO_LONG = "must be at most 200 characters"
 NO_EMAIL = "must be an e-mail address"
-UNKNOWN = "is not a known key"
+UNKNOWN = ": a key that is not one of the seven"
 
 GOOD_FILES = {
     "as written": GOOD,
@@ -53,7 +53,7 @@ GOOD_FILES = {
 EXAMPLE_FILES = {
     f"{text} in {key}": (_set(key, f'"{text}"'), key) for key, text in [
         ("name", "Example Operator"), ("name", "EXAMPLE"), ("host", "Counterexamples Ltd"),
-        ("email", "maro@example.org"), ("email", "maro@test.Example"), ("address", "1 eXaMpLe Street"),
+        ("email", "maro@example.org"), ("email", "maro@test.Example"), ("address", "1 eXaMpLe Street"), ("name", "\uff25xample"),
         ("name", "Παράδειγμα"), ("name_el", "Παράδειγμα Υπευθύνου"), ("name_el", "παραδειγμα"),
         ("address_el", "ΟΔΟΣ ΠΑΡΑΔΕΙΓΜΑ 1"), ("address_el", "ΟΔΟΣ ΠΑΡΆΔΕΙΓΜΑ 1"), ("host_el", "Παραδείγματος Χάριν"),
         ("host_el", "Παρα\u0301δειγμα"),
@@ -74,14 +74,18 @@ BAD_FILES = {
     **{f"{key} of 201 characters": (_set(key, f'"{"a" * 201}"'), f": {key} {TOO_LONG}") for key in KEYS},
     **{f"e-mail {value}": (_set("email", f'"{value}"'), f": email {NO_EMAIL}") for value in (
         "maro", "maro@test", "@dokimi.test", "maro@.", "maro@dokimi.", "ma ro@dokimi.test", "maro@@dokimi.test",
-        "maro@dokimi.test, m@dokimi.test", " maro@dokimi.test", "maro@dokimi.test ")},
-    "unknown key": (_set("phone", '"2100000000"'), f": phone {UNKNOWN}"),
-    "key in capitals": (_set("Name", '"Maro"'), f": Name {UNKNOWN}"),
-    # What stands where a key belongs may be a value in the wrong place.
-    "a value as a key": (_set('"1 Dokimi Road"', '"Maro"'), ": a key that is no plain word is not known"),
-    "a line break in a key": (_set('"Maro\\nDokimaki"', '"x"'), ": a key that is no plain word is not known"),
+        "maro@dokimi.test, m@dokimi.test", " maro@dokimi.test", "maro@dokimi.test ",
+        # None may change the page's `mailto:` link.
+        "maro@dokimi.test?subject=x", "maro?cc=x@dokimi.test", "maro#x@dokimi.test", "maro@dokimi.test#x",
+        "maro%0A@dokimi.test", "maro@dokimi%2Etest", "maro&x@dokimi.test", "maro@dokimi.test&bcc=x")},
+    # No unknown key is named: it may be a detail that stands where a key belongs.
+    "unknown key": (_set("phone", '"2100000000"'), UNKNOWN),
+    "key in capitals": (_set("Name", '"Maro"'), UNKNOWN),
+    "an unknown key of 41 letters": (_set("a" * 41, '"x"'), UNKNOWN),
+    "a value as a key": (_set('"1 Dokimi Road"', '"Maro"'), UNKNOWN),
+    "a line break in a key": (_set('"Maro\\nDokimaki"', '"x"'), UNKNOWN),
     "all in a table": (b"[operator]\n" + GOOD, ": name is missing"),
-    "a table after the keys": (GOOD + b"[more]\n", f": more {UNKNOWN}"),
+    "a table after the keys": (GOOD + b"[more]\n", UNKNOWN),
     "empty file": (b"", ": name is missing"),
     "no quotes": (_set("name", "Maro Dokimaki"), NO_TOML),
     "open quote": (_set("address", '"1 Dokimi Road'), NO_TOML),

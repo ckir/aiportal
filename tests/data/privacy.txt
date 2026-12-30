@@ -1,32 +1,49 @@
 Privacy
-Who runs this site. Maro Dokimaki, 1 Dokimi Road, 100 00 Dokimi. E-mail: maro@dokimi.test. There is no company behind it, and no advertising, no tracking and no cookie of anybody else.
-Reading. Reading the site sets no cookie and stores nothing about you. The site counts how many pages it serves each day, not who asked for them. It writes no reader's address to its logs.
-Voting or skipping. The site needs the following so that each reader votes once:
+Ελληνικά
+Who runs this site
+Maro Dokimaki, 1 Dokimi Road, 100 00 Dokimi. E-mail: maro@dokimi.test. There is no company behind it, and no advertising, no tracking and no cookie of anybody else.
+Reading
+Reading the site sets no cookie and stores nothing about you. The site counts how many pages it serves each day, not who asked for them. It writes no reader's address to its logs.
+Voting or skipping
+The site needs the following so that each reader votes once:
 A cookie, aiportal_vote, with a random number for each matchup still open in which you voted or skipped. It ends when the last of them closes, at most a day later.
-Beside your vote or skip: that number and a scrambled form of the network your address belongs to. Your address itself is not stored. Both are erased shortly after voting has closed, normally within minutes. From then on the vote carries neither.
-Your network's address is also held in memory for a short time, to limit how many requests one network can send in a minute.
+Beside your vote or skip: that number and a scrambled form of the network your address belongs to. Your address itself is not stored. Someone who holds the site's database could work out the network from the scrambled form. Both are erased shortly after voting has closed, normally within a quarter of an hour.
+What stays: the vote or skip itself, its time, whether it counted, and the order in which you saw the answers. It then carries neither the number nor the network.
+Your network's address is also held in memory, to limit how many requests one network can send in a minute. It is dropped at the first request the site gets after that minute.
 The legal ground is the operator's legitimate interest in a fair vote (GDPR, article 6(1)(f)). The cookie is needed for the vote you ask for, so the law does not require your consent for it (Greek law 3471/2006, article 4(5)).
-Being counted as a returning reader. Only if you tick the box beside the vote:
+Being counted as a returning reader
+Only if you tick the box beside the vote:
 A second cookie, aiportal_count, with another random number. It ends 180 days after you ticked the box at the latest, and later visits do not lengthen it.
-On the server: that number and the days on which you voted or skipped. Not what you voted, on which matchup, or from where. On a day with very few votes, the day alone can hint at which vote was yours. All of it is erased shortly after the cookie ends, normally within minutes.
+On the server: that number, the day it ends, and the days on which you sent a vote or skip. Not what you voted, on which matchup, or from where. On a day with very few votes, the day alone can hint at which vote was yours. All of it is erased when you press the button on this page, otherwise shortly after the 180 days, normally within a quarter of an hour. Deleting the cookie yourself does not erase it.
 The legal ground is your consent (GDPR, article 6(1)(a); law 3471/2006, article 4(5)). You can take it back here at any time, and you can vote without it.
 This browser is not counted.
-Backups. The site keeps its fourteen latest daily backups, so erased data is normally gone from them after 14 days.
-Who else handles this. The site runs on a server rented from Dokimi Hosting, Dokimi. That company holds the data on the operator's behalf. Nobody else receives it.
-Your rights. You may ask the operator for access to your data, for its correction, erasure or restriction, and for a copy, and you may object to its use. The site cannot tell which numbers are yours unless you send the cookie's content. You may complain to the Hellenic Data Protection Authority, www.dpa.gr.
+Backups
+The site keeps its fourteen latest daily backups, so erased data is normally gone from them after 14 days.
+Who else handles this
+The site runs on a server rented from Dokimi Hosting, Dokimi. That company holds the data on the operator's behalf. Nobody else receives it.
+Your rights
+You may ask the operator for access to your data, for its correction, erasure or restriction, and for a copy, and you may object to its use. The site cannot tell which numbers are yours unless you send the cookie's content. You may complain to the Hellenic Data Protection Authority, www.dpa.gr.
 Απόρρητο
-Ποιος έχει την ευθύνη του ιστοτόπου. Μάρω Δοκιμάκη, Οδός Δοκιμής 1, 100 00 Δοκιμή. E-mail: maro@dokimi.test. Δεν υπάρχει εταιρεία πίσω από αυτόν, ούτε διαφημίσεις, παρακολούθηση ή cookies τρίτων.
-Ανάγνωση. Όταν απλώς διαβάζετε, ο ιστότοπος δεν τοποθετεί κανένα cookie και δεν αποθηκεύει τίποτα για εσάς. Μετρά πόσες σελίδες εμφανίζει κάθε μέρα, όχι ποιος τις ζήτησε. Δεν καταγράφει διευθύνσεις αναγνωστών.
-Ψήφος ή παράλειψη. Για να ψηφίζει ο κάθε αναγνώστης μία φορά, ο ιστότοπος χρειάζεται τα εξής:
+Ποιος έχει την ευθύνη του ιστοτόπου
+Μάρω Δοκιμάκη, Οδός Δοκιμής 1, 100 00 Δοκιμή. E-mail: maro@dokimi.test. Δεν υπάρχει εταιρεία πίσω από αυτόν, ούτε διαφημίσεις, παρακολούθηση ή cookies τρίτων.
+Ανάγνωση
+Όταν απλώς διαβάζετε, ο ιστότοπος δεν τοποθετεί κανένα cookie και δεν αποθηκεύει τίποτα για εσάς. Μετρά πόσες σελίδες εμφανίζει κάθε μέρα, όχι ποιος τις ζήτησε. Δεν γράφει διευθύνσεις αναγνωστών στα αρχεία καταγραφής του.
+Ψήφος ή παράλειψη
+Για να ψηφίζει ο κάθε αναγνώστης μία φορά, ο ιστότοπος χρειάζεται τα εξής:
 Ένα cookie, aiportal_vote, με έναν τυχαίο αριθμό για κάθε ανοιχτή αναμέτρηση στην οποία ψηφίσατε ή επιλέξατε παράλειψη. Λήγει όταν κλείσει η τελευταία από αυτές, το πολύ μία ημέρα αργότερα.
-Δίπλα στην ψήφο ή την παράλειψη: αυτόν τον αριθμό και μια κωδικοποιημένη μορφή του δικτύου στο οποίο ανήκει η διεύθυνσή σας. Η ίδια η διεύθυνση δεν αποθηκεύεται. Και τα δύο διαγράφονται λίγο μετά το κλείσιμο της ψηφοφορίας, συνήθως μέσα σε λίγα λεπτά. Από τότε η ψήφος δεν συνοδεύεται από κανένα από τα δύο.
-Η διεύθυνση του δικτύου σας κρατιέται επίσης για λίγο στη μνήμη, ώστε να περιορίζεται το πόσα αιτήματα στέλνει ένα δίκτυο το λεπτό.
+Δίπλα στην ψήφο ή την παράλειψη: αυτόν τον αριθμό και μια κωδικοποιημένη μορφή του δικτύου στο οποίο ανήκει η διεύθυνσή σας. Η ίδια η διεύθυνση δεν αποθηκεύεται. Όποιος έχει στα χέρια του τη βάση δεδομένων του ιστοτόπου θα μπορούσε να βρει το δίκτυο από την κωδικοποιημένη μορφή. Και τα δύο διαγράφονται λίγο μετά το κλείσιμο της ψηφοφορίας, συνήθως μέσα σε ένα τέταρτο της ώρας.
+Τι μένει: η ίδια η ψήφος ή η παράλειψη, η ώρα της, το αν μέτρησε, και η σειρά με την οποία είδατε τις απαντήσεις. Από τότε δεν συνοδεύεται ούτε από τον αριθμό ούτε από το δίκτυο.
+Η διεύθυνση του δικτύου σας κρατιέται επίσης στη μνήμη, ώστε να περιορίζεται το πόσα αιτήματα στέλνει ένα δίκτυο το λεπτό. Σβήνεται με το πρώτο αίτημα που δέχεται ο ιστότοπος μετά από αυτό το λεπτό.
 Νομική βάση είναι το έννομο συμφέρον του υπευθύνου για μια δίκαιη ψηφοφορία (ΓΚΠΔ, άρθρο 6 παρ. 1 στ΄). Το cookie είναι απαραίτητο για την ψήφο που ζητάτε, γι' αυτό ο νόμος δεν απαιτεί τη συγκατάθεσή σας (ν. 3471/2006, άρθρο 4 παρ. 5).
-Μέτρηση όσων επιστρέφουν. Μόνο αν σημειώσετε το τετραγωνάκι δίπλα στην ψήφο:
+Μέτρηση όσων επιστρέφουν
+Μόνο αν σημειώσετε το τετραγωνάκι δίπλα στην ψήφο:
 Ένα δεύτερο cookie, aiportal_count, με έναν άλλο τυχαίο αριθμό. Λήγει το αργότερο 180 ημέρες αφότου σημειώσατε το τετραγωνάκι, και οι επόμενες επισκέψεις δεν το παρατείνουν.
-Στον διακομιστή: αυτός ο αριθμός και οι ημέρες στις οποίες ψηφίσατε ή επιλέξατε παράλειψη. Όχι τι ψηφίσατε, σε ποια αναμέτρηση ή από πού. Σε μια ημέρα με πολύ λίγες ψήφους, η ημέρα από μόνη της μπορεί να δείχνει ποια ψήφος ήταν η δική σας. Όλα διαγράφονται λίγο μετά τη λήξη του cookie, συνήθως μέσα σε λίγα λεπτά.
+Στον διακομιστή: αυτός ο αριθμός, η ημέρα λήξης του και οι ημέρες στις οποίες στείλατε ψήφο ή παράλειψη. Όχι τι ψηφίσατε, σε ποια αναμέτρηση ή από πού. Σε μια ημέρα με πολύ λίγες ψήφους, η ημέρα από μόνη της μπορεί να δείχνει ποια ψήφος ήταν η δική σας. Όλα διαγράφονται όταν πατήσετε το κουμπί αυτής της σελίδας, αλλιώς λίγο μετά τις 180 ημέρες, συνήθως μέσα σε ένα τέταρτο της ώρας. Αν σβήσετε εσείς το cookie, δεν διαγράφονται.
 Νομική βάση είναι η συγκατάθεσή σας (ΓΚΠΔ, άρθρο 6 παρ. 1 α΄· ν. 3471/2006, άρθρο 4 παρ. 5). Μπορείτε να την ανακαλέσετε εδώ όποτε θέλετε, και μπορείτε να ψηφίζετε χωρίς αυτήν.
 Αυτός ο browser δεν μετριέται.
-Αντίγραφα ασφαλείας. Ο ιστότοπος κρατά τα δεκατέσσερα τελευταία ημερήσια αντίγραφα, οπότε όσα διαγράφονται φεύγουν κανονικά και από αυτά μετά από 14 ημέρες.
-Ποιος άλλος τα διαχειρίζεται. Ο ιστότοπος λειτουργεί σε διακομιστή που νοικιάζεται από την εταιρεία Φιλοξενία Δοκιμή, Δοκιμή. Η εταιρεία φυλάσσει τα δεδομένα για λογαριασμό του υπευθύνου. Κανείς άλλος δεν τα λαμβάνει.
-Τα δικαιώματά σας. Μπορείτε να ζητήσετε από τον υπεύθυνο πρόσβαση στα δεδομένα σας, διόρθωση, διαγραφή ή περιορισμό τους, καθώς και αντίγραφό τους, και μπορείτε να αντιταχθείτε στη χρήση τους. Ο ιστότοπος δεν μπορεί να γνωρίζει ποιοι αριθμοί είναι δικοί σας, αν δεν στείλετε το περιεχόμενο του cookie. Μπορείτε να υποβάλετε καταγγελία στην Αρχή Προστασίας Δεδομένων Προσωπικού Χαρακτήρα, www.dpa.gr.
+Αντίγραφα ασφαλείας
+Ο ιστότοπος κρατά τα δεκατέσσερα τελευταία ημερήσια αντίγραφα, οπότε όσα διαγράφονται φεύγουν κανονικά και από αυτά μετά από 14 ημέρες.
+Ποιος άλλος τα διαχειρίζεται
+Ο ιστότοπος λειτουργεί σε διακομιστή που νοικιάζεται από την εταιρεία Φιλοξενία Δοκιμή, Δοκιμή. Η εταιρεία φυλάσσει τα δεδομένα για λογαριασμό του υπευθύνου. Κανείς άλλος δεν τα λαμβάνει.
+Τα δικαιώματά σας
+Μπορείτε να ζητήσετε από τον υπεύθυνο πρόσβαση στα δεδομένα σας, διόρθωση, διαγραφή ή περιορισμό τους, καθώς και αντίγραφό τους, και μπορείτε να αντιταχθείτε στη χρήση τους. Ο ιστότοπος δεν μπορεί να γνωρίζει ποιοι αριθμοί είναι δικοί σας, αν δεν στείλετε το περιεχόμενο του cookie. Μπορείτε να υποβάλετε καταγγελία στην Αρχή Προστασίας Δεδομένων Προσωπικού Χαρακτήρα, www.dpa.gr.

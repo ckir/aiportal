@@ -56,6 +56,9 @@ nav {
 h1 { margin: 0; font-size: 1.6rem; line-height: 1.3; white-space: pre-line; }
 h2 { margin: 0; font-size: 1.1rem; }
 section[lang] { margin-top: 3rem; }
+/* A heading over each paragraph, close to it and no louder than the words. */
+.to-greek ~ h2, section[lang] > h3 { margin: 1.5rem 0 0; font-size: 1rem; }
+.to-greek ~ h2 + *, section[lang] > h3 + * { margin-top: 0.25rem; }
 section[lang] > h2 { font-size: 1.6rem; line-height: 1.3; }
 footer { border-top: 1px solid var(--line); }
 

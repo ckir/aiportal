@@ -80,6 +80,8 @@ _CLOSED = "Voting has closed."
 _FOREIGN = "This request did not come from this site."
 _TOO_MANY = "Too many requests. Please wait a minute and try again."
 _OUT_OF_DATE = "This page is out of date. Reload it and try again."
+# Reloading the refused stop form would only send it again.
+_STOP_OUT_OF_DATE = "This page is out of date. Open the Privacy page again."
 _CANNOT_READ = "The site cannot read its records right now. Please try again later."
 _CANNOT_SAVE = "Your vote could not be saved. Please try again later."
 _CANNOT_DO = "The site could not do this right now. Please try again later."
@@ -112,15 +114,24 @@ class RateLimiter:
         self._calls: OrderedDict[str, deque[datetime]] = OrderedDict()
         self._lock = threading.Lock()
 
+    def _forget(self, horizon: datetime) -> None:
+        """Every key whose newest call is older than `horizon`; the lock is held."""
+        while self._calls:
+            oldest = next(iter(self._calls))
+            if self._calls[oldest][-1] >= horizon:
+                break
+            del self._calls[oldest]
+
+    def forget(self) -> None:
+        """Run at every request: a key is an address, and is not kept past its window."""
+        with self._lock:
+            self._forget(self._clock() - _WINDOW)
+
     def allow(self, key: str) -> bool:
         with self._lock:
             now = self._clock()
             horizon = now - _WINDOW
-            while self._calls:
-                oldest = next(iter(self._calls))
-                if self._calls[oldest][-1] >= horizon:
-                    break
-                del self._calls[oldest]
+            self._forget(horizon)
             calls = self._calls.get(key, deque())
             while calls and calls[0] < horizon:
                 calls.popleft()
@@ -248,8 +259,8 @@ def _page(template: str, **values):
     return render_template(template, **values), {"Cache-Control": "no-store"}
 
 
-def _message(status: int, message: str, matchup_id: int | None = None):
-    page = render_template("message.html", message=message, matchup_id=matchup_id)
+def _message(status: int, message: str, matchup_id: int | None = None, *, to_privacy: bool = False):
+    page = render_template("message.html", message=message, matchup_id=matchup_id, to_privacy=to_privacy)
     return page, status, {"Cache-Control": "no-store"}
 
 
@@ -391,6 +402,10 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def close_database(error: BaseException | None) -> None:
         if "db" in g:
             g.pop("db").close()
+
+    @app.before_request  # the first of them: a request refused by a later one drops the old keys too
+    def forget_addresses() -> None:
+        limiter.forget()
 
     @app.before_request
     def require_length() -> None:
@@ -534,8 +549,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @app.get("/privacy")
     def privacy():
         # Not `shown_as_counted`: a reader whose consent cannot be read must not be told that there is none.
-        counted = consent(clock())
-        return _page("privacy.html", operator=operator,
+        counted, unknown = None, False
+        try:
+            counted = consent(clock())
+        except (DatabaseError, sqlite3.Error, OSError) as error:  # the notice is read all the same
+            logging.getLogger("aiportal.frontdesk").warning("could not read a consent: %s", type(error).__name__)
+            unknown = True
+        return _page("privacy.html", operator=operator, unknown=unknown,
                      stop_value=None if counted is None else signer.stop_value(counted.number))
 
     @app.post("/privacy/stop")
@@ -548,7 +568,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             return _message(429, _TOO_MANY)
         stated = cookie_consent(clock())
         if stated is None or not signer.is_stop_value(request.form.get("value"), stated.number):
-            return _message(400, _OUT_OF_DATE)
+            return _message(400, _STOP_OUT_OF_DATE, to_privacy=True)
         counting.stop(database(), stated.number)
         response = redirect(url_for("privacy"), 303)
         remove_cookie(response, _COUNT_COOKIE)

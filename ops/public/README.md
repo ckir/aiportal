@@ -76,7 +76,7 @@ python3 -I ops/public/release.py COMMIT
 
 It checks that both checkouts (the newsroom's and `/opt/aiportal`) are clean and agree on what
 `COMMIT` is, and that the front desk's account can read `/etc/aiportal/operator.toml` and would accept it. A
-message about that file names the key at fault, never what is written there. Then it stops the newsroom and backup timers, waits for their services to come to rest and
+message about that file names the key at fault, if it is one of the seven, and never what is written there. Then it stops the newsroom and backup timers, waits for their services to come to rest and
 stops the front desk. It takes a backup, checks the commit out in both, synchronises both
 environments, runs `db-upgrade`, and starts the front desk and the timers. It then compares the two
 commits and fetches a page. It does not install units or the Caddyfile; it warns when an installed
@@ -148,9 +148,12 @@ the file is right. Make it before the release: the version that runs until then 
 working repository, with `COMMIT` checked out:
 
 ```sh
-sudo install -o root -g root -m 644 config/operator.toml /etc/aiportal/operator.toml &&
-  sudoedit /etc/aiportal/operator.toml
+sudo test -e /etc/aiportal/operator.toml ||
+  sudo install -o root -g root -m 644 config/operator.toml /etc/aiportal/operator.toml
+sudoedit /etc/aiportal/operator.toml
 ```
+
+If the file is there already, nothing is installed over it, and the last command opens it as it is.
 
 Fill in all seven values, each on one line of at most 200 characters. The front desk refuses a value that
 still holds the word "example" or "παράδειγμα". Never write the details into `config/operator.toml`: this
@@ -165,8 +168,23 @@ until you delete them. This lists the files in the backups folder that are not t
 find ~/.local/share/aiportal/backups -type f ! -name 'aiportal-*.db'
 ```
 
-A copy that you gave a name of that form is not listed. A restore also leaves the replaced database beside the
-live one, as `/var/lib/aiportal/aiportal.db.replaced`.
+A copy that you gave a name of that form is not listed.
+
+### After restoring a backup
+
+An older backup can bring back the counting number of a reader who has since pressed "Stop counting me". After a
+restore, erase every counted reader; their days go with them. Those readers are asked again at their next vote.
+
+```sh
+python3 -c 'import sqlite3; db = sqlite3.connect("file:/var/lib/aiportal/aiportal.db?mode=rw", uri=True); db.execute("PRAGMA foreign_keys = ON"); db.execute("PRAGMA secure_delete = ON"); db.execute("DELETE FROM counted_reader"); db.commit(); db.close()'
+```
+
+A restore also leaves the replaced database beside the live one. It holds what the live one held, so delete it
+once the site is right:
+
+```sh
+rm -f /var/lib/aiportal/aiportal.db.replaced /var/lib/aiportal/aiportal.db.replaced-wal /var/lib/aiportal/aiportal.db.replaced-shm /var/lib/aiportal/aiportal.db.replaced-journal
+```
 
 ## Going back
 

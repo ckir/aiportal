@@ -69,6 +69,11 @@ def test_shipped_files_load(shipped_roster):
     load_prompts(settings.prompts_file)
 
 
+def test_the_shipped_voting_time_is_what_the_privacy_page_says(shipped_roster):
+    # "It ends when the last of them closes, at most a day later."
+    assert load_newsroom_config(load_settings({}).newsroom_file, shipped_roster).voting_hours <= 24
+
+
 def test_shipped_settings_fit_the_shipped_roster(shipped_roster):
     settings = load_settings({})
     assert len(load_prompts(settings.prompts_file)) >= 2

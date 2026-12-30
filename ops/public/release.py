@@ -40,8 +40,8 @@ _REST_SECONDS = 75 * 60
 # test_the_script_and_the_program_refuse_the_same_files holds the two together.
 _OPERATOR_KEYS = ("name", "name_el", "address", "address_el", "email", "host", "host_el")
 _LONGEST = 200
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-_PLAIN_KEY = re.compile(r"[A-Za-z0-9_-]{1,40}")
+# No "?", "#", "%" or "&": the address stands in a `mailto:` link, which they would change.
+_EMAIL = re.compile(r"[^@\s?#%&]+@[^@\s?#%&]+\.[^@\s?#%&]+")
 _EXAMPLES = ("example", "παραδειγμα")
 
 
@@ -148,10 +148,8 @@ def check_operator(content: bytes, path: Path) -> None:
             raise StepFailed(f"{path}: {key} is missing")
     for key in values:
         if key not in _OPERATOR_KEYS:
-            # Anything else may be a detail that stands where a key belongs.
-            if not _PLAIN_KEY.fullmatch(key):
-                raise StepFailed(f"{path}: a key that is no plain word is not known")
-            raise StepFailed(f"{path}: {key} is not a known key")
+            # Never named: it may be a detail that stands where a key belongs.
+            raise StepFailed(f"{path}: a key that is not one of the seven")
     for key in _OPERATOR_KEYS:
         value = values[key]
         if not isinstance(value, str) or not value.strip():
