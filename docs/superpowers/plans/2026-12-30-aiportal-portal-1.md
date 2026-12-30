@@ -348,6 +348,7 @@ Commands: `faces-repaint [MODEL]` under the newsroom's lock, exit 1 when any fai
 - [ ] Serve the front desk on the copy and compare every page's bytes with those of `cb22024` on the same data: equal but for the Greek group titles. Both sides run with the same fixed seed of the random orders, so that nothing has to be left out of the comparison; where a page cannot be seeded, its answers are compared as a sorted list and the page is named in the report.
 - [ ] Measure peak memory and time of the slowest firing; size of the database and of one backup.
 - [ ] Capstone until green, test audit, then the owner's yes to merge, push and release. The release is begun while `aiportal-newsroom.service` is inactive (`ops/public/README.md` says so: a firing can now last nearly two hours, and a password asked for once by `sudo` may have run out after the wait). `wording-update` and then `translation-import` of agy's eight files (two interviews, six portraits, `--translator "Gemini Neon"`, as corrected by the owner) are run by hand right after `release.py` has finished, before the next firing, so that the timer does not translate them first; the script itself upgrades the database and reloads the units.
+- [ ] After the live release (owner's request): PageSpeed Insights on kirgoussios.com, phone and desktop, for the front page, a duel, an interview and a portrait; figures to the owner, and kept as the baseline for the second release.
 
 ## Stand-downs
 
