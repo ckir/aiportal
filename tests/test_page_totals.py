@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import FROZEN_ENV
@@ -230,7 +231,8 @@ def application(tmp_path, roster, count_page):
         add_matchup(db)
         add_interview(db)
     return create_app(db_file=tmp_path / "a.db", config=CONFIG, roster=roster, secret=SECRET,
-                      clock=Clock(T0 + timedelta(hours=1)), count_page=count_page)
+                      clock=Clock(T0 + timedelta(hours=1)), timezone=ZoneInfo("Europe/Athens"),
+                      count_page=count_page)
 
 
 def test_only_whole_pages_are_counted(tmp_path, roster):

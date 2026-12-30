@@ -10,6 +10,7 @@ from collections import OrderedDict
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from flask import render_template
@@ -341,7 +342,7 @@ def test_a_cookie_with_junk_appended_is_the_same_reader(app, db):
 def test_the_cookie_is_secure_when_the_settings_say_so(db, tmp_path, clock, roster):
     m = add_matchup(db)
     app = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, cookie_secure=True), roster=roster,
-                     secret=SECRET, clock=clock)
+                     secret=SECRET, clock=clock, timezone=ZoneInfo("Europe/Athens"))
     client = app.test_client()
     client.environ_base["REMOTE_ADDR"] = ADDRESS
     response = view_and_react(client, m)

@@ -1,7 +1,7 @@
 import html
 import re
 import xml.etree.ElementTree as ET
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from aiportal.db import to_db, transaction
 from aiportal.frontdesk.identity import Signer
 
 LATER = T0 + timedelta(hours=25)
+LATE = datetime(2026, 12, 24, 23, 12, tzinfo=UTC)  # already the 25th in the site's zone
 TWO_DAYS_AGO = T0 - timedelta(days=2)
 NAMES = ("Alpha One", "Beta Two", "Gamma Three")
 PAGES = ("/", "/arena", "/models", "/models/alpha-1", "/about")
@@ -375,3 +376,29 @@ def test_a_departed_model_is_not_linked_before_it_has_a_profile(app, db, clock):
     assert '<a href="/models/alpha-1">Alpha One</a>' in text
     clock.now = LATER
     assert '<a href="/models/old-1">old-1</a>' in page(f"/matchup/{m}", reader)
+
+
+def assert_dated_in_the_site_s_zone(path):
+    text = page(path)
+    assert '<time datetime="2026-12-25">2026-12-25</time>' in text, path
+    assert "2026-12-24" not in text, path
+
+
+def test_a_duel_published_late_in_the_evening_in_utc_is_dated_in_the_site_s_zone(app, db, clock):
+    m = add_matchup(db, published_at=LATE)
+    for path in ("/", "/arena", f"/matchup/{m}"):  # open
+        assert_dated_in_the_site_s_zone(path)
+    clock.now = LATE + timedelta(hours=25)
+    for path in ("/", "/models/alpha-1"):  # closed
+        assert_dated_in_the_site_s_zone(path)
+
+
+def test_an_interview_published_late_in_the_evening_in_utc_is_dated_in_the_site_s_zone(app, db, clock):
+    i = add_interview(db, published_at=LATE)
+    for path in ("/", "/interviews", f"/interviews/{i}", "/questions/q01", "/models/alpha-1"):
+        assert_dated_in_the_site_s_zone(path)
+
+
+def test_the_feed_keeps_its_times(app, db, clock):
+    add_matchup(db, published_at=LATE)
+    assert [item.findtext("pubDate") for item in items().values()] == ["Thu, 24 Dec 2026 23:12:00 +0000"]

@@ -11,6 +11,7 @@ import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import flask
 import httpx
@@ -835,6 +836,7 @@ def test_the_server_logs_no_address(frontdesk_files, roster, tmp_path, capsys, c
         roster=roster,
         secret="test-secret",
         clock=lambda: NOW,
+        timezone=ZoneInfo("Europe/Athens"),
     )
     server = make_server("127.0.0.1", 0, app, request_handler=SilentRequestHandler)
     thread = threading.Thread(target=server.serve_forever)

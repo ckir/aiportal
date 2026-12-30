@@ -1,6 +1,7 @@
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from frontdesk_app import APPS, CONFIG, SECRET, Clock
@@ -88,6 +89,7 @@ def app(db, tmp_path, clock, roster, monkeypatch):
         roster=Roster(roster.editors + added),
         secret=SECRET,
         clock=clock,
+        timezone=ZoneInfo("Europe/Athens"),
         shuffle=list.reverse,
     )
     monkeypatch.setitem(APPS, "app", application)

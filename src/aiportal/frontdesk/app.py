@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from flask import (
     Flask,
@@ -271,7 +272,7 @@ _NO_TRACEBACK = _NoTraceback()
 
 
 def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
-               clock: Callable[[], datetime],
+               clock: Callable[[], datetime], timezone: ZoneInfo,
                shuffle: Callable[[list[int]], None] = random.shuffle,
                count_page: Callable[[str], None] | None = None) -> Flask:
     app = Flask(__name__)
@@ -280,6 +281,12 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.add_template_filter(_paragraphs, "paragraphs")
+
+    def day(moment: datetime) -> str:
+        """The day of publication, as the site's zone has it."""
+        return moment.astimezone(timezone).date().isoformat()
+
+    app.add_template_filter(day, "day")
     signer = Signer(secret)
     limiter = RateLimiter(config.reactions_per_minute, clock)
 
@@ -489,7 +496,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         page = render_template(
             "matchup.html",
             view=view,
-            date=view.published_at.date().isoformat(),
+            date=day(view.published_at),
             columns=_columns(database(), view, entries, now, roster, _names(database())),
             token=token,
             time_left=_time_left(view, now) if open_to_reader else None,

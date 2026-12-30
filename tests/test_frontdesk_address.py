@@ -1,6 +1,7 @@
 """The reader's address: one named header when a proxy stands in front, else the connection."""
 
 from dataclasses import replace
+from zoneinfo import ZoneInfo
 
 import pytest
 from frontdesk_app import (
@@ -26,7 +27,8 @@ HEADER = "X-Aiportal-Client-Address"
 @pytest.fixture
 def header_app(db, tmp_path, clock, roster):
     return create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, client_address_header=HEADER),
-                      roster=roster, secret=SECRET, clock=clock, shuffle=list.reverse)
+                      roster=roster, secret=SECRET, clock=clock, shuffle=list.reverse,
+                      timezone=ZoneInfo("Europe/Athens"))
 
 
 def client_of(application):
@@ -78,7 +80,8 @@ def test_a_post_without_an_address_is_refused_before_the_rate_limiter(header_app
 def test_the_header_that_is_named_is_the_one_read(db, tmp_path, clock, roster):
     other = "X-Other-Address"
     application = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, client_address_header=other),
-                             roster=roster, secret=SECRET, clock=clock, shuffle=list.reverse)
+                             roster=roster, secret=SECRET, clock=clock, shuffle=list.reverse,
+                             timezone=ZoneInfo("Europe/Athens"))
     m = add_matchup(db)
     client = client_of(application)
     headers = {other: "203.0.113.7", HEADER: "192.0.2.1"}

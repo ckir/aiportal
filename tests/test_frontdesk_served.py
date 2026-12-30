@@ -13,6 +13,8 @@ from pathlib import Path
 import gunicorn.config
 import httpx
 import pytest
+from conftest import FROZEN_ENV
+from frontdesk_app import CONFIG
 from frontdesk_data import add_interview, add_matchup
 from served import (
     CONFIGURATION,
@@ -33,6 +35,7 @@ from aiportal.frontdesk import wsgi
 from aiportal.frontdesk.identity import range_digest
 from aiportal.frontdesk.store import load_matchup
 from aiportal.page_totals import read_totals
+from aiportal.settings import load_settings
 
 HEADER = "X-Aiportal-Client-Address"
 ORIGIN = "https://kirgoussios.com"
@@ -298,7 +301,7 @@ def test_a_companion_that_cannot_be_written_is_said_in_one_line(tmp_path, monkey
     assert captured.err.count("\n") == 1 and captured.err.endswith(f"no permission to write {companion}\n")
 
 
-@pytest.mark.parametrize("wrong", ["settings", "front desk", "roster", "system"])
+@pytest.mark.parametrize("wrong", ["settings", "front desk", "roster", "newsroom", "system"])
 def test_what_cannot_be_used_is_said_in_one_line(tmp_path, monkeypatch, capsys, wrong):
     for name, value in environment(tmp_path, tmp_path / "s.sock").items():
         if name.startswith("AIPORTAL_"):
@@ -312,10 +315,11 @@ def test_what_cannot_be_used_is_said_in_one_line(tmp_path, monkeypatch, capsys, 
         monkeypatch.setattr(wsgi, "load_or_create_secret", refused)
         named = tmp_path / "cookie.secret"
     else:
-        named = tmp_path / {"settings": "settings.toml", "front desk": "frontdesk.toml", "roster": "roster.toml"}[wrong]
+        named = tmp_path / {"settings": "settings.toml", "front desk": "frontdesk.toml", "roster": "roster.toml",
+                            "newsroom": "newsroom.toml"}[wrong]
         named.write_text("nonsense = 1\n", encoding="utf-8")
-        if wrong == "roster":
-            monkeypatch.setenv("AIPORTAL_ROSTER_FILE", str(named))
+        if wrong in ("roster", "newsroom"):
+            monkeypatch.setenv(f"AIPORTAL_{wrong.upper()}_FILE", str(named))
     with pytest.raises(SystemExit) as stopped:
         wsgi.build_app()
     captured = capsys.readouterr()
@@ -345,6 +349,18 @@ def test_a_start_stopped_by_a_stored_text_does_not_quote_it(tmp_path, monkeypatc
     captured = capsys.readouterr()
     assert stopped.value.code == 3 and captured.out == ""
     assert captured.err == f"cannot use database {tmp_path / 'a.db'}: a stored text is not UTF-8\n"
+
+
+def test_the_pages_are_dated_in_the_newsroom_s_zone(tmp_path):
+    # Not the shipped zone, so that one written into the front desk would show.
+    newsroom = tmp_path / "newsroom.toml"
+    shipped = Path(FROZEN_ENV["AIPORTAL_NEWSROOM_FILE"]).read_text(encoding="utf-8")
+    newsroom.write_text(shipped.replace('"Europe/Athens"', '"Pacific/Kiritimati"'), encoding="utf-8")
+    env = environment(tmp_path, tmp_path / "s.sock") | {"AIPORTAL_NEWSROOM_FILE": str(newsroom)}
+    with closing(open_db(tmp_path / "a.db")) as db:
+        add_matchup(db, published_at=datetime(2026, 12, 24, 11, 0, tzinfo=UTC))  # the 25th at UTC+14
+    client = wsgi.make_app(load_settings(env), CONFIG).test_client()
+    assert '<time datetime="2026-12-25">2026-12-25</time>' in client.get("/arena").text
 
 
 SOURCE = """\

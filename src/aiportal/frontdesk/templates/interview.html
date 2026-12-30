@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Interview with {{ view.line.display_name }} - aiportal{% endblock %}
 {% block content %}
-  {% set date = view.line.published_at.date().isoformat() %}
+  {% set date = view.line.published_at | day %}
   <p class="label">Interview</p>
   <div class="heading">
     {% if portrait %}<img class="thumb" src="{{ url_for('portrait', portrait_id=portrait.id, small=True) }}" alt="{{ portrait.alt(view.line.display_name) }}" width="192" height="192">{% endif %}

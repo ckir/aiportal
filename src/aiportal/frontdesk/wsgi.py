@@ -12,7 +12,7 @@ from aiportal.db import DatabaseError, error_text, open_db_frontdesk, refuse_unw
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import FrontDeskConfig, load_frontdesk_config
 from aiportal.frontdesk.identity import load_or_create_secret
-from aiportal.newsroom_config import ConfigError
+from aiportal.newsroom_config import ConfigError, load_newsroom_config
 from aiportal.page_totals import PageTotals, totals_file
 from aiportal.roster import RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings
@@ -33,6 +33,7 @@ def make_app(settings: Settings, config: FrontDeskConfig, *,
         roster=roster,
         secret=load_or_create_secret(settings.cookie_secret_file),
         clock=_now,
+        timezone=load_newsroom_config(settings.newsroom_file, roster).timezone,
         count_page=count_page,
     )
 

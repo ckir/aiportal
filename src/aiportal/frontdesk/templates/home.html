@@ -7,7 +7,7 @@
     {% if not open_matchups %}<p class="notice">No matchup is open for voting right now.</p>{% endif %}
     <ul class="matchups">
       {% for view, time_left in open_matchups %}
-        {% set date = view.published_at.date().isoformat() %}
+        {% set date = view.published_at | day %}
         <li>
           <a href="{{ url_for('matchup', matchup_id=view.id) }}">{{ view.prompt_text }}</a>
           <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · Voting closes in {{ time_left }}</span>
@@ -15,7 +15,7 @@
       {% endfor %}
     </ul>
     {% if latest %}
-      {% set date = latest.published_at.date().isoformat() %}
+      {% set date = latest.published_at | day %}
       <h2>Latest interview</h2>
       <ul class="matchups">
         <li>
@@ -29,7 +29,7 @@
       <h2>Recent results</h2>
       <ul class="matchups">
         {% for view, authors in recent %}
-          {% set date = view.published_at.date().isoformat() %}
+          {% set date = view.published_at | day %}
           <li>
             <a href="{{ url_for('matchup', matchup_id=view.id) }}">{{ view.prompt_text }}</a>
             <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ authors | join(', ') }}</span>
