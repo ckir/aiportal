@@ -26,6 +26,7 @@ from test_db import (
     stored_text_not_utf_8,
     version_1_file,
     version_4_file,
+    version_6_file,
 )
 from test_portrait_admin import add_failure, add_portrait
 from test_portraits import PICTURE
@@ -1960,6 +1961,34 @@ def test_a_translation_command_without_a_database(standin_cli, tmp_path, capsys,
     captured = capsys.readouterr()
     assert (captured.out if code == 0 else captured.err) == "no newsroom data yet\n"
     assert not (tmp_path / "data").exists()
+
+
+def test_the_sheet_of_an_empty_database_is_no_success(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "empty.db"
+    path.touch()
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(path))
+    assert run(capsys, "translation-sheet", "duel", "1") == (1, "", "no newsroom data yet\n")
+    assert path.stat().st_size == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["translations"], ["translation-sheet", "duel", "1"], ["translation-withdraw", "duel", "1"],
+        ["translation-remake", "duel", "1"],
+    ],
+    ids=lambda command: command[0],
+)
+def test_a_translation_command_refuses_an_older_database(standin_cli, tmp_path, capsys, command):
+    path = tmp_path / "data" / "aiportal.db"
+    path.parent.mkdir()
+    version_6_file(path)
+    code, out, err = run(capsys, *command)
+    assert (code, out) == (1, "") and "db-upgrade" in err and err.count("\n") == 1
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'translation'").fetchone()
+    assert standin_cli.requests == []
 
 
 def test_translation_remake_with_an_unknown_translator_names_the_known_ones(translations_cli, capsys):

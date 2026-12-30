@@ -835,8 +835,10 @@ def _translation_command(args: argparse.Namespace) -> int:
         if not writes:
             db.execute("BEGIN")  # one snapshot, though a run may be writing
             if db.execute("PRAGMA user_version").fetchone()[0] == 0:
-                print("no newsroom data yet")
-                return 0
+                # As for a missing file: a sheet that was not written is not what was asked.
+                sheet = args.command == "translation-sheet"
+                print("no newsroom data yet", file=sys.stderr if sheet else sys.stdout)
+                return 1 if sheet else 0
         try:
             if listing:
                 # Only the list needs settings: a slip in them must not hinder a withdrawal.
