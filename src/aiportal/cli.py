@@ -23,6 +23,7 @@ from aiportal.db import (
     open_db_readonly,
     to_db,
 )
+from aiportal.erasure import Due, erase, overdue
 from aiportal.gateway import GatewayClient, GatewayUnreachable
 from aiportal.interview import _eligible, _longest_ago, current_group, owing, week_of
 from aiportal.interview_admin import (
@@ -228,8 +229,23 @@ def _load_portraits(settings: Settings) -> tuple[PortraitConfig | None, ConfigEr
         return None, error
 
 
+def _erase_due(settings: Settings) -> Due:
+    # As the front desk opens it: erasing never creates or upgrades a database. No lock: it is one short transaction.
+    with closing(open_db_frontdesk(settings.db_file)) as db:
+        return erase(db, _now())
+
+
 def _newsroom_run() -> int:
     settings = _settings()
+    try:
+        # First, so that no fault in the files read below, the gateway's key or the gateway delays it.
+        # An empty file is passed over like a missing one: this firing creates the database.
+        if settings.db_file.stat().st_size:
+            _erase_due(settings)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
     roster = load_roster(settings.roster_file)
     config = load_newsroom_config(settings.newsroom_file, roster)
     prompts = load_prompts(settings.prompts_file)
@@ -294,6 +310,22 @@ def _db_backup() -> int:
     except OSError as error:
         return _cannot_use(error, settings.backup_dir)
     print(f"backed up to {path}")
+    return 0
+
+
+def _erase_expired() -> int:
+    settings = _settings()
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+        due = _erase_due(settings)
+    except FileNotFoundError:
+        print(f"there is no database at {settings.db_file}: nothing to erase", file=sys.stderr)
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    print(f"erased the numbers of {_number_of(due.duels, 'closed matchup')}"
+          f" and {_number_of(due.readers, 'counting number')}")
     return 0
 
 
@@ -410,12 +442,18 @@ def _status_of_database(
         f" voting_closes_at={published['voting_closes_at']} published_at={published['published_at']}"
     )
     # With nothing ever published, the wait is counted from the first edition. No edition gives null: no warning.
-    overdue = db.execute(
+    waited_long = db.execute(
         "SELECT coalesce((SELECT max(published_at) FROM matchup), (SELECT min(started_at) FROM edition)) < ?",
         (to_db(now - timedelta(hours=48)),),
     ).fetchone()[0]
-    if overdue:
+    if waited_long:
         lines.append("WARNING: no matchup published in the last 48 hours")
+    late = overdue(db, now)
+    if late.duels:
+        lines.append(f"WARNING: the numbers of {_number_of(late.duels, 'closed matchup')} are not erased")
+    if late.readers:
+        end = "is past its end" if late.readers == 1 else "are past their end"
+        lines.append(f"WARNING: {_number_of(late.readers, 'counting number')} {end}")
 
     attempts = db.execute(
         "SELECT outcome, check_codes FROM attempt WHERE edition_id = ?", (None if edition is None else edition["id"],)
@@ -731,6 +769,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
     commands.add_parser("db-upgrade", help="move the database to this program's schema version")
     commands.add_parser("db-backup", help="copy the database into the backups folder and check the copy")
+    commands.add_parser("erase-expired", help="erase the voters' numbers of closed matchups and expired counting numbers")
     commands.add_parser("frontdesk", help="serve the site on this machine")
     commands.add_parser("readers", help="say how many pages were served each day and how many readers acted")
     commands.add_parser("interviews", help="list the interviews, newest first")
@@ -771,6 +810,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _db_upgrade()
         if args.command == "db-backup":
             return _db_backup()
+        if args.command == "erase-expired":
+            return _erase_expired()
         if args.command == "frontdesk":
             return _frontdesk()
         if args.command == "readers":

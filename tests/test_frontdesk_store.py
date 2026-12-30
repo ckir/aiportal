@@ -7,6 +7,7 @@ import pytest
 from frontdesk_data import T0, add_matchup, add_votes, entry_ids
 
 from aiportal.db import open_db, open_db_frontdesk, to_db
+from aiportal.erasure import Due, erase
 from aiportal.frontdesk.store import (
     ReactionView,
     attempts_by_editor,
@@ -35,7 +36,7 @@ def reactions(db):
 
 
 def votes_of(db, matchup):
-    return {x.editor_id: x.votes for x in load_matchup(db, matchup, None).entries}
+    return {x.editor_id: x.votes for x in load_matchup(db, matchup, None, OPEN).entries}
 
 
 def at_once(tmp_path, readers):
@@ -69,7 +70,7 @@ def test_first_vote_of_a_range_is_counted_and_the_second_is_not(db):
     assert vote(db, m, "r1", e["alpha-1"], "range-a") == "counted"
     assert vote(db, m, "r2", e["beta-2"], "range-a") == "not_counted"
     assert vote(db, m, "r3", e["beta-2"], "range-b") == "counted"
-    assert {x.editor_id: x.votes for x in load_matchup(db, m, None).entries} == {"alpha-1": 1, "beta-2": 1, "gamma-3": 0}
+    assert {x.editor_id: x.votes for x in load_matchup(db, m, None, OPEN).entries} == {"alpha-1": 1, "beta-2": 1, "gamma-3": 0}
 
 
 def test_a_reader_reacts_once(db):
@@ -95,7 +96,7 @@ def test_a_vote_at_the_closing_instant_is_refused(db):
 
 
 def test_a_matchup_is_closed_from_its_closing_instant(db):
-    view = load_matchup(db, add_matchup(db), None)
+    view = load_matchup(db, add_matchup(db), None, OPEN)
     closes = view.voting_closes_at
     assert not view.closed(closes - timedelta(microseconds=1))
     assert view.closed(closes) and view.closed(closes + timedelta(microseconds=1))
@@ -110,10 +111,36 @@ def test_a_vote_on_an_unpublished_matchup_is_not_saved_even_before_a_closing_tim
     assert reactions(db) == []
 
 
-def test_a_reader_who_reacted_is_told_so_after_closing_too(db):
+def test_after_closing_everyone_is_told_so_also_who_reacted(db):
     m = add_matchup(db); e = entry_ids(db, m)
     assert vote(db, m, "r1", e["alpha-1"], "range-a") == "counted"
-    assert vote(db, m, "r1", e["beta-2"], "range-b", now=T0 + timedelta(hours=24)) == "already"
+    assert vote(db, m, "r1", e["beta-2"], "range-b", now=T0 + timedelta(hours=24)) == "closed"
+    assert vote(db, m, "r1", e["beta-2"], "range-b", now=T0 + timedelta(hours=24, microseconds=-1)) == "already"
+
+
+def test_a_vote_whose_clock_was_read_before_an_erasure_is_refused_as_closed(db):
+    # Its own number is erased, so the vote before it could not be found any more.
+    m = add_matchup(db); e = entry_ids(db, m); closes = T0 + timedelta(hours=24)
+    just_before = closes - timedelta(microseconds=1)
+    assert vote(db, m, "r1", e["alpha-1"], "range-a") == "counted"
+    assert erase(db, closes) == Due(duels=1, readers=0)
+    assert vote(db, m, "r1", e["beta-2"], "range-a", now=just_before) == "closed"
+    assert vote(db, m, "r2", e["beta-2"], "range-b", now=just_before) == "closed"
+    assert len(reactions(db)) == 1 and votes_of(db, m) == {"alpha-1": 1, "beta-2": 0, "gamma-3": 0}
+
+
+def test_a_closed_matchup_gives_no_reaction(db):
+    m = add_matchup(db); e = entry_ids(db, m); closes = T0 + timedelta(hours=24)
+    vote(db, m, "r1", e["alpha-1"], "range-a")
+    assert load_matchup(db, m, "r1", closes - timedelta(microseconds=1)).reaction is not None
+    assert load_matchup(db, m, "r1", closes).reaction is None
+
+
+def test_an_erased_matchup_is_closed_whatever_the_clock_said(db):
+    m = add_matchup(db); closes = T0 + timedelta(hours=24)
+    erase(db, closes)
+    view = load_matchup(db, m, "r1", closes - timedelta(microseconds=1))
+    assert view.range_salt is None and view.closed(closes - timedelta(microseconds=1))
 
 
 def test_a_database_error_that_is_no_integrity_error_reaches_the_caller(db):
@@ -129,8 +156,8 @@ def test_unknown_or_unpublished_matchup(db):
     assert vote(db, 99, "r1", entry, "range-a") == "unknown"
     assert vote(db, unpublished, "r1", entry, "range-a") == "unknown"
     assert reactions(db) == []
-    assert load_matchup(db, 99, None) is None
-    assert load_matchup(db, unpublished, None) is None
+    assert load_matchup(db, 99, None, OPEN) is None
+    assert load_matchup(db, unpublished, None, OPEN) is None
 
 
 def test_an_entry_of_another_matchup_is_unknown(db):
@@ -149,13 +176,13 @@ def test_a_vote_without_an_entry_is_unknown(db):
 def test_the_reader_s_reaction_and_order_come_back(db):
     m = add_matchup(db); e = entry_ids(db, m)
     vote(db, m, "r1", e["alpha-1"], "range-a")
-    assert load_matchup(db, m, "r1").reaction == ReactionView("vote", e["alpha-1"], True, (3, 1, 2))
-    assert load_matchup(db, m, "r9").reaction is None
+    assert load_matchup(db, m, "r1", OPEN).reaction == ReactionView("vote", e["alpha-1"], True, (3, 1, 2))
+    assert load_matchup(db, m, "r9", OPEN).reaction is None
 
 
 def test_a_loaded_matchup_carries_its_publication(db):
     m = add_matchup(db, texts=("first", "second", "third"), prompt="Why?")
-    view = load_matchup(db, m, None)
+    view = load_matchup(db, m, None, OPEN)
     assert (view.id, view.prompt_text) == (m, "Why?")
     assert (view.published_at, view.voting_closes_at) == (T0, T0 + timedelta(hours=24))
     assert (view.range_salt, view.range_v4_bits) == ("s" * 32, 24)

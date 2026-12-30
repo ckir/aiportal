@@ -46,7 +46,10 @@ INVARIANTS = {
         "SELECT id FROM attempt WHERE purpose = 'answer' AND assignment_id IS NULL"
     ),
     "a published matchup has no salt": (
-        "SELECT id FROM matchup WHERE state = 'published' AND (range_salt IS NULL OR range_v4_bits IS NULL)"
+        "SELECT id FROM matchup WHERE state = 'published' AND (range_v4_bits IS NULL OR (range_salt IS NULL AND NOT ("
+        # Erased: voting is over, and no reaction still has a number. Without a time no erasure is expected.
+        " coalesce(voting_closes_at <= :now, 0)"
+        " AND NOT EXISTS (SELECT 1 FROM reaction WHERE matchup_id = matchup.id AND reader_id IS NOT NULL))))"
     ),
     "a published interview has an answer without text": (
         "SELECT interview.id FROM interview JOIN interview_answer ON interview_answer.interview_id = interview.id"
@@ -71,9 +74,10 @@ INVARIANTS = {
 }
 
 
-def check_invariants(db):
-    """What must hold of the database whatever the newsroom was asked to do."""
-    broken = [problem for problem, sql in INVARIANTS.items() if db.execute(sql).fetchone() is not None]
+def check_invariants(db, now=None):
+    """What must hold of the database whatever the newsroom was asked to do; `now` where duels may be erased."""
+    values = {"now": now and to_db(now)}
+    broken = [problem for problem, sql in INVARIANTS.items() if db.execute(sql, values).fetchone() is not None]
     assert not broken, broken
 
 

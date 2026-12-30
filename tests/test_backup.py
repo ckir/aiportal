@@ -24,7 +24,7 @@ def name_at(moment: datetime) -> str:
 def rows(path) -> dict[str, list[tuple]]:
     with closing(open_db_readonly(path, older=True)) as db:
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
-        return {table: [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in tables}
+        return {table: [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1, 2")] for table in tables}
 
 
 def names(folder) -> list[str]:
@@ -177,8 +177,8 @@ def test_a_copy_of_another_version_is_refused(source, folder):
     path = backup.run(source, folder, NOW)
 
     with closing(open_db_readonly(path)) as copy:
-        assert backup._problem(copy, 5, path) is None
-        assert backup._problem(copy, 6, path) == "it has schema version 5, the database has 6"
+        assert backup._problem(copy, 6, path) is None
+        assert backup._problem(copy, 7, path) == "it has schema version 6, the database has 7"
 
 
 def test_the_copy_has_no_final_name_until_it_is_checked(source, folder, monkeypatch):

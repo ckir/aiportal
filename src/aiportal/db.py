@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _LOCK_WAIT_S = 5.0
 _LOCK_PAUSE_S = 0.05
@@ -114,14 +114,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS entry_matchup_id ON entry (matchup_id, id);
 CREATE TABLE IF NOT EXISTS reaction (
     id INTEGER PRIMARY KEY,
     matchup_id INTEGER NOT NULL REFERENCES matchup,
-    reader_id TEXT NOT NULL,
+    reader_id TEXT,                       -- null once voting has closed
     kind TEXT NOT NULL CHECK (kind IN ('vote', 'skip')),
     entry_id INTEGER,
-    range_digest TEXT NOT NULL,
+    range_digest TEXT,                    -- null once voting has closed
     counted INTEGER NOT NULL CHECK (counted IN (0, 1)),
     entry_order TEXT NOT NULL,
     created_at TEXT NOT NULL,
     CHECK ((kind = 'vote') = (entry_id IS NOT NULL)),
+    CHECK ((reader_id IS NULL) = (range_digest IS NULL)),
     FOREIGN KEY (matchup_id, entry_id) REFERENCES entry (matchup_id, id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS reaction_matchup_reader ON reaction (matchup_id, reader_id);
@@ -228,6 +229,16 @@ CREATE TABLE IF NOT EXISTS portrait_failure (
     reason TEXT NOT NULL,                 -- this program's own words
     made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command'))
 );
+
+CREATE TABLE IF NOT EXISTS counted_reader (
+    number TEXT PRIMARY KEY,
+    end_day TEXT NOT NULL                 -- UTC, "2027-06-28": from this day on it counts nothing
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS counted_day (
+    number TEXT NOT NULL REFERENCES counted_reader ON DELETE CASCADE,
+    day TEXT NOT NULL,                    -- UTC
+    PRIMARY KEY (number, day)
+) WITHOUT ROWID;
 
 PRAGMA user_version = {SCHEMA_VERSION};
 COMMIT;
@@ -363,8 +374,56 @@ _UPGRADE_FROM_4 = (
 )""",
 )
 
+# The change of a version 5 file, one statement each, as above. The first reads the clock, once: a duel it finds
+# closed loses its salt, and the copy leaves out the numbers and digests of the duels without one.
+_UPGRADE_FROM_5 = (
+    "UPDATE matchup SET range_salt = NULL WHERE voting_closes_at <= strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now')",
+    "DROP INDEX reaction_matchup_reader",
+    "DROP INDEX reaction_counted_range",
+    # The old table is renamed, not the new one: that would leave another text in the schema than a new file has.
+    "ALTER TABLE reaction RENAME TO reaction_old",
+    """CREATE TABLE reaction (
+    id INTEGER PRIMARY KEY,
+    matchup_id INTEGER NOT NULL REFERENCES matchup,
+    reader_id TEXT,                       -- null once voting has closed
+    kind TEXT NOT NULL CHECK (kind IN ('vote', 'skip')),
+    entry_id INTEGER,
+    range_digest TEXT,                    -- null once voting has closed
+    counted INTEGER NOT NULL CHECK (counted IN (0, 1)),
+    entry_order TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK ((kind = 'vote') = (entry_id IS NOT NULL)),
+    CHECK ((reader_id IS NULL) = (range_digest IS NULL)),
+    FOREIGN KEY (matchup_id, entry_id) REFERENCES entry (matchup_id, id)
+)""",
+    # LEFT JOIN: a reaction without its matchup must stop the upgrade, not be lost without a word.
+    """INSERT INTO reaction (id, matchup_id, reader_id, kind, entry_id, range_digest, counted, entry_order, created_at)
+SELECT old.id, old.matchup_id, CASE WHEN matchup.range_salt IS NOT NULL THEN old.reader_id END, old.kind, old.entry_id,
+       CASE WHEN matchup.range_salt IS NOT NULL THEN old.range_digest END, old.counted, old.entry_order, old.created_at
+FROM reaction_old AS old LEFT JOIN matchup ON matchup.id = old.matchup_id ORDER BY old.id""",
+    "DROP TABLE reaction_old",
+    "CREATE UNIQUE INDEX reaction_matchup_reader ON reaction (matchup_id, reader_id)",
+    "CREATE UNIQUE INDEX reaction_counted_range ON reaction (matchup_id, range_digest) WHERE counted = 1",
+    "REINDEX reaction",
+    """CREATE TABLE counted_reader (
+    number TEXT PRIMARY KEY,
+    end_day TEXT NOT NULL                 -- UTC, "2027-06-28": from this day on it counts nothing
+) WITHOUT ROWID""",
+    """CREATE TABLE counted_day (
+    number TEXT NOT NULL REFERENCES counted_reader ON DELETE CASCADE,
+    day TEXT NOT NULL,                    -- UTC
+    PRIMARY KEY (number, day)
+) WITHOUT ROWID""",
+)
+
 # Each step with the version it makes, oldest first.
-_UPGRADES = ((2, _UPGRADE_FROM_1), (3, _UPGRADE_FROM_2), (4, _UPGRADE_FROM_3), (5, _UPGRADE_FROM_4))
+_UPGRADES = (
+    (2, _UPGRADE_FROM_1),
+    (3, _UPGRADE_FROM_2),
+    (4, _UPGRADE_FROM_3),
+    (5, _UPGRADE_FROM_4),
+    (6, _UPGRADE_FROM_5),
+)
 
 
 class DatabaseError(Exception):
@@ -433,6 +492,13 @@ def _upgrade(connection: sqlite3.Connection, path: Path, statements: tuple[str, 
         raise DatabaseError(f"database {path} cannot be moved to schema version {target}: {why}") from error
 
 
+def checkpoint(connection: sqlite3.Connection) -> None:
+    """After an erasure: empties the `-wal`, which still holds pages as they were before it.
+
+    Outside a transaction. While another connection reads, it may be put off: that is no error."""
+    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+
+
 def _move_up(connection: sqlite3.Connection, path: Path) -> None:
     """Upgrades an older file, step by step; leaves a new one and one of this version to `_prepare`."""
     version = _version_of(connection, path, *range(1, SCHEMA_VERSION + 1))
@@ -443,6 +509,7 @@ def _move_up(connection: sqlite3.Connection, path: Path) -> None:
     for target, statements in _UPGRADES:
         if version < target:
             _upgrade(connection, path, statements, target)
+    checkpoint(connection)
 
 
 def _prepare(connection: sqlite3.Connection, path: Path) -> None:
@@ -467,6 +534,7 @@ def open_db(path: Path, *, upgrade: bool = False) -> sqlite3.Connection:
     connection = sqlite3.connect(path, isolation_level=None)
     try:
         connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA secure_delete = ON")  # erased text is overwritten in the file
         if upgrade:
             _retry_while_locked(lambda: _move_up(connection, path))
         _retry_while_locked(lambda: _prepare(connection, path))
@@ -503,6 +571,7 @@ def open_db_frontdesk(path: Path) -> sqlite3.Connection:
         raise
     try:
         connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA secure_delete = ON")  # erased text is overwritten in the file
         if _version_of(connection, path, SCHEMA_VERSION) == 0:
             raise DatabaseError(f"database {path} has schema version 0; this program knows {SCHEMA_VERSION}")
         connection.execute("PRAGMA foreign_keys = ON")

@@ -69,6 +69,7 @@ _HEADERS = {
 }
 _NOT_FOUND = "There is no such page."
 _UNAVAILABLE = "Voting is unavailable on your connection."
+_CLOSED = "Voting has closed."
 _OUT_OF_DATE = "This page is out of date. Reload it and try again."
 _CANNOT_READ = "The site cannot read its records right now. Please try again later."
 _CANNOT_SAVE = "Your vote could not be saved. Please try again later."
@@ -482,7 +483,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             abort(404)
         now = clock()
         reader = signer.read_reader(request.cookies.get(_COOKIE))
-        view = load_matchup(database(), matchup_id, reader)
+        view = load_matchup(database(), matchup_id, reader, now)
         if view is None:
             abort(404)
         entries = _in_order(view, now, shuffle)
@@ -520,13 +521,15 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             return refuse(403, _UNAVAILABLE)
         if not limiter.allow(_rate_key(address)):
             return refuse(429, "Too many requests. Please wait a minute and try again.")
-        view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, None)
+        now = clock()
+        view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, None, now)
         if view is None:
             return refuse(404, _NOT_FOUND)
+        if view.closed(now):  # before the digest: an erased duel has no salt
+            return refuse(409, _CLOSED)
         digest = range_digest(address, view.range_salt, view.range_v4_bits)
         if digest is None:
             return refuse(403, _UNAVAILABLE)
-        now = clock()
         max_age = timedelta(hours=config.form_token_hours)
         entry_ids = [entry.id for entry in view.entries]
         token = signer.read_form_token(request.form.get("token"), now, max_age, entry_ids)
@@ -550,7 +553,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             now=now,
         )
         if outcome == "closed":
-            return refuse(409, "Voting has closed.")
+            return refuse(409, _CLOSED)
         if outcome == "unknown":
             return refuse(404, _NOT_FOUND)
         response = redirect(url_for("matchup", matchup_id=view.id), 303)

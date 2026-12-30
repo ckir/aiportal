@@ -82,7 +82,7 @@ def test_a_vote_with_the_production_origin_and_header(served, tmp_path):
     answer = served.client.post("/matchup/1/react", data={"token": token, "choice": "1"}, headers=headers)
     assert answer.status_code == 303 and "Secure" in answer.headers["Set-Cookie"]
     with closing(open_db_readonly(tmp_path / "a.db")) as db:
-        view = load_matchup(db, 1, None)
+        view = load_matchup(db, 1, None, datetime.now(UTC))
         assert [row["range_digest"] for row in db.execute("SELECT range_digest FROM reaction")] == [
             range_digest("203.0.113.7", view.range_salt, view.range_v4_bits)]
 

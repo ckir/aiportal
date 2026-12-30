@@ -15,7 +15,7 @@ from frontdesk_app import (
     reactions,
     text_of,
 )
-from frontdesk_data import add_matchup
+from frontdesk_data import T0, add_matchup
 
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.identity import range_digest
@@ -38,7 +38,7 @@ def client_of(application):
 
 
 def digest_of(db, matchup_id, address):
-    view = load_matchup(db, matchup_id, None)
+    view = load_matchup(db, matchup_id, None, T0)
     return range_digest(address, view.range_salt, view.range_v4_bits)
 
 

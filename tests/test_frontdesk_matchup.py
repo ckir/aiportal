@@ -36,8 +36,10 @@ from frontdesk_app import (
 from frontdesk_data import T0, add_matchup, add_votes, entry_ids
 from test_db import stored_text_not_utf_8
 
+from aiportal.erasure import erase
 from aiportal.frontdesk.app import RateLimiter, create_app
 from aiportal.frontdesk.identity import FormToken, Signer, range_digest
+from aiportal.frontdesk.store import record_reaction
 
 
 def flip(text):
@@ -235,6 +237,49 @@ def test_a_vote_after_closing_is_refused(app, db, clock):
     clock.now = T0 + timedelta(hours=23)
     token, _ = form(reader.get(f"/matchup/{m}"))
     clock.now = T0 + timedelta(hours=24)
+    assert_refused(react(reader, m, token, "1"), 409, "Voting has closed.", m)
+    assert reactions(db) == []
+
+
+def test_after_closing_a_voter_is_not_shown_the_choice(app, db, clock):
+    m = add_matchup(db)
+    voter, skipper = browser(), browser("198.51.100.9")
+    assert view_and_react(voter, m).status_code == view_and_react(skipper, m, "skip").status_code == 303
+    assert "Your choice" in text_of(voter.get(f"/matchup/{m}"))
+    clock.now = T0 + timedelta(hours=24)
+    for reader in (voter, skipper):
+        text = text_of(reader.get(f"/matchup/{m}"))
+        assert "1 of 1 counted votes" in text and "Alpha One" in text
+        for told in ("Your choice", 'class="chosen"', "Your vote was counted.", "You skipped this matchup."):
+            assert told not in text
+    assert [row["reader_id"] is None for row in reactions(db)] == [False, False]  # nothing is erased yet
+
+
+def test_a_vote_after_closing_and_erasing_is_refused_as_closed(app, db, clock):
+    m = add_matchup(db)
+    voter, late = browser(), browser("198.51.100.9")
+    clock.now = T0 + timedelta(hours=23)
+    tokens = [form(reader.get(f"/matchup/{m}"))[0] for reader in (voter, late)]
+    assert react(voter, m, tokens[0], "1").status_code == 303
+    clock.now = T0 + timedelta(hours=24)
+    erase(db, clock.now)
+    for reader, token in zip((voter, late), tokens, strict=True):
+        assert_refused(react(reader, m, token, "1"), 409, "Voting has closed.", m)
+    assert len(reactions(db)) == 1
+    assert "1 of 1 counted votes" in text_of(voter.get(f"/matchup/{m}"))
+
+
+def test_an_erasure_between_the_clock_and_the_store_refuses_the_vote(app, db, clock, monkeypatch):
+    m = add_matchup(db)
+    reader = browser()
+    clock.now = T0 + timedelta(hours=24, microseconds=-1)
+    token, _ = form(reader.get(f"/matchup/{m}"))
+
+    def erase_first(connection, **values):
+        erase(db, T0 + timedelta(hours=24))
+        return record_reaction(connection, **values)
+
+    monkeypatch.setattr("aiportal.frontdesk.app.record_reaction", erase_first)
     assert_refused(react(reader, m, token, "1"), 409, "Voting has closed.", m)
     assert reactions(db) == []
 
