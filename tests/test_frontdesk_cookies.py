@@ -265,6 +265,18 @@ def test_removing_the_old_cookie_leaves_the_voting_cookie_alone(app, db):
         assert cookies_set(reader.get("/about")).keys() == {OLD_COOKIE}
 
 
+def test_with_no_duel_left_open_the_voting_cookie_is_removed(app, db, monkeypatch):
+    # The duel of the old number closes between the two reads of the database.
+    m, other = add_matchup(db), add_matchup(db, published_at=T0 + timedelta(minutes=1))
+    vote_before(db, m)
+    reader = returning()
+    reader.set_cookie(COOKIE, SIGNER.vote_cookie({other: OTHER}))
+    monkeypatch.setattr("aiportal.frontdesk.app.open_until", lambda *args: {})
+    response = reader.get("/about")
+    assert response.status_code == 200 and is_removed(response, COOKIE) and is_removed(response, OLD_COOKIE)
+    assert jar(reader) == set()
+
+
 def test_pictures_and_the_feed_leave_the_old_cookie(app, db):
     m = add_matchup(db)
     vote_before(db, m)

@@ -753,6 +753,29 @@ def test_erase_expired_says_what_it_did(newsroom_cli, tmp_path, capsys):
     assert newsroom_cli.requests == []
 
 
+@pytest.mark.parametrize("command", ["newsroom-run", "erase-expired"])
+def test_a_database_locked_for_writing_is_said_in_one_line(newsroom_cli, monkeypatch, tmp_path, capsys, command):
+    path = closed_duel(tmp_path / "data" / "aiportal.db", counting=2)
+    before = numbers_left(path)
+    opened = cli.open_db_frontdesk
+
+    def impatient(database):
+        db = opened(database)
+        db.execute("PRAGMA busy_timeout = 50")  # not the 5 seconds of a real run
+        return db
+
+    monkeypatch.setattr(cli, "open_db_frontdesk", impatient)
+    with closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        assert cli.main([command]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"cannot use database {path}: database is locked\n"
+    assert numbers_left(path) == before == (4, 1, 2)
+    assert newsroom_cli.requests == []
+
+
 def test_status_warns_of_what_is_overdue(newsroom_cli, tmp_path, capsys):
     path = closed_duel(tmp_path / "data" / "aiportal.db", hours_ago=2, counting=2)
     lines = status(capsys)

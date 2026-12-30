@@ -13,8 +13,9 @@ OPERATOR_FILE = "operator.toml"  # beside the front desk's settings
 # The rules stand once more in ops/public/release.py, which can import nothing from here;
 # test_the_script_and_the_program_refuse_the_same_files holds the two together.
 _LONGEST = 200
-# No "?", "#", "%" or "&": the address stands in a `mailto:` link, which they would change.
-_EMAIL = re.compile(r"[^@\s?#%&]+@[^@\s?#%&]+\.[^@\s?#%&]+")
+# No "?", "#", "%" or "&": the address stands in a `mailto:` link, which they would change. No "," or ";":
+# either makes two recipients of it.
+_EMAIL = re.compile(r"[^@\s?#%&,;]+@[^@\s?#%&,;]+\.[^@\s?#%&,;]+")
 _EXAMPLES = ("example", "παραδειγμα")
 
 

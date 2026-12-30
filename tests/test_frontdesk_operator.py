@@ -77,7 +77,9 @@ BAD_FILES = {
         "maro@dokimi.test, m@dokimi.test", " maro@dokimi.test", "maro@dokimi.test ",
         # None may change the page's `mailto:` link.
         "maro@dokimi.test?subject=x", "maro?cc=x@dokimi.test", "maro#x@dokimi.test", "maro@dokimi.test#x",
-        "maro%0A@dokimi.test", "maro@dokimi%2Etest", "maro&x@dokimi.test", "maro@dokimi.test&bcc=x")},
+        "maro%0A@dokimi.test", "maro@dokimi%2Etest", "maro&x@dokimi.test", "maro@dokimi.test&bcc=x",
+        # Either would make two recipients of it.
+        "maro,m@dokimi.test", "maro@dokimi.test;m")},
     # No unknown key is named: it may be a detail that stands where a key belongs.
     "unknown key": (_set("phone", '"2100000000"'), UNKNOWN),
     "key in capitals": (_set("Name", '"Maro"'), UNKNOWN),

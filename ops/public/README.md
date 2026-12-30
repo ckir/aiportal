@@ -148,8 +148,7 @@ the file is right. Make it before the release: the version that runs until then 
 working repository, with `COMMIT` checked out:
 
 ```sh
-sudo test -e /etc/aiportal/operator.toml ||
-  sudo install -o root -g root -m 644 config/operator.toml /etc/aiportal/operator.toml
+sudo sh -c 'test -e /etc/aiportal/operator.toml || install -o root -g root -m 644 config/operator.toml /etc/aiportal/operator.toml'
 sudoedit /etc/aiportal/operator.toml
 ```
 
@@ -162,13 +161,21 @@ repository is public. A later change of the file needs a restart of the front de
 
 The upgrade erases the voters' numbers of closed duels from the live database only. The program's own backups
 from before it are gone after fourteen newer ones. Copies of the database kept by hand hold the old numbers
-until you delete them. This lists the files in the backups folder that are not the program's own:
+until you delete them, in the backups folder or outside it. This lists the database files in both data folders,
+without the program's own backups:
 
 ```sh
-find ~/.local/share/aiportal/backups -type f ! -name 'aiportal-*.db'
+find ~/.local/share/aiportal /var/lib/aiportal -type f -name '*.db*' ! -name 'aiportal-????????T??????Z.db'
 ```
 
-A copy that you gave a name of that form is not listed.
+`/var/lib/aiportal/aiportal.db` with its `-wal` and `-shm` is the live site and must stay. A copy's `-wal` and
+`-shm` go with it. The name left out is the exact form of the program's own backups.
+
+### Going back to a version from before this release
+
+The program of such a version refuses the upgraded database, so the backup that the release took is restored.
+The votes given since then are lost, the old numbers of voters come back with the backup, and a reader whose
+cookie was changed in between sees the form of an open duel again.
 
 ### After restoring a backup
 
@@ -178,6 +185,9 @@ restore, erase every counted reader; their days go with them. Those readers are 
 ```sh
 python3 -c 'import sqlite3; db = sqlite3.connect("file:/var/lib/aiportal/aiportal.db?mode=rw", uri=True); db.execute("PRAGMA foreign_keys = ON"); db.execute("PRAGMA secure_delete = ON"); db.execute("DELETE FROM counted_reader"); db.commit(); db.close()'
 ```
+
+On a database from before this release the command answers `no such table: counted_reader`, which is harmless.
+After `database is locked`, run it again.
 
 A restore also leaves the replaced database beside the live one. It holds what the live one held, so delete it
 once the site is right:
@@ -215,6 +225,15 @@ units or the database in `/var/lib/aiportal`. The backup timer keeps running, on
 What stood at the old database place (the database and its companion files) and the owner's earlier
 settings file are kept under `.left-` names, and so is a copy of the cookie secret that stood at its
 original name. Stage C's own copy, `cookie.secret.before-d2`, is not touched.
+
+Nothing erases any more what is in the database left under `/var/lib/aiportal` (`aiportal.db` with its `-wal`
+and `-shm`) or in the kept files. Delete them once the site is right. `STAMP` below is the UTC time at which that file was
+kept, such as `20261230T120000Z` (they may differ), followed by `.2`, `.3` and so on if the name was taken:
+
+- `~/.local/share/aiportal/aiportal.db.left-STAMP`, and beside it the same name ending in `-wal`, `-shm` or
+  `-journal`
+- `~/.config/aiportal/settings.toml.left-STAMP`
+- `~/.config/aiportal/cookie.secret.left-STAMP`
 
 A run that broke off may be run again. But once the private front desk has been started again, a
 further run puts the older copy from `/var/lib/aiportal` over the live database, and votes given since

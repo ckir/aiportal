@@ -174,3 +174,39 @@ def test_forgetting_needs_no_key(clock):
     clock.advance(microseconds=1)
     limiter.forget()
     assert list(limiter._calls) == []
+
+
+def test_after_the_clock_steps_back_any_request_drops_every_address(remembered, clock):
+    application, keys = remembered
+    send_stop(application, "203.0.113.7")
+    send_stop(application, "198.51.100.1")
+    clock.advance(seconds=-600)
+    assert application.test_client().get("/about").status_code == 200
+    assert keys() == []
+
+
+def test_after_a_step_back_the_limit_counts_from_the_new_time(clock):
+    limiter = RateLimiter(10, clock)
+    assert [limiter.allow("a") for _ in range(11)] == [True] * 10 + [False]
+    clock.advance(seconds=-600)
+    assert [limiter.allow("a") for _ in range(11)] == [True] * 10 + [False]
+    clock.advance(seconds=61)
+    assert limiter.allow("a")
+
+
+def test_a_step_back_is_from_the_last_time_read_by_either_way(clock):
+    limiter = RateLimiter(1, clock)
+    assert limiter.allow("a")
+    clock.advance(seconds=30)
+    limiter.forget()
+    clock.advance(seconds=-10)  # later than the call, earlier than that reading
+    limiter.forget()
+    assert list(limiter._calls) == []
+
+
+def test_the_same_time_twice_is_no_step_back(clock):
+    limiter = RateLimiter(1, clock)
+    assert limiter.allow("a")
+    limiter.forget()
+    assert not limiter.allow("a")
+    assert list(limiter._calls) == ["a"]

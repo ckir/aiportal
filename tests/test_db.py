@@ -1256,6 +1256,45 @@ def test_an_upgrade_from_5_that_cannot_finish_leaves_version_5(tmp_path):
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
+@pytest.mark.parametrize("at", range(len(db_module._UPGRADE_FROM_5) + 1))
+def test_an_upgrade_from_5_that_fails_at_any_statement_changes_nothing(tmp_path, monkeypatch, at):
+    path = tmp_path / "a.db"
+    version_5_file(path)
+
+    def everything():
+        with closing(sqlite3.connect(path)) as raw:
+            return raw.execute("PRAGMA user_version").fetchone()[0], list(raw.iterdump())
+
+    before = everything()
+    statements = db_module._UPGRADE_FROM_5
+    with monkeypatch.context() as patched:
+        failing = (*statements[:at], "no such statement", *statements[at:])
+        patched.setattr(db_module, "_UPGRADES", (*db_module._UPGRADES[:-1], (6, failing)))
+        with pytest.raises(DatabaseError, match="cannot be moved to schema version 6: .*syntax error"):
+            open_db(path, upgrade=True)
+    assert before[0] == 5 and everything() == before
+
+    open_db(path, upgrade=True).close()
+    assert everything()[0] == 6
+
+
+def test_the_upgrade_from_5_rebuilds_the_indexes_inside_its_transaction(tmp_path, monkeypatch):
+    # As for `erase`: the copies that split index pages keep show in the bytes only by chance, so the statement itself.
+    path = tmp_path / "a.db"
+    version_5_file(path)
+    connect, said = sqlite3.connect, []
+
+    def traced(*arguments, **options):
+        connection = connect(*arguments, **options)
+        connection.set_trace_callback(said.append)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    open_db(path, upgrade=True).close()
+    assert said.count("REINDEX reaction") == 1
+    assert said.index("BEGIN IMMEDIATE") < said.index("REINDEX reaction") < said.index("COMMIT")
+
+
 @pytest.mark.parametrize("built", ["ON", "OFF"])
 def test_an_erased_number_is_not_in_the_files_bytes(tmp_path, sqlite_leaves_deleted_text, built):
     path = tmp_path / "a.db"

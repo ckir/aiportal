@@ -392,9 +392,10 @@ def _readme_commands() -> list[str]:
 
 
 def test_the_readme_never_installs_over_an_operator_s_file():
-    lines = _readme_commands()
-    [at] = [number for number, line in enumerate(lines) if "sudo install" in line and "operator.toml" in line]
-    assert lines[at - 1] == "sudo test -e /etc/aiportal/operator.toml ||"
+    [line] = [line for line in _readme_commands() if "install " in line and "operator.toml" in line]
+    assert shlex.split(line) == [
+        "sudo", "sh", "-c", ("test -e /etc/aiportal/operator.toml || install -o root -g root -m 644"
+                             " config/operator.toml /etc/aiportal/operator.toml")]
 
 
 def test_the_readme_s_command_after_a_restore_erases_every_counted_reader(db, tmp_path):

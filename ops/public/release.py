@@ -40,8 +40,9 @@ _REST_SECONDS = 75 * 60
 # test_the_script_and_the_program_refuse_the_same_files holds the two together.
 _OPERATOR_KEYS = ("name", "name_el", "address", "address_el", "email", "host", "host_el")
 _LONGEST = 200
-# No "?", "#", "%" or "&": the address stands in a `mailto:` link, which they would change.
-_EMAIL = re.compile(r"[^@\s?#%&]+@[^@\s?#%&]+\.[^@\s?#%&]+")
+# No "?", "#", "%" or "&": the address stands in a `mailto:` link, which they would change. No "," or ";":
+# either makes two recipients of it.
+_EMAIL = re.compile(r"[^@\s?#%&,;]+@[^@\s?#%&,;]+\.[^@\s?#%&,;]+")
 _EXAMPLES = ("example", "παραδειγμα")
 
 

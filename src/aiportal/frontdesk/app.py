@@ -113,6 +113,16 @@ class RateLimiter:
         # Ordered, because the first key of a plain dict is found by stepping over all those removed before it.
         self._calls: OrderedDict[str, deque[datetime]] = OrderedDict()
         self._lock = threading.Lock()
+        self._last = datetime.min.replace(tzinfo=UTC)  # the last time read from the clock
+
+    def _now(self) -> datetime:
+        """The clock's time; the lock is held. After a step back the order of the keys and of their calls says
+        nothing, so all are dropped and the limit starts afresh."""
+        now = self._clock()
+        if now < self._last:
+            self._calls.clear()
+        self._last = now
+        return now
 
     def _forget(self, horizon: datetime) -> None:
         """Every key whose newest call is older than `horizon`; the lock is held."""
@@ -125,11 +135,11 @@ class RateLimiter:
     def forget(self) -> None:
         """Run at every request: a key is an address, and is not kept past its window."""
         with self._lock:
-            self._forget(self._clock() - _WINDOW)
+            self._forget(self._now() - _WINDOW)
 
     def allow(self, key: str) -> bool:
         with self._lock:
-            now = self._clock()
+            now = self._now()
             horizon = now - _WINDOW
             self._forget(horizon)
             calls = self._calls.get(key, deque())
