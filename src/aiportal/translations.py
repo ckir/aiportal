@@ -291,6 +291,34 @@ def _note_failure(
     )
 
 
+def _take_reply(
+    newsroom: Newsroom,
+    attempt_id: int,
+    reply: Attempt,
+    piece: Piece,
+    language: str,
+    translator: Translator,
+    made_by: str,
+    sentences: tuple[Sentence, ...],
+    numbers: range,
+    before: _Pairs,
+) -> tuple[_Pairs, str]:
+    """Close the attempt of a call that was not refused, and note its failure; inside the caller's transaction.
+
+    The reason is empty for a part that passed. Pairs beside a reason: the check of the whole text failed.
+    """
+    pairs, codes = [], None
+    if reply.outcome == "answered":
+        pairs, codes = _judge(newsroom, translator, piece.kind, sentences, numbers, reply, before)
+        reason = ",".join(codes)
+    else:
+        reason = _reason(reply)
+    _close_attempt(newsroom, attempt_id, reply, codes, codes == [])
+    if reason:
+        _note_failure(newsroom, piece, language, translator, reason, made_by)
+    return pairs, reason
+
+
 def _note_refusal(
     newsroom: Newsroom,
     attempt_id: int,
@@ -455,20 +483,19 @@ class _Firing:
                 if answer is None:
                     return False
                 attempt_id, reply = answer
-                if reply.outcome == "answered":
-                    pairs, codes = _judge(newsroom, translator, piece.kind, sentences, numbers, reply, before)
-                    reason = ",".join(codes)
-                else:
-                    pairs, codes, reason = [], None, _reason(reply)
                 with transaction(newsroom.db):
-                    _close_attempt(newsroom, attempt_id, reply, codes, codes == [])
+                    pairs, reason = _take_reply(
+                        newsroom, attempt_id, reply, piece, _GREEK, translator, "timer", sentences, numbers, before
+                    )
                     if reason:
-                        _note_failure(newsroom, piece, _GREEK, translator, reason, "timer")
-                        newsroom.db.execute(
-                            "DELETE FROM translation WHERE kind = ? AND piece_id = ? AND language = ?"
-                            " AND state = 'making' AND translator = ?",
-                            (piece.kind, piece.id, _GREEK, translator.name),
-                        )
+                        # An older piece keeps its finished parts, unless its whole text failed the check or
+                        # the translator has no try left.
+                        if not older or pairs or _used_up(newsroom, piece, _GREEK, translator):
+                            newsroom.db.execute(
+                                "DELETE FROM translation WHERE kind = ? AND piece_id = ? AND language = ?"
+                                " AND state = 'making' AND translator = ?",
+                                (piece.kind, piece.id, _GREEK, translator.name),
+                            )
                         self.failed = True
                         return False
                     if translation_id is None:
@@ -630,15 +657,10 @@ def remake_translation(
             if not isinstance(answer, tuple):
                 return answer
             attempt_id, reply = answer
-            if reply.outcome == "answered":
-                pairs, codes = _judge(newsroom, translator, piece.kind, sentences, numbers, reply, before)
-                reason = ",".join(codes)
-            else:
-                pairs, codes, reason = [], None, _reason(reply)
             with transaction(newsroom.db):
-                _close_attempt(newsroom, attempt_id, reply, codes, codes == [])
-                if reason:
-                    _note_failure(newsroom, piece, language, translator, reason, "command")
+                pairs, reason = _take_reply(
+                    newsroom, attempt_id, reply, piece, language, translator, "command", sentences, numbers, before
+                )
             if reason:
                 return TranslationFailed(reason)
             made.append((text.id, part, len(ranges), pairs, reply.routed_via_raw))

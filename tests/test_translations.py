@@ -3,6 +3,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 
+import httpx
 import pytest
 from conftest import FROZEN_ENV
 from newsroom_data import (
@@ -56,11 +57,16 @@ class Killed(Exception):
 
 
 @pytest.fixture
-def newsroom(client, roster, tmp_path):
+def waits():
+    """The seconds of every pause the work has asked for."""
+    return []
+
+
+@pytest.fixture
+def newsroom(client, roster, tmp_path, waits):
     settings = load_settings(FROZEN_ENV)
     portal = replace(load_portal_config(settings.portal_file, roster), translations_enabled=True)
     clock = Clock()
-    waits = []
 
     def pause(seconds):
         waits.append(seconds)
@@ -77,7 +83,6 @@ def newsroom(client, roster, tmp_path):
             portal=portal,
             pause=pause,
         )
-        object.__setattr__(newsroom, "waits", waits)
         yield newsroom
         check_invariants(db)
         # Of every firing and command: no translation call belongs to an edition or an interview,
@@ -329,7 +334,7 @@ def test_the_translator_of_the_unfinished_one_goes_on_with_it(newsroom, g):
 # Rule 2: refusals.
 
 
-def test_a_refusal_is_noted_and_its_time_is_kept(newsroom, g):
+def test_a_refusal_is_noted_and_its_time_is_kept(newsroom, g, waits):
     add_duel(newsroom)
     g._behaviours[ONE] = refusing(newsroom.clock, 600)
     g._behaviours[TWO] = refusing(newsroom.clock, 700)
@@ -339,45 +344,45 @@ def test_a_refusal_is_noted_and_its_time_is_kept(newsroom, g):
         (FIRST, to_db(START + timedelta(seconds=600))),
         (SECOND, to_db(START + timedelta(seconds=700))),
     ]
-    assert newsroom.waits == []
+    assert waits == []
 
 
-def test_a_short_wait_is_waited_out_for_an_open_duel(newsroom, g):
+def test_a_short_wait_is_waited_out_for_an_open_duel(newsroom, g, waits):
     duel = add_duel(newsroom)
     in_turn(g, ONE, refusing(newsroom.clock, 180), translated(UP[ONE]))
     assert work(newsroom) == "made"
-    assert newsroom.waits == [180]
+    assert waits == [180]
     assert asked(g) == [ONE, ONE, ONE]
     assert translator_of(newsroom, duel) == FIRST
 
 
-def test_only_one_wait_in_a_firing(newsroom, g):
+def test_only_one_wait_in_a_firing(newsroom, g, waits):
     first, second = add_duel(newsroom), add_duel(newsroom, age=5)
     soon = refusing(newsroom.clock, 60)
     in_turn(g, ONE, soon, translated(UP[ONE]), translated(UP[ONE]), soon)
     translates(g, TWO)
     assert work(newsroom) == "made"
-    assert newsroom.waits == [60]
+    assert waits == [60]
     assert asked(g) == [ONE] * 4 + [TWO] * 2
     assert (translator_of(newsroom, first), translator_of(newsroom, second)) == (FIRST, SECOND)
 
 
-def test_a_longer_wait_passes_an_open_duel_to_the_next_translator(newsroom, g):
+def test_a_longer_wait_passes_an_open_duel_to_the_next_translator(newsroom, g, waits):
     duel = add_duel(newsroom)
     g._behaviours[ONE] = refusing(newsroom.clock, 181)
     translates(g, TWO)
     assert work(newsroom) == "made"
-    assert newsroom.waits == []
+    assert waits == []
     assert translator_of(newsroom, duel) == SECOND
 
 
-def test_no_wait_where_the_call_after_it_would_not_fit(newsroom, g):
+def test_no_wait_where_the_call_after_it_would_not_fit(newsroom, g, waits):
     settings(newsroom, translation_minutes=5)
     add_duel(newsroom)
     g._behaviours[ONE] = refusing(newsroom.clock, 140)
     translates(g, TWO)
     assert work(newsroom) == "made"
-    assert newsroom.waits == []
+    assert waits == []
     assert asked(g) == [ONE, TWO, TWO]
 
 
@@ -391,13 +396,13 @@ def test_a_refusal_is_no_failure(newsroom, g):
     assert translator_of(newsroom, duel) == FIRST
 
 
-def test_a_refusal_without_a_time_leaves_no_rest(newsroom, g):
+def test_a_refusal_without_a_time_leaves_no_rest(newsroom, g, waits):
     duel = add_duel(newsroom)
     g._behaviours[ONE] = refusing(newsroom.clock)
     translates(g, TWO)
     assert work(newsroom) == "made"
     assert rows(newsroom, "SELECT * FROM translator_rest") == []
-    assert newsroom.waits == []
+    assert waits == []
     assert translator_of(newsroom, duel) == SECOND
 
 
@@ -411,11 +416,11 @@ def test_an_older_piece_asks_the_same_translator_at_the_next_firing(newsroom, g)
     assert translator_of(newsroom, interview) == FIRST
 
 
-def test_an_older_piece_is_never_waited_for(newsroom, g):
+def test_an_older_piece_is_never_waited_for(newsroom, g, waits):
     add_interview(newsroom)
     g._behaviours[ONE] = refusing(newsroom.clock, 1)
     assert work(newsroom, quiet=True) == "waiting"
-    assert newsroom.waits == []
+    assert waits == []
     assert asked(g) == [ONE]
 
 
@@ -550,6 +555,66 @@ def test_after_the_tries_the_next_translator_and_after_the_lasts_the_piece_is_le
     assert asked(g) == [ONE, ONE, TWO, TWO]
     assert work(newsroom, quiet=True) is None
     assert len(completions(g)) == 4
+
+
+def cut_short(upstream_id):
+    return translated(upstream_id, finish_reason="length")
+
+
+def numbers_asked(g):
+    return [[number for number, _ in numbered_lines(request)] for request in completions(g)]
+
+
+THREE = "One is here. Two is here. Three is here."
+
+
+@pytest.mark.parametrize("how, reason", [("error", "error 500"), ("code of read", "not_finished")])
+def test_an_older_piece_keeps_its_finished_parts_through_a_failed_call(newsroom, g, how, reason):
+    settings(newsroom, translation_sentences=1, translation_older_calls=10)
+    interview = add_interview(newsroom, THREE)
+    failing = cut_short(UP[ONE]) if how == "code of read" else lambda request: httpx.Response(500)
+    in_turn(g, ONE, translated(UP[ONE]), failing, translated(UP[ONE]))
+    assert work(newsroom, quiet=True) == "failed"
+    assert failures(newsroom) == [(FIRST, reason, 0, "timer")]
+    assert translations(newsroom, interview) == [(FIRST, "making")]
+    assert work(newsroom, quiet=True) == "made"
+    assert numbers_asked(g) == [[1], [2], [2], [3]]
+    assert translator_of(newsroom, interview) == FIRST
+
+
+def test_a_whole_text_that_fails_its_check_drops_the_older_pieces_parts(newsroom, g):
+    settings(newsroom, translation_sentences=1, translation_older_calls=10)
+    interview = add_interview(newsroom, "One is here. Two is here.")
+    in_turn(g, ONE, translated(UP[ONE]), translated(UP[ONE], lambda line: greek(" ".join([line] * 4))))
+    assert work(newsroom, quiet=True) == "failed"
+    assert failures(newsroom) == [(FIRST, "too_long", 0, "timer")]
+    assert translations(newsroom, interview) == []
+
+
+@pytest.mark.parametrize("translators", [1, 2])
+def test_used_up_tries_drop_the_older_pieces_parts(newsroom, g, translators):
+    settings(
+        newsroom,
+        translation_sentences=1,
+        translation_older_calls=10,
+        translation_tries=2,
+        translators=newsroom.portal.translators[:translators],
+    )
+    interview = add_interview(newsroom, THREE)
+    in_turn(g, ONE, translated(UP[ONE]), lambda request: httpx.Response(500))
+    translates(g, TWO)
+    assert work(newsroom, quiet=True) == "failed"
+    assert translations(newsroom, interview) == [(FIRST, "making")]
+    assert work(newsroom, quiet=True) == "failed"
+    assert translations(newsroom, interview) == []
+    assert rows(newsroom, "SELECT * FROM translation_part") == []
+    if translators == 1:
+        assert work(newsroom, quiet=True) is None
+        assert numbers_asked(g) == [[1], [2], [2]]
+    else:
+        assert work(newsroom, quiet=True) == "made"
+        assert numbers_asked(g)[3:] == [[1], [2], [3]]
+        assert translator_of(newsroom, interview) == SECOND
 
 
 # Rule 4: calls that are not begun.
@@ -737,7 +802,7 @@ def test_a_remake_keeps_its_parts_in_memory_until_the_end(newsroom, g):
     assert seen == [(FIRST, 1), (FIRST, 1)]
 
 
-def test_a_remake_waits_out_a_short_refusal(newsroom, g):
+def test_a_remake_waits_out_a_short_refusal(newsroom, g, waits):
     interview = add_interview(newsroom, TEXT, OTHER)
     in_turn(
         g,
@@ -748,34 +813,34 @@ def test_a_remake_waits_out_a_short_refusal(newsroom, g):
         translated(UP[ONE]),
     )
     assert isinstance(remade(newsroom, interview), TranslationMade)
-    assert newsroom.waits == [100, 100]
+    assert waits == [100, 100]
 
 
-def test_a_remake_waits_for_a_resting_translator(newsroom, g):
+def test_a_remake_waits_for_a_resting_translator(newsroom, g, waits):
     interview = add_interview(newsroom)
     newsroom.db.execute("INSERT INTO translator_rest VALUES (?, ?)", (FIRST, to_db(START + timedelta(seconds=30))))
     translates(g)
     assert isinstance(remade(newsroom, interview), TranslationMade)
-    assert newsroom.waits == [30]
+    assert waits == [30]
 
 
 @pytest.mark.parametrize("seconds", [181, None])
-def test_a_remake_gives_up_at_a_longer_refusal(newsroom, g, seconds):
+def test_a_remake_gives_up_at_a_longer_refusal(newsroom, g, waits, seconds):
     interview = add_interview(newsroom)
     g._behaviours[ONE] = refusing(newsroom.clock, seconds)
     assert remade(newsroom, interview) == TranslationFailed("refused")
     assert failures(newsroom) == [(FIRST, "refused", 1, "command")]
-    assert newsroom.waits == []
+    assert waits == []
     if seconds:
         assert remade(newsroom, interview).reason.startswith("resting until ")
         assert len(completions(g)) == 1
 
 
-def test_a_remake_that_is_refused_again_after_its_wait_gives_up(newsroom, g):
+def test_a_remake_that_is_refused_again_after_its_wait_gives_up(newsroom, g, waits):
     interview = add_interview(newsroom)
     g._behaviours[ONE] = refusing(newsroom.clock, 10)
     assert remade(newsroom, interview) == TranslationFailed("refused")
-    assert newsroom.waits == [10]
+    assert waits == [10]
 
 
 def timers_part(newsroom, g):
@@ -872,6 +937,23 @@ def test_a_killed_firing_goes_on_where_it_stopped(newsroom, g):
     later(newsroom, minutes=15)
     assert work(newsroom) == "made"
     assert len(completions(g)) == 4
+    assert translator_of(newsroom, duel) == FIRST
+
+
+def test_a_kill_after_the_last_part_is_mended_without_a_call(newsroom, g, monkeypatch):
+    duel = add_duel(newsroom)
+    translates(g)
+
+    def die(*arguments):
+        raise Killed
+
+    with monkeypatch.context() as patched:
+        patched.setattr("aiportal.translations._Firing._finish", die)
+        with pytest.raises(Killed):
+            work(newsroom)
+    assert translations(newsroom, duel) == [(FIRST, "making")]
+    assert work(newsroom) == "made"
+    assert len(completions(g)) == 2
     assert translator_of(newsroom, duel) == FIRST
 
 
