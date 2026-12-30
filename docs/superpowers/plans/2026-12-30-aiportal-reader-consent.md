@@ -22,7 +22,7 @@
 - The signing salts `form` and `reader` and the shape of the form token (`frontdesk/identity.py:125-133`) do not change.
 - The Content-Security-Policy (`frontdesk/app.py:61`) does not change: no inline style, no script.
 - Both cookies: signed, `HttpOnly`, `SameSite=Lax`, `path=/`, `Secure` when `config.cookie_secure`.
-- A consenting number and a voting number never stand in one row, one log line or one table. Nothing that could match them is stored: no time of day, no row number in order of arrival.
+- A consenting number and a voting number never stand in one row, one log line or one table. No column holds what could match them: no time of day, no row number in order of arrival. The day itself is stored, and on a day with very few votes it can hint at one: the privacy page says so.
 - Days in what is stored are UTC days. Days of publication on pages are in the site's zone.
 - Test gate: `uv run pytest -q` passes (2477 at the base). Lint: `ruff check <touched files>` finds nothing new. No stricter flags.
 - Commit after each task; do not push.
@@ -204,6 +204,8 @@ Copy, exact, below the skip button inside the form:
 - not counted: an unticked checkbox with the label `Remember this browser, so the site can count how many readers come back. You can vote without this.` and a link `Privacy` to `/privacy`
 - counted: `This browser is counted among the readers who come back.` and the same link
 
+Enter on the checkbox must not vote: a browser sends the form by its first button. So the first button in the form is one that is moved out of sight by the stylesheet (not `hidden` or `display: none`, which some browsers pass over), `tabindex="-1"`, `aria-hidden="true"`, `name="choice" value="stay"`; `react` answers it first of all with 204 and nothing else, so the page stays as it is, tick included. When the counting tables cannot be read, the page is shown as for a reader who is not counted, and the error is logged by type.
+
 Rules: on `counted`, `not_counted` and `already`: a stored consent gets this day (`act`), ticked or not; without one, a tick makes a new one and sets `aiportal_count` with `max_age` = whole seconds to 00:00 UTC of its end day. A later vote does not set the cookie again. On any refusal nothing is counted. `sqlite3.Error` here is logged by type and the vote stands.
 
 - [ ] **Step 1: Failing tests:** `test_the_box_is_not_ticked`; `test_voting_without_the_tick_counts_nobody` (no row, no second cookie); `test_the_tick_sets_a_cookie_that_ends_after_180_days` (at 12:00 UTC: 179.5 days in seconds); `test_the_tick_counts_with_a_skip_a_second_vote_and_a_vote_of_a_used_network`; `test_the_tick_does_not_count_when_the_form_is_refused_or_voting_has_closed`; `test_a_form_without_the_tick_withdraws_nothing`; `test_a_second_tick_keeps_the_first_number_and_end` (in both, the answer sets no `aiportal_count`); `test_whoever_is_counted_sees_that_and_no_box`; `test_after_the_end_the_box_is_back`; `test_a_stopped_number_is_not_brought_back_by_another_tab`; `test_a_vote_stands_when_counting_fails`; `test_no_counting_number_stands_in_a_reaction`; `test_any_other_value_of_the_field_is_no_tick`.
@@ -269,14 +271,14 @@ English copy, exact (`{...}` from the operator's file):
 >
 > **Voting or skipping.** The site needs the following so that each reader votes once:
 > - A cookie, `aiportal_vote`, with a random number for each matchup still open in which you voted or skipped. It ends when the last of them closes, at most a day later.
-> - Beside your vote or skip: that number and a scrambled form of the network your address belongs to. Your address itself is not stored. Both are erased shortly after voting has closed, normally within minutes. From then on nothing ties the vote to you.
+> - Beside your vote or skip: that number and a scrambled form of the network your address belongs to. Your address itself is not stored. Both are erased shortly after voting has closed, normally within minutes. From then on the vote carries neither.
 > - Your network's address is also held in memory for a short time, to limit how many requests one network can send in a minute.
 >
 > The legal ground is the operator's legitimate interest in a fair vote (GDPR, article 6(1)(f)). The cookie is needed for the vote you ask for, so the law does not require your consent for it (Greek law 3471/2006, article 4(5)).
 >
 > **Being counted as a returning reader.** Only if you tick the box beside the vote:
 > - A second cookie, `aiportal_count`, with another random number. It ends 180 days after you ticked the box at the latest, and later visits do not lengthen it.
-> - On the server: that number and the days on which you voted or skipped. Not what you voted, on which matchup, or from where. All of it is erased shortly after the cookie ends, normally within minutes.
+> - On the server: that number and the days on which you voted or skipped. Not what you voted, on which matchup, or from where. On a day with very few votes, the day alone can hint at which vote was yours. All of it is erased shortly after the cookie ends, normally within minutes.
 >
 > The legal ground is your consent (GDPR, article 6(1)(a); law 3471/2006, article 4(5)). You can take it back here at any time, and you can vote without it.
 >
@@ -297,14 +299,14 @@ Greek copy, exact, in a `<section lang="el">` under it:
 >
 > **Ψήφος ή παράλειψη.** Για να ψηφίζει ο κάθε αναγνώστης μία φορά, ο ιστότοπος χρειάζεται τα εξής:
 > - Ένα cookie, `aiportal_vote`, με έναν τυχαίο αριθμό για κάθε ανοιχτή αναμέτρηση στην οποία ψηφίσατε ή επιλέξατε παράλειψη. Λήγει όταν κλείσει η τελευταία από αυτές, το πολύ μία ημέρα αργότερα.
-> - Δίπλα στην ψήφο ή την παράλειψη: αυτόν τον αριθμό και μια κωδικοποιημένη μορφή του δικτύου στο οποίο ανήκει η διεύθυνσή σας. Η ίδια η διεύθυνση δεν αποθηκεύεται. Και τα δύο διαγράφονται λίγο μετά το κλείσιμο της ψηφοφορίας, συνήθως μέσα σε λίγα λεπτά. Από τότε τίποτα δεν συνδέει την ψήφο με εσάς.
+> - Δίπλα στην ψήφο ή την παράλειψη: αυτόν τον αριθμό και μια κωδικοποιημένη μορφή του δικτύου στο οποίο ανήκει η διεύθυνσή σας. Η ίδια η διεύθυνση δεν αποθηκεύεται. Και τα δύο διαγράφονται λίγο μετά το κλείσιμο της ψηφοφορίας, συνήθως μέσα σε λίγα λεπτά. Από τότε η ψήφος δεν συνοδεύεται από κανένα από τα δύο.
 > - Η διεύθυνση του δικτύου σας κρατιέται επίσης για λίγο στη μνήμη, ώστε να περιορίζεται το πόσα αιτήματα στέλνει ένα δίκτυο το λεπτό.
 >
 > Νομική βάση είναι το έννομο συμφέρον του υπευθύνου για μια δίκαιη ψηφοφορία (ΓΚΠΔ, άρθρο 6 παρ. 1 στ΄). Το cookie είναι απαραίτητο για την ψήφο που ζητάτε, γι' αυτό ο νόμος δεν απαιτεί τη συγκατάθεσή σας (ν. 3471/2006, άρθρο 4 παρ. 5).
 >
 > **Μέτρηση όσων επιστρέφουν.** Μόνο αν σημειώσετε το τετραγωνάκι δίπλα στην ψήφο:
 > - Ένα δεύτερο cookie, `aiportal_count`, με έναν άλλο τυχαίο αριθμό. Λήγει το αργότερο 180 ημέρες αφότου σημειώσατε το τετραγωνάκι, και οι επόμενες επισκέψεις δεν το παρατείνουν.
-> - Στον διακομιστή: αυτός ο αριθμός και οι ημέρες στις οποίες ψηφίσατε ή επιλέξατε παράλειψη. Όχι τι ψηφίσατε, σε ποια αναμέτρηση ή από πού. Όλα διαγράφονται λίγο μετά τη λήξη του cookie, συνήθως μέσα σε λίγα λεπτά.
+> - Στον διακομιστή: αυτός ο αριθμός και οι ημέρες στις οποίες ψηφίσατε ή επιλέξατε παράλειψη. Όχι τι ψηφίσατε, σε ποια αναμέτρηση ή από πού. Σε μια ημέρα με πολύ λίγες ψήφους, η ημέρα από μόνη της μπορεί να δείχνει ποια ψήφος ήταν η δική σας. Όλα διαγράφονται λίγο μετά τη λήξη του cookie, συνήθως μέσα σε λίγα λεπτά.
 >
 > Νομική βάση είναι η συγκατάθεσή σας (ΓΚΠΔ, άρθρο 6 παρ. 1 α΄· ν. 3471/2006, άρθρο 4 παρ. 5). Μπορείτε να την ανακαλέσετε εδώ όποτε θέλετε, και μπορείτε να ψηφίζετε χωρίς αυτήν.
 >
