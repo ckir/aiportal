@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 from conftest import FROZEN_ENV
+from frontdesk_app import OPERATOR_TOML
 from test_frontdesk_config import GOOD
 
 CONFIGURATION = Path(__file__).resolve().parents[1] / "ops" / "public" / "gunicorn.conf.py"
@@ -44,6 +45,7 @@ def environment(folder: Path, socket_path: Path, frontdesk: str | None = None) -
         (folder / name).mkdir(exist_ok=True)
     (folder / "settings.toml").write_text("", encoding="utf-8")
     (folder / "frontdesk.toml").write_text(FRONTDESK if frontdesk is None else frontdesk, encoding="utf-8")
+    (folder / "operator.toml").write_text(OPERATOR_TOML, encoding="utf-8")
     return {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(folder / "home"),

@@ -7,6 +7,7 @@ import pytest
 from frontdesk_app import (
     ADDRESS,
     CONFIG,
+    OPERATOR,
     SECRET,
     UNAVAILABLE,
     browser,
@@ -28,7 +29,7 @@ HEADER = "X-Aiportal-Client-Address"
 def header_app(db, tmp_path, clock, roster):
     return create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, client_address_header=HEADER),
                       roster=roster, secret=SECRET, clock=clock, shuffle=list.reverse,
-                      timezone=ZoneInfo("Europe/Athens"))
+                      timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR)
 
 
 def client_of(application):
@@ -81,7 +82,7 @@ def test_the_header_that_is_named_is_the_one_read(db, tmp_path, clock, roster):
     other = "X-Other-Address"
     application = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, client_address_header=other),
                              roster=roster, secret=SECRET, clock=clock, shuffle=list.reverse,
-                             timezone=ZoneInfo("Europe/Athens"))
+                             timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR)
     m = add_matchup(db)
     client = client_of(application)
     headers = {other: "203.0.113.7", HEADER: "192.0.2.1"}

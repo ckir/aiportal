@@ -12,6 +12,7 @@ from aiportal.db import DatabaseError, error_text, open_db_frontdesk, refuse_unw
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import FrontDeskConfig, load_frontdesk_config
 from aiportal.frontdesk.identity import load_or_create_secret
+from aiportal.frontdesk.operator import OPERATOR_FILE, load_operator
 from aiportal.newsroom_config import ConfigError, load_newsroom_config
 from aiportal.page_totals import PageTotals, totals_file
 from aiportal.roster import RosterError, load_roster
@@ -27,6 +28,8 @@ def make_app(settings: Settings, config: FrontDeskConfig, *,
     roster = load_roster(settings.roster_file)
     refuse_unwritable(settings.db_file)
     open_db_frontdesk(settings.db_file).close()  # a missing or old database is refused at the start
+    operator = load_operator(settings.frontdesk_file.parent / OPERATOR_FILE,
+                             public=config.site_url.startswith("https://"))
     return create_app(
         db_file=settings.db_file,
         config=config,
@@ -34,6 +37,7 @@ def make_app(settings: Settings, config: FrontDeskConfig, *,
         secret=load_or_create_secret(settings.cookie_secret_file),
         clock=_now,
         timezone=load_newsroom_config(settings.newsroom_file, roster).timezone,
+        operator=operator,
         count_page=count_page,
     )
 

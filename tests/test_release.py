@@ -20,6 +20,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from frontdesk_app import OPERATOR, OPERATOR_TOML
+from test_frontdesk_operator import BAD_FILES, EXAMPLE_FILES, GOOD_FILES
+
+from aiportal.frontdesk.operator import load_operator
+from aiportal.newsroom_config import ConfigError
 
 _PUBLIC = Path(__file__).resolve().parents[1] / "ops" / "public"
 
@@ -53,13 +58,14 @@ STARTED = "the newsroom and backup timers were started again"
 VERSIONS = ('import pathlib, sqlite3, sys; [print(sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True)'
             '.execute("PRAGMA user_version").fetchone()[0]) for path in sys.argv[1:]]')
 # Positions in the list of a good run.
-STOP, BACKUP, TIMERS_START = 6, 10, 18
+READ, STOP, BACKUP, TIMERS_START = 6, 7, 11, 19
 
 
 @pytest.fixture
 def places(tmp_path):
     made = release.Places(newsroom=tmp_path / "newsroom", frontdesk=tmp_path / "frontdesk",
-                          units=tmp_path / "units", page="https://example.invalid/about", reports=tmp_path / "reports")
+                          units=tmp_path / "units", page="https://example.invalid/about", reports=tmp_path / "reports",
+                          operator=tmp_path / "etc" / "operator.toml")
     (made.frontdesk / "ops" / "public").mkdir(parents=True)
     made.units.mkdir()
     for name in UNIT_FILES:
@@ -98,6 +104,7 @@ def _expected(places) -> list[list[str]]:
         ["git", "-C", f, "rev-parse", "--verify", "v2^{commit}"],
         ["git", "-C", n, "rev-parse", "HEAD"],
         ["git", "-C", f, "rev-parse", "HEAD"],
+        ["sudo", "-u", "aiportal-web", "cat", str(places.operator)],
         ["systemctl", "--user", "stop", "aiportal-newsroom.timer", "aiportal-backup.timer"],
         ["systemctl", "--user", "show", "aiportal-newsroom.service", "-p", "ActiveState", "--value"],
         ["systemctl", "--user", "show", "aiportal-backup.service", "-p", "ActiveState", "--value"],
@@ -123,13 +130,16 @@ class Recorder:
         self.places, self.fail_at, self.answers = places, fail_at, answers or {}
         self.calls: list[list[str]] = []
 
-    def __call__(self, arguments: list[str]) -> str:
+    def __call__(self, arguments: list[str], *, raw: bool = False) -> str | bytes:
         at = len(self.calls)
+        assert raw == ("cat" in arguments)  # the one command whose bytes count as they are
         self.calls.append(arguments)
         if at == self.fail_at:
             raise release.StepFailed("it broke")
         if at in self.answers:
             return self.answers[at]
+        if raw:
+            return OPERATOR_TOML.encode()
         if arguments[-2:] == ["rev-parse", "HEAD"]:
             if at < STOP:
                 return FORMER_N if arguments[2] == str(self.places.newsroom) else FORMER_F
@@ -257,11 +267,11 @@ def test_the_script_leaves_new_files_readable_whatever_the_shell_says(monkeypatc
     seen = []
     run = Recorder(places)
 
-    def looking(arguments):
+    def looking(arguments, **how):
         now = os.umask(0)
         os.umask(now)
         seen.append(now)
-        return run(arguments)
+        return run(arguments, **how)
 
     assert _main(monkeypatch, places, looking) == 0
     assert set(seen) == {0o022}
@@ -305,6 +315,92 @@ def test_a_failure_before_the_stop_such_as_an_unknown_commit_stops_nothing(monke
     assert "To go back" not in message
 
 
+FILES = {
+    **{name: (content, None) for name, content in GOOD_FILES.items()},
+    **BAD_FILES,
+    **{name: (content, f": {key} is still an example") for name, (content, key) in EXAMPLE_FILES.items()},
+}
+
+
+@pytest.mark.parametrize("which", FILES)
+def test_the_script_and_the_program_refuse_the_same_files(monkeypatch, places, capsys, which):
+    # Through a real `cat`, so that nothing between the file and the check may change what is checked.
+    content, problem = FILES[which]
+    path = places.operator
+    path.parent.mkdir()
+    path.write_bytes(content)
+    recorder = Recorder(places)
+
+    def run(arguments, *, raw=False):
+        answer = recorder(arguments, raw=raw)
+        if not raw:
+            return answer
+        monkeypatch.setattr(release.time, "sleep", _really_sleep)
+        try:
+            return _really_run(arguments[3:], raw=True)
+        finally:
+            monkeypatch.setattr(release.time, "sleep", _never_sleep)
+
+    try:
+        load_operator(path, public=True)
+        program = None
+    except ConfigError as error:
+        program = str(error)
+    code = _main(monkeypatch, places, run)
+
+    captured = capsys.readouterr()
+    if problem is None:
+        assert (program, code, captured.err) == (None, 0, "")
+        assert recorder.calls == _expected(places)
+    else:
+        (report,) = places.reports.iterdir()
+        assert program == f"{path}{problem}"
+        assert code == 1 and recorder.calls == _expected(places)[:READ + 1]
+        # Whole, so no value stands in it.
+        assert captured.err == f"{program}\nnothing was stopped\nthis report is also in {report}\n"
+        assert report.read_text(encoding="utf-8") == f"{program}\nnothing was stopped\n"
+        assert "Maro" not in captured.out
+
+
+@pytest.mark.parametrize("which", BAD_FILES)
+def test_the_script_s_refusal_carries_no_error_that_holds_the_file_s_text(which):
+    content, problem = BAD_FILES[which]
+
+    with pytest.raises(release.StepFailed) as raised:
+        release.check_operator(content, Path("/etc/operator.toml"))
+
+    assert str(raised.value) == f"/etc/operator.toml{problem}"
+    assert raised.value.__cause__ is None and raised.value.__context__ is None
+
+
+def test_a_file_the_front_desk_s_account_cannot_read_stops_nothing(monkeypatch, places, capsys):
+    recorder = Recorder(places)
+
+    def run(arguments, *, raw=False):
+        answer = recorder(arguments, raw=raw)
+        if raw:
+            raise release.StepFailed(f"{shlex.join(arguments)} exited with 1: Permission denied")
+        return answer
+
+    assert _main(monkeypatch, places, run) == 1
+
+    assert recorder.calls == _expected(places)[:READ + 1]
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[:2] == [f"sudo -u aiportal-web cat {places.operator} exited with 1: Permission denied",
+                         "nothing was stopped"]
+
+
+def test_no_detail_of_the_operator_is_printed(monkeypatch, places, capsys):
+    # Also not after a failure later on, nor in the way back, which asks nothing of the file.
+    assert _main(monkeypatch, places, Recorder(places)) == 0
+    assert _main(monkeypatch, places, Recorder(places, fail_at=BACKUP + 1)) == 1
+
+    captured = capsys.readouterr()
+    for value in vars(OPERATOR).values():
+        assert value not in captured.out + captured.err
+    assert places.operator.name not in "\n".join(_printed_way_back(captured.err))
+
+
 def test_no_uv_on_the_path_stops_before_anything_is_stopped(monkeypatch, places, capsys):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     run = Recorder(places)
@@ -324,7 +420,7 @@ def test_a_name_that_means_two_commits_stops_before_anything_is_stopped(monkeypa
     assert "not the same commit" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("at", range(STOP, 21))
+@pytest.mark.parametrize("at", range(STOP, 22))
 def test_a_failure_from_the_stop_on_runs_nothing_more_and_says_how_to_go_back(monkeypatch, places, capsys, at):
     run = Recorder(places, fail_at=at)
 
@@ -374,7 +470,7 @@ def test_the_copys_path_is_found_among_other_lines_of_output(monkeypatch, places
     assert _printed_way_back(message) == _way_back(places, restore=True)
 
 
-@pytest.mark.parametrize("at", [19, 20])
+@pytest.mark.parametrize("at", [20, 21])
 def test_checkouts_that_are_not_both_at_the_commit_fail(monkeypatch, places, capsys, at):
     run = Recorder(places, answers={at: "d" * 40})
 
@@ -402,7 +498,7 @@ def test_a_page_that_does_not_answer_200_fails(monkeypatch, places, capsys, fetc
 
 
 @pytest.mark.parametrize("busy", ["activating", "active"])
-@pytest.mark.parametrize("show", [7, 8], ids=["newsroom", "backup"])
+@pytest.mark.parametrize("show", [8, 9], ids=["newsroom", "backup"])
 def test_release_waits_for_a_firing_that_is_under_way(places, show, busy):
     run = Recorder(places, answers={show: busy})
 
@@ -435,11 +531,11 @@ def _interrupt(*args):
 class Interrupted(Recorder):
     """As `Recorder`, but Ctrl-C arrives where the other one fails."""
 
-    def __call__(self, arguments):
+    def __call__(self, arguments, **how):
         if len(self.calls) == self.fail_at:
             self.calls.append(arguments)
             raise KeyboardInterrupt
-        return super().__call__(arguments)
+        return super().__call__(arguments, **how)
 
 
 @pytest.mark.parametrize("at", range(STOP))
@@ -453,7 +549,7 @@ def test_ctrl_c_before_the_stop_says_that_nothing_was_stopped(monkeypatch, place
     assert capsys.readouterr().err == f"interrupted\nnothing was stopped\nthis report is also in {written}\n"
 
 
-@pytest.mark.parametrize("at", range(STOP, 21))
+@pytest.mark.parametrize("at", range(STOP, 22))
 def test_ctrl_c_from_the_stop_on_runs_nothing_more_and_says_how_to_go_back(monkeypatch, places, capsys, at):
     run = Interrupted(places, fail_at=at)
 
@@ -471,7 +567,7 @@ def test_ctrl_c_from_the_stop_on_runs_nothing_more_and_says_how_to_go_back(monke
 
 
 def test_ctrl_c_while_waiting_for_a_firing_says_how_to_go_back(monkeypatch, places, capsys):
-    run = Recorder(places, answers={7: "activating"})
+    run = Recorder(places, answers={STOP + 1: "activating"})
     monkeypatch.setattr(release, "PLACES", places)
     monkeypatch.setattr(release, "run", run)
     monkeypatch.setattr(release.time, "sleep", _interrupt)
@@ -484,7 +580,7 @@ def test_ctrl_c_while_waiting_for_a_firing_says_how_to_go_back(monkeypatch, plac
         os.umask(before)
 
     assert code == 130
-    assert run.calls == _expected(places)[:8]
+    assert run.calls == _expected(places)[:STOP + 2]
     message = capsys.readouterr().err
     assert STOPPED in message.split("\n")
     assert _printed_way_back(message) == _way_back(places, restore=False)
@@ -600,13 +696,13 @@ def test_the_real_places_are_these():
     assert release.PLACES == release.Places(
         newsroom=Path("~/.local/share/aiportal-runtime/newsroom"), frontdesk=Path("/opt/aiportal"),
         units=Path("/etc/systemd/system"), page="https://kirgoussios.com/about",
-        reports=Path("~/.local/state/aiportal"))
+        reports=Path("~/.local/state/aiportal"), operator=Path("/etc/aiportal/operator.toml"))
 
 
 def test_the_home_folder_is_put_in_by_the_script(monkeypatch, places, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     home = release.Places(newsroom=Path("~/newsroom"), frontdesk=places.frontdesk, units=places.units,
-                          page=places.page, reports=Path("~/reports"))
+                          page=places.page, reports=Path("~/reports"), operator=places.operator)
     run = Recorder(places)
 
     assert _main(monkeypatch, home, run) == 0
@@ -694,6 +790,30 @@ def test_run_names_the_command_its_exit_code_and_the_end_of_what_it_said():
     assert message.startswith(start)
     said = message.removeprefix(start)
     assert len(said) == 500 and said.endswith("x the end")
+
+
+def test_run_can_give_the_bytes_as_they_are():
+    code = r"import sys; sys.stdout.buffer.write(b'\x0c\xff\r \r\n\n')"
+    assert release.run(_python(code), raw=True) == b"\x0c\xff\r \r\n\n"
+
+
+def test_a_raw_command_that_fails_says_its_error_and_nothing_of_its_output():
+    code = r"import sys; print(chr(77) + 'aro'); sys.stderr.buffer.write(b'cat: \xff denied\n'); sys.exit(1)"
+
+    with pytest.raises(release.StepFailed) as raised:
+        release.run(_python(code), raw=True)
+
+    assert str(raised.value) == f"{shlex.join(_python(code))} exited with 1: cat: \ufffd denied"
+    assert raised.value.__context__ is None
+
+
+def test_a_raw_command_that_does_not_end_keeps_nothing_of_its_output(monkeypatch):
+    monkeypatch.setattr(release, "_RUN_SECONDS", 1)
+
+    with pytest.raises(release.StepFailed) as raised:
+        release.run(_python("import time; print(chr(77) + 'aro', flush=True); time.sleep(5)"), raw=True)
+
+    assert raised.value.__cause__.output is None and raised.value.__cause__.stderr is None
 
 
 def test_run_fails_the_same_way_for_a_program_that_is_not_there(tmp_path):
@@ -924,9 +1044,12 @@ sys.path.insert(0, str(public))
 import release
 
 release.PLACES = release.Places(newsroom=tmp / "newsroom", frontdesk=tmp / "frontdesk", units=tmp / "units",
-                                page="https://example.invalid/about", reports=tmp / "reports")
+                                page="https://example.invalid/about", reports=tmp / "reports",
+                                operator=tmp / "operator.toml")
 
-def run(arguments):
+def run(arguments, *, raw=False):
+    if raw:
+        return (tmp / "operator.toml").read_bytes()
     if arguments[:3] == ["sudo", "systemctl", "stop"]:
         print("waiting here", flush=True)
         for _ in range(400):
@@ -952,6 +1075,7 @@ shutil.which = lambda name: "/usr/bin/uv"
     ("closed", None, "1", "[Errno 32] Broken pipe"),
 ], ids=["hang-up", "terminate", "closed terminal", "closed output"])
 def test_a_release_that_loses_its_terminal_leaves_the_way_back_in_a_file(tmp_path, streams, number, code, said):
+    (tmp_path / "operator.toml").write_text(OPERATOR_TOML, encoding="utf-8")
     child = subprocess.Popen([sys.executable, "-B", "-c", _CHILD, str(_PUBLIC), str(tmp_path)],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              env={**os.environ, "HOME": str(tmp_path)})

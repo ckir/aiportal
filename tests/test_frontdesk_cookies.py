@@ -16,6 +16,7 @@ from frontdesk_app import (
     COUNT_COOKIE,
     NOT_SAVED,
     OLD_COOKIE,
+    OPERATOR,
     SECRET,
     browser,
     form,
@@ -121,7 +122,7 @@ def test_a_vote_sets_one_cookie_that_ends_with_the_duel(app, db, clock, before_c
 def test_both_cookies_are_changed_as_secure_when_the_settings_say_so(db, tmp_path, clock, roster):
     m = add_matchup(db)
     app = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, cookie_secure=True), roster=roster,
-                     secret=SECRET, clock=clock, timezone=ZoneInfo("Europe/Athens"))
+                     secret=SECRET, clock=clock, timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR)
     client = app.test_client()
     client.environ_base["REMOTE_ADDR"] = ADDRESS
     client.set_cookie(OLD_COOKIE, SIGNER.reader_cookie(OLD))
@@ -493,7 +494,7 @@ def test_the_tick_sets_a_cookie_that_ends_after_180_days(app, db, clock):
 def test_the_counting_cookie_is_secure_when_the_settings_say_so(db, tmp_path, clock, roster):
     m = add_matchup(db)
     app = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, cookie_secure=True), roster=roster,
-                     secret=SECRET, clock=clock, timezone=ZoneInfo("Europe/Athens"))
+                     secret=SECRET, clock=clock, timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR)
     client = app.test_client()
     client.environ_base["REMOTE_ADDR"] = ADDRESS
     # The test client keeps no Secure cookie over http, and the form needs none.

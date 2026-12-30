@@ -149,6 +149,10 @@ would send `http://localhost:31420` as the page's origin, which differs from `si
 are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that
 `db-upgrade` has not yet moved to schema version 6.
 
+Who runs the site stands in `operator.toml`, in the same folder as the front desk's settings file, and the
+front desk does not start without it. `config/operator.toml` is an example, which a site whose `site_url` begins
+with `https://` refuses. The real details stand only on the server; never write them into this repository.
+
 The unit files in `ops/dev/` are for development on one machine. They run a frozen checkout
 under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a
 running timer or the front desk. `aiportal-frontdesk.service` keeps the front desk running and
@@ -201,6 +205,7 @@ names a setting the program does not know, or that gives a relative path, stops 
 | `tests/` | the tests |
 | `config/` | the roster, the prompt bank, the newsroom's settings, the interview questions and settings, the portraits' settings |
 | `config/frontdesk.toml` | the front desk's settings |
+| `config/operator.toml` | who runs the site: an example, never the real details |
 | `ops/dev/` | development unit files: the timers and the front desk |
 | `ops/public/` | gunicorn's settings, templates for the public installation, the release and undo scripts |
 | `docs/superpowers/specs/` | the design |

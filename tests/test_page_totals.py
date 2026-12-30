@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import FROZEN_ENV
+from frontdesk_app import OPERATOR
 from frontdesk_data import T0, add_interview, add_matchup
 from test_frontdesk_matchup import CONFIG, SECRET, form
 
@@ -232,7 +233,7 @@ def application(tmp_path, roster, count_page):
         add_interview(db)
     return create_app(db_file=tmp_path / "a.db", config=CONFIG, roster=roster, secret=SECRET,
                       clock=Clock(T0 + timedelta(hours=1)), timezone=ZoneInfo("Europe/Athens"),
-                      count_page=count_page)
+                      operator=OPERATOR, count_page=count_page)
 
 
 def test_only_whole_pages_are_counted(tmp_path, roster):

@@ -41,6 +41,7 @@ from aiportal.frontdesk.interview_store import (
     load_interview,
     stored_names,
 )
+from aiportal.frontdesk.operator import Operator
 from aiportal.frontdesk.portrait_store import picture, public_portraits
 from aiportal.frontdesk.rating import Standing, standings
 from aiportal.frontdesk.server import printable
@@ -279,7 +280,7 @@ _NO_TRACEBACK = _NoTraceback()
 
 
 def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
-               clock: Callable[[], datetime], timezone: ZoneInfo,
+               clock: Callable[[], datetime], timezone: ZoneInfo, operator: Operator,
                shuffle: Callable[[list[int]], None] = random.shuffle,
                count_page: Callable[[str], None] | None = None) -> Flask:
     app = Flask(__name__)
@@ -287,6 +288,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     app.jinja_env.finalize = _without_controls
     app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
+    app.config["OPERATOR"] = operator
     app.add_template_filter(_paragraphs, "paragraphs")
 
     def day(moment: datetime) -> str:

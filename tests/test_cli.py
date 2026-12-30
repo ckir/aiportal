@@ -17,6 +17,7 @@ import flask
 import httpx
 import pytest
 from conftest import FROZEN_ENV, KEY
+from frontdesk_app import OPERATOR, OPERATOR_TOML
 from frontdesk_data import add_matchup, add_votes
 from test_db import (
     schema_not_utf_8,
@@ -865,6 +866,7 @@ def frontdesk_files(monkeypatch, tmp_path):
     """The front desk's settings and secret under tmp_path, never the owner's; returns the secret's path."""
     settings = tmp_path / "frontdesk.toml"
     settings.write_text(FRONTDESK_TOML, encoding="utf-8")
+    (tmp_path / "operator.toml").write_text(OPERATOR_TOML, encoding="utf-8")
     secret = tmp_path / "config" / "cookie.secret"
     monkeypatch.setenv("AIPORTAL_FRONTDESK_FILE", str(settings))
     monkeypatch.setenv("AIPORTAL_COOKIE_SECRET_FILE", str(secret))
@@ -923,6 +925,19 @@ def test_frontdesk_reports_a_site_url_that_is_no_origin(frontdesk_files, server,
     assert "site_url" in capsys.readouterr().err and server == []
 
 
+@pytest.mark.parametrize("content", [None, 'name = "Maro"\n'], ids=["missing", "incomplete"])
+def test_frontdesk_reports_the_operator_s_file(frontdesk_files, server, capsys, tmp_path, content):
+    open_db(load_settings().db_file).close()
+    path = tmp_path / "operator.toml"
+    path.unlink()
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    assert cli.main(["frontdesk"]) == 1
+    said = f"cannot read {path}: No such file or directory\n" if content is None else f"{path}: name_el is missing\n"
+    assert capsys.readouterr().err == said
+    assert not frontdesk_files.exists() and server == []
+
+
 def send(port, request):
     """Sends the bytes and reads until the server closes; returns the answer's start."""
     answer = b""
@@ -946,6 +961,7 @@ def test_the_server_logs_no_address(frontdesk_files, roster, tmp_path, capsys, c
         secret="test-secret",
         clock=lambda: NOW,
         timezone=ZoneInfo("Europe/Athens"),
+        operator=OPERATOR,
     )
     server = make_server("127.0.0.1", 0, app, request_handler=SilentRequestHandler)
     thread = threading.Thread(target=server.serve_forever)

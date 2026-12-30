@@ -33,7 +33,9 @@ by plan D2 (`docs/superpowers/plans/2026-12-26-aiportal-d2-installation.md`); wh
 - **The home of the account `aiportal-web` must be `/var/lib/aiportal-web`, without a login.** Under
   `/home` the service's `ProtectHome` would hide it, and a settings file that cannot be looked at
   stops the program.
-- The two files under `/etc/aiportal` readable by `aiportal-web`.
+- The three files under `/etc/aiportal` readable by `aiportal-web`. The third is `operator.toml`, who runs the
+  site, for the privacy page. It has no template here, because this repository is public: see
+  [below](#before-the-first-release-with-the-privacy-page).
 - The owner's own `~/.config/aiportal/settings.toml` must exist whenever `/etc/aiportal/settings.toml`
   does: without it, the owner's programs read the file in `/etc`.
 - The newsroom's checkout at a commit that has the `db-backup` command, and the newsroom's unit with
@@ -73,7 +75,8 @@ python3 -I ops/public/release.py COMMIT
 ```
 
 It checks that both checkouts (the newsroom's and `/opt/aiportal`) are clean and agree on what
-`COMMIT` is. It stops the newsroom and backup timers, waits for their services to come to rest and
+`COMMIT` is, and that the front desk's account can read `/etc/aiportal/operator.toml` and would accept it. A
+message about that file names the key at fault, never what is written there. Then it stops the newsroom and backup timers, waits for their services to come to rest and
 stops the front desk. It takes a backup, checks the commit out in both, synchronises both
 environments, runs `db-upgrade`, and starts the front desk and the timers. It then compares the two
 commits and fetches a page. It does not install units or the Caddyfile; it warns when an installed
@@ -136,6 +139,34 @@ sudo install -o root -g root -m 644 CADDYFILE_COPY /etc/caddy/Caddyfile &&
 Once a portrait is public, the check of slow visitors (Stage E) is repeated on a picture: while
 sixteen readers take `https://kirgoussios.com/portraits/NUMBER` slowly, an ordinary page still
 answers within 5 seconds.
+
+### Before the first release with the privacy page
+
+The privacy page names who runs the site. The details stand only on the server, in
+`/etc/aiportal/operator.toml`; the front desk does not start without them, and the release stops nothing until
+the file is right. Make it before the release: the version that runs until then does not look at it. In the
+working repository, with `COMMIT` checked out:
+
+```sh
+sudo install -o root -g root -m 644 config/operator.toml /etc/aiportal/operator.toml &&
+  sudoedit /etc/aiportal/operator.toml
+```
+
+Fill in all seven values, each on one line of at most 200 characters. The front desk refuses a value that
+still holds the word "example" or "παράδειγμα". Never write the details into `config/operator.toml`: this
+repository is public. A later change of the file needs a restart of the front desk:
+`sudo systemctl restart aiportal-frontdesk.service`.
+
+The upgrade erases the voters' numbers of closed duels from the live database only. The program's own backups
+from before it are gone after fourteen newer ones. Copies of the database kept by hand hold the old numbers
+until you delete them. This lists the files in the backups folder that are not the program's own:
+
+```sh
+find ~/.local/share/aiportal/backups -type f ! -name 'aiportal-*.db'
+```
+
+A copy that you gave a name of that form is not listed. A restore also leaves the replaced database beside the
+live one, as `/var/lib/aiportal/aiportal.db.replaced`.
 
 ## Going back
 

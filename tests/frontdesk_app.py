@@ -2,12 +2,14 @@
 
 import re
 import xml.etree.ElementTree as ET
+from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
 
 from frontdesk_data import T0
 
 from aiportal.frontdesk.config import FrontDeskConfig
+from aiportal.frontdesk.operator import Operator
 
 SECRET = "test-secret"
 COOKIE = "aiportal_vote"
@@ -31,6 +33,17 @@ CONFIG = FrontDeskConfig(
     cookie_secure=False,
     client_address_header="",
 )
+# Invented, as all details in these tests: the operator's own stand in no test.
+OPERATOR = Operator(
+    name="Maro Dokimaki",
+    name_el="Μάρω Δοκιμάκη",
+    address="1 Dokimi Road, 100 00 Dokimi",
+    address_el="Οδός Δοκιμής 1, 100 00 Δοκιμή",
+    email="maro@dokimi.test",
+    host="Dokimi Hosting, Dokimi",
+    host_el="Φιλοξενία Δοκιμή, Δοκιμή",
+)
+OPERATOR_TOML = "".join(f'{key} = "{value}"\n' for key, value in asdict(OPERATOR).items())
 SITE = "http://127.0.0.1:31420"
 APPS = {}  # the current test's application, for `browser`
 

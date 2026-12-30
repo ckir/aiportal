@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from aiportal.frontdesk.config import load_frontdesk_config
+from aiportal.frontdesk.operator import OPERATOR_FILE
 from aiportal.settings import load_settings
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +54,13 @@ def test_the_front_desks_settings_file_names_its_four_places():
     assert settings.data_dir == Path("/var/lib/aiportal")
     assert settings.frontdesk_file == Path("/etc/aiportal/frontdesk.toml")
     assert settings.cookie_secret_file == Path("/var/lib/aiportal-web/cookie.secret")
+
+
+def test_the_release_checks_the_operators_file_that_the_front_desk_reads():
+    release = runpy.run_path(str(_PUBLIC / "release.py"))
+    settings = load_settings({"AIPORTAL_SETTINGS_FILE": str(_PUBLIC / "settings-web.toml")})
+
+    assert release["PLACES"].operator == settings.frontdesk_file.parent / OPERATOR_FILE
 
 
 def test_the_owners_settings_file_names_the_database_only():

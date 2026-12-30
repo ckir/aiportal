@@ -9,6 +9,7 @@ import pytest
 from frontdesk_app import (
     CONFIG,
     NOT_FOUND,
+    OPERATOR,
     SECRET,
     browser,
     page,
@@ -141,7 +142,8 @@ def test_only_a_public_portraits_pictures_are_served(app, db, which):
 def test_pictures_are_not_counted(db, tmp_path, clock, roster):
     counted = []
     client = create_app(db_file=tmp_path / "a.db", config=CONFIG, roster=roster, secret=SECRET, clock=clock,
-                        timezone=ZoneInfo("Europe/Athens"), count_page=counted.append).test_client()
+                        timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR,
+                        count_page=counted.append).test_client()
     portrait_id = add_portrait(db)
     for end in ("", "/small"):
         assert client.get(f"/portraits/{portrait_id}{end}").status_code == 200
