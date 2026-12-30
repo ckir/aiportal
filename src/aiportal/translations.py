@@ -21,8 +21,8 @@ from aiportal.sentences import Sentence, split
 from aiportal.translation_text import check, parts, read, request
 
 # Greek alone is made and shown: the request and the checks are for Greek.
-_GREEK = "el"  # the one language of the timer's work
-TRANSLATED_LANGUAGES = (_GREEK,)
+GREEK = "el"  # the one language of the timer's work
+TRANSLATED_LANGUAGES = (GREEK,)
 # A portrait's words answer no stored question: what the translators were tried with.
 PORTRAIT_TITLE = "Who would you be as a human being?"
 # A translator that refuses an older piece for this long gives way to the next.
@@ -117,7 +117,7 @@ def texts_of(db: sqlite3.Connection, piece: Piece) -> list[Text]:
     return [Text(*row) for row in db.execute(sql, (piece.id,))]
 
 
-def public_translation(db: sqlite3.Connection, piece: Piece, language: str = _GREEK) -> Translated | None:
+def public_translation(db: sqlite3.Connection, piece: Piece, language: str = GREEK) -> Translated | None:
     """The piece's public translation into one language, whole or not at all."""
     row = db.execute(
         "SELECT id, translator FROM translation WHERE kind = ? AND piece_id = ? AND language = ? AND state = 'public'",
@@ -140,7 +140,7 @@ def public_translation(db: sqlite3.Connection, piece: Piece, language: str = _GR
     return Translated(translation_id, translator, lines)
 
 
-def _shown(db: sqlite3.Connection, piece: Piece) -> bool:
+def shown(db: sqlite3.Connection, piece: Piece) -> bool:
     """Whether a visitor can see the piece now."""
     if piece.kind == "duel":
         sql = "SELECT 1 FROM matchup WHERE id = ? AND state = 'published'"
@@ -211,14 +211,14 @@ def _making(db: sqlite3.Connection, piece: Piece, language: str) -> sqlite3.Row 
     ).fetchone()
 
 
-def _used_up(newsroom: Newsroom, piece: Piece, language: str, translator: Translator) -> bool:
+def used_up(db: sqlite3.Connection, piece: Piece, language: str, translator: Translator, tries: int) -> bool:
     """Whether the timer has no try left with this translator. A command's failures cost it none."""
-    failures = newsroom.db.execute(
+    failures = db.execute(
         "SELECT count(*) FROM translation_failure WHERE kind = ? AND piece_id = ? AND language = ?"
         " AND translator = ? AND refusal = 0 AND made_by = 'timer'",
         (piece.kind, piece.id, language, translator.name),
     ).fetchone()[0]
-    return failures >= newsroom.portal.translation_tries
+    return failures >= tries
 
 
 def _resting_until(newsroom: Newsroom, translator: Translator) -> datetime | None:
@@ -436,8 +436,8 @@ class _Firing:
 
     def open_duel(self, piece: Piece) -> None:
         """The translator of the unfinished one first, then the others, each once, until one succeeds."""
-        making = _making(self.newsroom.db, piece, _GREEK)
-        left = [one for one in self.config.translators if not _used_up(self.newsroom, piece, _GREEK, one)]
+        making = _making(self.newsroom.db, piece, GREEK)
+        left = [one for one in self.config.translators if not used_up(self.newsroom.db, piece, GREEK, one, self.config.translation_tries)]
         if making is not None:
             left.sort(key=lambda one: one.name != making["translator"])
         for translator in left:
@@ -446,11 +446,11 @@ class _Firing:
 
     def older(self, piece: Piece) -> None:
         """One translator: that of the unfinished one, else the first with a try left."""
-        making = _making(self.newsroom.db, piece, _GREEK)
+        making = _making(self.newsroom.db, piece, GREEK)
         translator = None if making is None else self.config.translator(making["translator"])
-        if translator is None or _used_up(self.newsroom, piece, _GREEK, translator):
+        if translator is None or used_up(self.newsroom.db, piece, GREEK, translator, self.config.translation_tries):
             translator = next(
-                (one for one in self.config.translators if not _used_up(self.newsroom, piece, _GREEK, one)), None
+                (one for one in self.config.translators if not used_up(self.newsroom.db, piece, GREEK, one, self.config.translation_tries)), None
             )
         if translator is None:
             return
@@ -462,7 +462,7 @@ class _Firing:
     def _translate(self, piece: Piece, translator: Translator, *, older: bool) -> bool:
         """Every missing part of the piece by one translator; True when the translation is finished."""
         newsroom = self.newsroom
-        making = _making(newsroom.db, piece, _GREEK)
+        making = _making(newsroom.db, piece, GREEK)
         if making is not None and making["translator"] != translator.name:
             making = None
         translation_id = None if making is None else making["id"]
@@ -485,24 +485,24 @@ class _Firing:
                 attempt_id, reply = answer
                 with transaction(newsroom.db):
                     pairs, reason = _take_reply(
-                        newsroom, attempt_id, reply, piece, _GREEK, translator, "timer", sentences, numbers, before
+                        newsroom, attempt_id, reply, piece, GREEK, translator, "timer", sentences, numbers, before
                     )
                     if reason:
                         # An older piece keeps its finished parts, unless its whole text failed the check or
                         # the translator has no try left.
-                        if not older or pairs or _used_up(newsroom, piece, _GREEK, translator):
+                        if not older or pairs or used_up(newsroom.db, piece, GREEK, translator, newsroom.portal.translation_tries):
                             newsroom.db.execute(
                                 "DELETE FROM translation WHERE kind = ? AND piece_id = ? AND language = ?"
                                 " AND state = 'making' AND translator = ?",
-                                (piece.kind, piece.id, _GREEK, translator.name),
+                                (piece.kind, piece.id, GREEK, translator.name),
                             )
                         self.failed = True
                         return False
                     if translation_id is None:
                         # Only now does another translator's unfinished one give its place.
-                        _drop_making(newsroom, piece, _GREEK)
+                        _drop_making(newsroom, piece, GREEK)
                         translation_id = _insert_translation(
-                            newsroom, piece, _GREEK, translator.name, "making", "timer", started_at
+                            newsroom, piece, GREEK, translator.name, "making", "timer", started_at
                         )
                     _insert_part(
                         newsroom, translation_id, text.id, part, len(ranges), pairs, reply.routed_via_raw
@@ -511,7 +511,7 @@ class _Firing:
                     newsroom.db.execute(
                         "DELETE FROM translation_failure WHERE kind = ? AND piece_id = ? AND language = ?"
                         " AND translator = ? AND refusal = 1 AND made_by = 'timer'",
-                        (piece.kind, piece.id, _GREEK, translator.name),
+                        (piece.kind, piece.id, GREEK, translator.name),
                     )
                 kept[part] = pairs
         if translation_id is None:
@@ -541,7 +541,7 @@ class _Firing:
                 raise _Unreached
             if reply.outcome != "refused":
                 return attempt_id, reply
-            _note_refusal(newsroom, attempt_id, piece, _GREEK, translator, reply, "timer")
+            _note_refusal(newsroom, attempt_id, piece, GREEK, translator, reply, "timer")
             self.waiting = True
             if older:
                 self.stopped.add(translator.name)
@@ -562,17 +562,17 @@ class _Firing:
         long_ago = newsroom.db.execute(
             "SELECT 1 FROM translation_failure WHERE kind = ? AND piece_id = ? AND language = ? AND translator = ?"
             " AND refusal = 1 AND made_by = 'timer' AND at <= ?",
-            (piece.kind, piece.id, _GREEK, translator.name, to_db(newsroom.clock() - _GIVE_WAY_AFTER)),
+            (piece.kind, piece.id, GREEK, translator.name, to_db(newsroom.clock() - _GIVE_WAY_AFTER)),
         ).fetchone()
         if long_ago is None:
             return
         after = self.config.translators[self.config.translators.index(translator) + 1 :]
-        heir = next((one for one in after if not _used_up(newsroom, piece, _GREEK, one)), None)
+        heir = next((one for one in after if not used_up(newsroom.db, piece, GREEK, one, newsroom.portal.translation_tries)), None)
         if heir is None:
             return
         with transaction(newsroom.db):
-            _drop_making(newsroom, piece, _GREEK)
-            _insert_translation(newsroom, piece, _GREEK, heir.name, "making", "timer", to_db(newsroom.clock()))
+            _drop_making(newsroom, piece, GREEK)
+            _insert_translation(newsroom, piece, GREEK, heir.name, "making", "timer", to_db(newsroom.clock()))
 
     def _finish(self, piece: Piece, translation_id: int, started_at: str) -> None:
         """Make a whole translation public, unless the owner's later word stands."""
@@ -581,11 +581,11 @@ class _Firing:
             changed = newsroom.db.execute(
                 "SELECT 1 FROM translation WHERE kind = ? AND piece_id = ? AND language = ? AND id != ?"
                 " AND state != 'making' AND changed_at >= ?",
-                (piece.kind, piece.id, _GREEK, translation_id, started_at),
+                (piece.kind, piece.id, GREEK, translation_id, started_at),
             ).fetchone()
-            public = changed is None and _shown(newsroom.db, piece)
+            public = changed is None and shown(newsroom.db, piece)
             if public:
-                _replace_public(newsroom, piece, _GREEK)
+                _replace_public(newsroom, piece, GREEK)
             now = to_db(newsroom.clock())
             newsroom.db.execute(
                 "UPDATE translation SET state = ?, finished_at = ?, changed_at = ? WHERE id = ?",
@@ -606,12 +606,12 @@ def work_translations(newsroom: Newsroom, *, quiet: bool) -> str | None:
     firing = _Firing(newsroom)
     try:
         for piece in _open_duels(newsroom):
-            if _wanted(newsroom.db, piece, _GREEK):
+            if _wanted(newsroom.db, piece, GREEK):
                 firing.open_duel(piece)
         # Older pieces only in a firing that has called no model, the open duels' translators included.
         if quiet and firing.calls == 0:
             for piece in _older_pieces(newsroom):
-                if _wanted(newsroom.db, piece, _GREEK):
+                if _wanted(newsroom.db, piece, GREEK):
                     firing.older(piece)
     except _Unreached:
         return "unreached"
@@ -633,7 +633,7 @@ def _states(db: sqlite3.Connection, piece: Piece, language: str) -> list[tuple]:
 
 
 def remake_translation(
-    newsroom: Newsroom, piece: Piece, translator: Translator | None, language: str = _GREEK
+    newsroom: Newsroom, piece: Piece, translator: Translator | None, language: str = GREEK
 ) -> TranslationMade | TranslationFailed | TranslationUnreached:
     """The owner's command: the whole piece anew, by `translator` or else the first of the settings.
 
@@ -666,7 +666,7 @@ def remake_translation(
             made.append((text.id, part, len(ranges), pairs, reply.routed_via_raw))
             before = before + pairs
     with transaction(newsroom.db):
-        public = _states(newsroom.db, piece, language) == seen and _shown(newsroom.db, piece)
+        public = _states(newsroom.db, piece, language) == seen and shown(newsroom.db, piece)
         _drop_making(newsroom, piece, language)
         if public:
             _replace_public(newsroom, piece, language)
@@ -685,7 +685,7 @@ def import_translation(newsroom: Newsroom, piece: Piece, translator: str, conten
     """
     name = f"{piece.kind} {piece.id}"
     hidden = f"no visitor can see {name}: nothing done"
-    if not _shown(newsroom.db, piece):
+    if not shown(newsroom.db, piece):
         raise ValueError(hidden)
     if not (1 <= len(translator) <= 60 and translator.isprintable() and translator == translator.strip()):
         raise ValueError("the translator's name must be 1 to 60 printable characters, with no blanks around it")
@@ -724,12 +724,12 @@ def import_translation(newsroom: Newsroom, piece: Piece, translator: str, conten
         made.append((text.id, pairs))
     with transaction(newsroom.db):
         # Again: a withdrawal of the piece does not wait for this command.
-        if not _shown(newsroom.db, piece):
+        if not shown(newsroom.db, piece):
             raise ValueError(hidden)
-        _drop_making(newsroom, piece, _GREEK)
-        _replace_public(newsroom, piece, _GREEK)
+        _drop_making(newsroom, piece, GREEK)
+        _replace_public(newsroom, piece, GREEK)
         now = to_db(newsroom.clock())
-        translation_id = _insert_translation(newsroom, piece, _GREEK, translator, "public", "command", now)
+        translation_id = _insert_translation(newsroom, piece, GREEK, translator, "public", "command", now)
         for text_id, pairs in made:
             _insert_part(newsroom, translation_id, text_id, 1, 1, pairs, "file")
     return f"translation of {name} is public, translated by {translator}"

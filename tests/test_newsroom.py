@@ -37,6 +37,9 @@ from newsroom_data import (
     started,
     suggests,
 )
+from test_paintings import Engine
+from test_paintings import add_duel as add_painted_duel
+from test_paintings import add_portrait as add_painted_portrait
 from test_translations import add_duel, translates
 
 from aiportal import interview, paintings, portraits, translations
@@ -1484,6 +1487,26 @@ def test_without_a_portal_neither_runs(newsroom, monkeypatch):
     stand_in(monkeypatch, paintings, "work_paintings", "made", seen)
     result = run_once(newsroom)
     assert (result["translation"], result["painting"], seen) == (None, None, [])
+
+
+def test_closed_answers_are_deleted_also_without_the_portals_settings(newsroom, monkeypatch):
+    painting = with_portal(newsroom, paintings_enabled=True)
+    add_painted_portrait(painting)
+    add_painted_duel(painting, hours=1)
+    paintings.work_paintings(painting, Engine())
+    kinds = "SELECT DISTINCT kind FROM painting ORDER BY kind"
+    assert [row["kind"] for row in rows(newsroom, kinds)] == ["answer", "face"]
+    newsroom.clock.now += timedelta(hours=2)
+    assert run_once(newsroom)["painting"] is None
+    assert [row["kind"] for row in rows(newsroom, kinds)] == ["face"]
+
+
+def test_a_fault_of_that_deletion_is_noted_and_the_firing_goes_on(newsroom, monkeypatch):
+    newsroom.clock.now = START.replace(hour=1)
+    monkeypatch.setattr(paintings, "delete_closed_answers", lambda db, now: {}["x"])
+    result = run_once(newsroom)
+    assert (result["painting"], result["note"]) == (None, "painting_error")
+    assert last_run(newsroom)
 
 
 @pytest.mark.parametrize(

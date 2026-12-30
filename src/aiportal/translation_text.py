@@ -142,7 +142,8 @@ def check(source: Sequence[str], greek: Sequence[str], names: Sequence[tuple[str
     failed = (
         ("not_greek", 100 * in_greek < 70 * total),
         ("too_short", 100 * words < 55 * original),
-        ("too_long", 100 * words > 155 * original),
+        # By characters too: the lengths count words, and one word may be of any size.
+        ("too_long", 100 * words > 155 * original or any(len(line) > 10 * len(other) + 200 for line, other in pairs)),
         ("english_line", any(_is_english(line, other, links) for line, other in pairs)),
         ("refusal", bool(greek) and _refuses(greek[0]) and not any(said in says_so for said in _SAYS_SO)),
         ("link", bool(_links(ours) - links)),

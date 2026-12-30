@@ -1977,9 +1977,10 @@ def test_the_sheet_of_an_empty_database_is_no_success(monkeypatch, tmp_path, cap
     "command",
     [
         ["translations"], ["translation-sheet", "duel", "1"], ["translation-withdraw", "duel", "1"],
-        ["translation-remake", "duel", "1"],
+        ["translation-remake", "duel", "1"], ["translation-restore", "duel", "1"], ["translations", "duel", "1"],
+        ["translation-import", "duel", "1", "f", "--translator", "N"],
     ],
-    ids=lambda command: command[0],
+    ids=lambda command: " ".join(command[:2]),
 )
 def test_a_translation_command_refuses_an_older_database(standin_cli, tmp_path, capsys, command):
     path = tmp_path / "data" / "aiportal.db"
@@ -2125,6 +2126,20 @@ def test_faces_repaint_that_fails_exits_1(faces_cli, capsys):
     assert run(capsys, "faces-repaint") == (1, "face e el: nothing to paint\n", "face e en: failed: too slow\n")
 
 
+def test_faces_repaint_says_each_face_as_it_is_done(faces_cli, tmp_path, capsys):
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_translated_portrait(SimpleNamespace(db=db, clock=Clock()), editor="f")
+
+    def stops_at_the_second():
+        if len(faces_cli.calls) == 2:
+            raise KeyboardInterrupt
+
+    faces_cli.during = stops_at_the_second
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["faces-repaint"])
+    assert capsys.readouterr().out == "face e en: painted\nface e el: nothing to paint\n"
+
+
 def test_faces_repaint_for_a_model_without_a_portrait(faces_cli, capsys):
     assert run(capsys, "faces-repaint", "no\x1bne") == (1, "", "none has no public portrait\n")
     assert faces_cli.calls == []
@@ -2181,7 +2196,7 @@ def test_a_faces_command_without_a_usable_database(standin_cli, monkeypatch, tmp
         version_6_file(path)
     code, out, err = run(capsys, *command)
     assert (code, out) == (1, "") and err.count("\n") == 1
-    said = {"missing": "no newsroom data yet", "older": "db-upgrade", "empty": ""}[there]
+    said = {"missing": "no newsroom data yet", "older": "db-upgrade", "empty": "no newsroom data yet"}[there]
     assert said in err and not (tmp_path / "out").exists()
     if there == "older":
         with closing(sqlite3.connect(path)) as db:
@@ -2236,6 +2251,7 @@ def test_newsroom_run_gives_the_portals_settings_to_the_firing(newsroom_cli, ros
 def test_unusable_portal_settings_stop_only_the_translations_and_paintings(
     newsroom_cli, roster, monkeypatch, tmp_path, capsys
 ):
+    """As for a bad portraits file: one line on standard error, and nothing of either part is stored."""
     monkeypatch.setenv("AIPORTAL_PORTAL_FILE", str(tmp_path / "no-portal.toml"))
     given = []
     monkeypatch.setattr(paintings, "work_paintings", lambda newsroom: given.append(newsroom))
@@ -2248,4 +2264,10 @@ def test_unusable_portal_settings_stop_only_the_translations_and_paintings(
         "edition=1 matchup=published calls=5 note=none interview=none portrait=none translation=none painting=none\n"
     )
     assert "no-portal.toml" in captured.err
+    assert len(captured.err.splitlines()) == 1
+    assert "Traceback" not in captured.err
     assert given == []
+    for table in ("translation", "translation_failure", "painting", "painting_failure"):
+        assert stored(tmp_path, f"SELECT count(*) FROM {table}") == [(0,)], table
+    assert stored(tmp_path, "SELECT count(*) FROM attempt WHERE purpose = 'translation'") == [(0,)]
+    assert stored(tmp_path, "SELECT count(*) FROM note WHERE kind IN ('translation_error', 'painting_error')") == [(0,)]

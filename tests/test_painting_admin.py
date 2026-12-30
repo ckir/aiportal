@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from newsroom_data import rows
+from newsroom_data import START, rows
 from PIL import Image
 from test_paintings import (
     EDITOR,
@@ -205,12 +205,12 @@ def test_status_joins_equal_lines_of_a_day_and_keeps_two_days(newsroom):  # noqa
         add_failure(newsroom, editor=editor)
     add_failure(newsroom, ago=1)
     add_failure(newsroom, ago=2, reason="old")
-    add_failure(newsroom, reason="stop\x1bped\nhere")
+    add_failure(newsroom, reason="Key\x1bError")
     add_failure(newsroom, language="el")
     assert status(newsroom, None) == [
         "a face (en) failed yesterday: too slow",
         "a face (el) failed today: too slow",
-        "a face (en) failed today: stopped here",
+        "a face (en) failed today: the painting program failed (KeyError)",
         "2 faces (en) failed today: too slow",
     ]
 
@@ -224,6 +224,33 @@ def test_status_says_what_was_painted_today_and_yesterday(newsroom):  # noqa: F8
     assert status(newsroom)[2:] == ["2 faces (en) painted yesterday"]
     newsroom.clock.now += timedelta(days=1)
     assert status(newsroom)[2:] == []
+
+
+@pytest.mark.parametrize(
+    ("stored", "said"),
+    [
+        ("too_few_words", "too few words to paint with"),
+        ("too slow", "too slow"),
+        ("stopped", "stopped"),
+        ("MemoryError", "the painting program failed (MemoryError)"),
+    ],
+)
+def test_status_says_a_reason_in_plain_words(newsroom, stored, said):  # noqa: F811
+    add_failure(newsroom, reason=stored)
+    assert status(newsroom, None) == [f"a face (en) failed today: {said}"]
+    assert [row["reason"] for row in rows(newsroom, "SELECT reason FROM painting_failure")] == [stored]
+
+
+def test_status_counts_by_the_local_day(newsroom):  # noqa: F811
+    newsroom.clock.now = START.replace(hour=22, minute=30)  # 00:30 of the 26th in Athens
+    add_portrait(newsroom)
+    paint_faces(newsroom, None, Pictures())
+    add_failure(newsroom)
+    assert status(newsroom)[2:] == ["a face (en) painted today", "a face (en) failed today: too slow"]
+    newsroom.clock.now = START.replace(day=26, hour=21, minute=59)  # 23:59 of the same local day
+    assert status(newsroom)[2:] == ["a face (en) painted today", "a face (en) failed today: too slow"]
+    newsroom.clock.now = START.replace(day=26, hour=22, minute=1)
+    assert status(newsroom)[2:] == ["a face (en) painted yesterday", "a face (en) failed yesterday: too slow"]
 
 
 @pytest.mark.parametrize("switched", ["off", "no settings"])

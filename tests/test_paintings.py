@@ -586,6 +586,34 @@ def test_one_made_makes_the_outcome_made(newsroom):
     assert work_paintings(newsroom, engine) == "made"
 
 
+@pytest.mark.parametrize(
+    ("engine", "said"),
+    [
+        ({"result": False}, "too few words to paint with"),
+        ({"fails": "too slow"}, "too slow"),
+        ({"fails": "KeyError"}, "the painting program failed (KeyError)"),
+    ],
+)
+def test_the_owners_command_says_a_reason_in_plain_words(newsroom, engine, said):
+    add_portrait(newsroom)
+    assert paint_faces(newsroom, EDITOR, Engine(**engine))[0] == f"face {EDITOR} en: failed: {said}"
+
+
+def test_the_owners_command_hands_on_each_line_as_its_face_is_done(newsroom):
+    add_portrait(newsroom)
+    add_portrait(newsroom, OTHER)
+    heard = []
+
+    def engine(*args, **kwargs):
+        if heard:
+            raise KeyboardInterrupt
+        return Engine()(*args, **kwargs)
+
+    with pytest.raises(KeyboardInterrupt):
+        paint_faces(newsroom, None, engine, say=heard.append)
+    assert heard[0] == f"face {EDITOR} en: painted"
+
+
 def test_the_owners_command_tries_always(newsroom):
     add_portrait(newsroom)
     add_portrait(newsroom, OTHER)

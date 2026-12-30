@@ -11,12 +11,11 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from aiportal.db import from_db, to_db, transaction
-from aiportal.newsroom import Newsroom
 from aiportal.portal_config import PortalConfig
 from aiportal.portrait_admin import one_line
 from aiportal.sentences import split
 from aiportal.translation_text import parts, request
-from aiportal.translations import _GREEK, Piece, _shown, _used_up, piece_of, texts_of
+from aiportal.translations import GREEK, Piece, piece_of, shown, texts_of, used_up
 
 # A piece's state as the list names it; an unfinished one carries its parts after this word.
 _UNFINISHED = "unfinished"
@@ -37,7 +36,7 @@ def _newest_first(db: sqlite3.Connection) -> list[Piece]:
     """The visible pieces, and the hidden ones that still have a stored translation."""
     stored = db.execute(
         "SELECT kind, piece_id FROM translation WHERE language = ? AND state IN ('public', 'withdrawn', 'making')",
-        (_GREEK,),
+        (GREEK,),
     )
     pieces = set(_visible(db)) | {Piece(*row) for row in stored}
 
@@ -76,15 +75,14 @@ def _parts_done(db: sqlite3.Connection, config: PortalConfig, piece: Piece, tran
 
 def _failed(db: sqlite3.Connection, config: PortalConfig, piece: Piece) -> tuple[str, str] | None:
     """The translator and time of the last failure where the timer has no try left with any translator."""
-    # The timer's own test; it reads no more of a newsroom than this.
-    timer = Newsroom(db, None, None, (), None, clock=None, portal=config)
-    if not all(_used_up(timer, piece, _GREEK, translator) for translator in config.translators):
+    # The timer's own test.
+    if not all(used_up(db, piece, GREEK, one, config.translation_tries) for one in config.translators):
         return None
     return tuple(
         db.execute(
             "SELECT translator, at FROM translation_failure WHERE kind = ? AND piece_id = ? AND language = ?"
             " AND refusal = 0 AND made_by = 'timer' ORDER BY at DESC, id DESC LIMIT 1",
-            (piece.kind, piece.id, _GREEK),
+            (piece.kind, piece.id, GREEK),
         ).fetchone()
     )
 
@@ -99,14 +97,14 @@ def _state(db: sqlite3.Connection, config: PortalConfig | None, piece: Piece) ->
         for row in db.execute(
             "SELECT id, translator, state, started_at, finished_at FROM translation"
             " WHERE kind = ? AND piece_id = ? AND language = ? AND state != 'replaced' ORDER BY changed_at, id",
-            (piece.kind, piece.id, _GREEK),
+            (piece.kind, piece.id, GREEK),
         )
     }
     for state in ("public", "withdrawn"):
         if state in rows:
             return state, rows[state]["translator"], rows[state]["finished_at"]
     # Failed and waiting are the timer's words: only of what it could translate.
-    due = config is not None and _shown(db, piece)
+    due = config is not None and shown(db, piece)
     failed = _failed(db, config, piece) if due else None
     if failed is not None:
         return "failed", *failed
@@ -141,7 +139,7 @@ def show_translation(db: sqlite3.Connection, piece: Piece) -> list[str]:
     row = db.execute(
         "SELECT id, translator, state FROM translation WHERE kind = ? AND piece_id = ? AND language = ?"
         " AND state IN ('public', 'withdrawn') ORDER BY state = 'public' DESC, changed_at DESC, id DESC LIMIT 1",
-        (piece.kind, piece.id, _GREEK),
+        (piece.kind, piece.id, GREEK),
     ).fetchone()
     if row is None:
         raise ValueError(f"{name} has no translation")
@@ -163,7 +161,7 @@ def withdraw(db: sqlite3.Connection, piece: Piece, now: datetime) -> str:
         changed = db.execute(
             "UPDATE translation SET state = 'withdrawn', changed_at = ? WHERE kind = ? AND piece_id = ?"
             " AND language = ? AND state = 'public'",
-            (to_db(now), piece.kind, piece.id, _GREEK),
+            (to_db(now), piece.kind, piece.id, GREEK),
         ).rowcount
         if not changed:
             raise ValueError(f"{name} has no public translation")
@@ -174,7 +172,7 @@ def restore(db: sqlite3.Connection, piece: Piece, now: datetime) -> str:
     """Makes the newest withdrawn translation the public one again."""
     name = f"{piece.kind} {piece.id}"
     of_piece = "kind = ? AND piece_id = ? AND language = ?"
-    values = (piece.kind, piece.id, _GREEK)
+    values = (piece.kind, piece.id, GREEK)
     with transaction(db):
         if db.execute(f"SELECT 1 FROM translation WHERE {of_piece} AND state = 'public'", values).fetchone():
             raise ValueError(f"{name} already has a public translation")
@@ -199,7 +197,7 @@ def status_lines(
     """
     today = now.astimezone(timezone).date()
     window = (
-        _GREEK,
+        GREEK,
         *(
             to_db(datetime.combine(day, time(), timezone))
             for day in (today - timedelta(days=1), today + timedelta(days=1))
@@ -247,7 +245,7 @@ def status_lines(
                 "SELECT id FROM matchup WHERE state = 'published' AND voting_closes_at > ? AND NOT EXISTS"
                 " (SELECT 1 FROM translation WHERE kind = 'duel' AND piece_id = matchup.id AND language = ?"
                 " AND state = 'public') ORDER BY id",
-                (to_db(now), _GREEK),
+                (to_db(now), GREEK),
             )
         ]
     return lines

@@ -320,7 +320,7 @@ Engine = Callable[..., Painted | None]
 # The firing and the owner's command.
 
 
-def _delete_closed_answers(db: sqlite3.Connection, now: datetime) -> None:
+def delete_closed_answers(db: sqlite3.Connection, now: datetime) -> None:
     db.execute(
         "DELETE FROM painting WHERE kind = 'answer' AND entry_id IN (SELECT entry.id FROM entry"
         " JOIN matchup ON matchup.id = entry.matchup_id WHERE matchup.voting_closes_at <= ?)",
@@ -479,7 +479,7 @@ def work_paintings(newsroom: Newsroom, engine: Engine = run_engine) -> str | Non
     "made" when a painting was stored, else "failed", else "waiting" when something due is left for later;
     None when nothing was done or due.
     """
-    _delete_closed_answers(newsroom.db, newsroom.clock())
+    delete_closed_answers(newsroom.db, newsroom.clock())
     config = newsroom.portal
     if config is None or not config.paintings_enabled:
         return None
@@ -511,10 +511,23 @@ def work_paintings(newsroom: Newsroom, engine: Engine = run_engine) -> str | Non
     return "waiting" if waiting else None
 
 
-def paint_faces(newsroom: Newsroom, editor_id: str | None, engine: Engine = run_engine) -> list[str]:
+def said_reason(reason: str) -> str:
+    """The stored reason of a failure in the owner's words; any other than these is a class name."""
+    if reason == "too_few_words":
+        return "too few words to paint with"
+    return reason if reason in ("too slow", "stopped") else f"the painting program failed ({reason})"
+
+
+def paint_faces(
+    newsroom: Newsroom,
+    editor_id: str | None,
+    engine: Engine = run_engine,
+    say: Callable[[str], None] | None = None,
+) -> list[str]:
     """The owner's command: the faces of one model, or of all, anew. One line for each face and language.
 
-    A failed one's line holds ": failed: ". The switch and the timer's limits are not the command's.
+    A failed one's line holds ": failed: ". The switch and the timer's limits are not the command's. `say` is given
+    each line as soon as its face is done, so that an interrupt or an error loses none.
     """
     if newsroom.portal is None:
         raise ValueError("the settings of the paintings cannot be used")
@@ -525,6 +538,8 @@ def paint_faces(newsroom: Newsroom, editor_id: str | None, engine: Engine = run_
     for due in faces:
         found = _material_of(newsroom, due)
         reason = None if found is None else _paint(newsroom, due, found, engine)
-        said = "nothing to paint" if reason is None else f"failed: {reason}" if reason else "painted"
+        said = "nothing to paint" if reason is None else f"failed: {said_reason(reason)}" if reason else "painted"
         lines.append(f"face {one_line(due.editor_id)} {due.language}: {said}")
+        if say is not None:
+            say(lines[-1])
     return lines

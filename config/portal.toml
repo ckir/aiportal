@@ -1,5 +1,6 @@
 # The settings of the translations into Greek and of the paintings. `translation_timeout_s` is at
-# most 180, `painting_timeout_s` at most 300. A translator may not be on the roster.
+# most 180, `painting_timeout_s` at most 300. `translation_minutes` is at most 25 and `painting_minutes`
+# at most 15: the timer's unit allows a firing 115 minutes in all. A translator may not be on the roster.
 
 translations_enabled = true
 paintings_enabled = true

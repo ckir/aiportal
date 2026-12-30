@@ -11,7 +11,13 @@ from pathlib import Path
 from aiportal.newsroom_config import ConfigError, read_settings
 from aiportal.roster import Roster
 
-_UPPER_BOUNDS = {"translation_timeout_s": 180, "painting_timeout_s": 300}
+# The two limits of minutes: the timer's unit allows a firing 115 minutes in all.
+_UPPER_BOUNDS = {
+    "translation_timeout_s": 180,
+    "painting_timeout_s": 300,
+    "translation_minutes": 25,
+    "painting_minutes": 15,
+}
 # As `authorship_ok` compares ids: without the case of ASCII letters only.
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 

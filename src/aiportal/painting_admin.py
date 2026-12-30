@@ -12,7 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from aiportal.db import from_db, to_db
-from aiportal.paintings import VISIBLE
+from aiportal.paintings import VISIBLE, said_reason
 from aiportal.portal_config import PortalConfig
 from aiportal.portrait_admin import one_line
 from aiportal.translations import TRANSLATED_LANGUAGES
@@ -131,7 +131,7 @@ def status_lines(
         lines += _joined(made, today)
     failed = [
         # An entry that is gone leaves duel 0, never the line of a face.
-        (date.fromisoformat(row["day"]), row["duel"], row["language"], f"failed: {one_line(row['reason'])}")
+        (date.fromisoformat(row["day"]), row["duel"], row["language"], f"failed: {one_line(said_reason(row['reason']))}")
         for row in db.execute(
             "SELECT day, language, reason, CASE kind WHEN 'answer' THEN coalesce(entry.matchup_id, 0) END AS duel"
             " FROM painting_failure LEFT JOIN entry ON entry.id = painting_failure.entry_id WHERE day IN (?, ?)",

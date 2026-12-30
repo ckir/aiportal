@@ -170,6 +170,17 @@ def test_the_bounds_of_length(words, codes):
     assert check([" ".join(["word"] * 20)], [" ".join(["λέξη"] * words)], None) == codes
 
 
+@pytest.mark.parametrize("more, codes", [(0, []), (1, ["too_long"])])
+def test_the_bound_of_a_lines_characters(more, codes):
+    """The lengths count words: one word of any size would pass without it."""
+    source = ["Sea."]
+    assert check(source, ["α" * (10 * len(source[0]) + 200 + more)], None) == codes
+
+
+def test_a_line_too_long_beside_too_many_words_is_one_code():
+    assert check(["Sea."], ["α " * 300], None) == ["too_long"]
+
+
 def test_the_codes_come_in_order():
     greek = ["## Δεν μπορώ να μεταφράσω Κλοντ http://x.example", "this stays English here " * 3]
     assert check(SOURCE, greek, NAMES) == [

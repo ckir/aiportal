@@ -592,7 +592,7 @@ def run_once(newsroom: Newsroom) -> dict:
     """One firing: close, continue, publish and start what can be done without waiting."""
     # Here, not at the top: those modules import this one.
     from aiportal.interview import work_interview
-    from aiportal.paintings import work_paintings
+    from aiportal.paintings import delete_closed_answers, work_paintings
     from aiportal.portraits import work_portrait
     from aiportal.translations import work_translations
 
@@ -613,7 +613,7 @@ def run_once(newsroom: Newsroom) -> dict:
                 state = _work(newsroom, edition_id)
         edition_note = notes[-1] if notes else None
         interview_state = work_interview(newsroom) if newsroom.interview is not None else None
-        # Portraits come last, and only in a firing that has called no model.
+        # A portrait is made only in a firing that has called no model so far.
         called = newsroom.db.execute("SELECT 1 FROM attempt WHERE id > ?", (before,)).fetchone() is not None
         portrait = None if called else work_portrait(newsroom)
         translation = painting = None
@@ -627,6 +627,14 @@ def run_once(newsroom: Newsroom) -> dict:
                 _log_translation_error,
             )
             painting = _guarded(newsroom, "painting_error", lambda: work_paintings(newsroom), _log_painting_error)
+        else:
+            # Closed duels lose their paintings at the first firing after the close, whatever the settings.
+            _guarded(
+                newsroom,
+                "painting_error",
+                lambda: delete_closed_answers(newsroom.db, newsroom.clock()),
+                _log_painting_error,
+            )
         # Every call has its attempt row; one that did not reach the gateway is not counted.
         calls = newsroom.db.execute(
             "SELECT count(*) FROM attempt WHERE id > ? AND outcome != 'unreachable'", (before,)
@@ -635,7 +643,7 @@ def run_once(newsroom: Newsroom) -> dict:
             "edition": edition_id,
             "matchup": state,
             "calls": calls,
-            # The edition's note comes first: the interview's is reported only when there is none.
+            # The edition's note comes first; only without one, the last that a later part of the firing wrote.
             "note": edition_note or (notes[-1] if notes else None),
             "interview": interview_state,
             "portrait": portrait,

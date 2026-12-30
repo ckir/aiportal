@@ -20,6 +20,7 @@ from test_translations import (
     add_portrait,
 )
 
+from aiportal import translation_admin, translations
 from aiportal.db import open_db, to_db
 from aiportal.newsroom import Newsroom
 from aiportal.newsroom_config import load_newsroom_config
@@ -38,6 +39,7 @@ from aiportal.translations import (
     import_translation,
     public_translation,
     texts_of,
+    used_up,
     work_translations,
 )
 
@@ -388,6 +390,38 @@ def test_a_piece_no_visitor_can_see_is_refused_before_anything_else(store):
     with pytest.raises(ValueError, match="no visitor can see interview"):
         imported(store, piece, "nonsense", "")
     assert store.db.execute("SELECT count(*) FROM translation").fetchone()[0] == 0
+
+
+def test_a_piece_withdrawn_between_the_two_checks_is_not_imported(store, monkeypatch):
+    piece = add_interview(store)
+    content = filled(store, piece)
+    real = translations.check
+
+    def withdrawn_meanwhile(*args):
+        store.db.execute("UPDATE interview SET withdrawn_at = ?", (to_db(START),))
+        return real(*args)
+
+    monkeypatch.setattr(translations, "check", withdrawn_meanwhile)
+    with pytest.raises(ValueError, match="no visitor can see interview"):
+        imported(store, piece, content)
+    assert store.db.execute("SELECT count(*) FROM translation").fetchone()[0] == 0
+
+
+def test_an_imported_duel_line_may_hold_no_greek_name_of_a_model(store):
+    piece = add_duel(store)
+    name = next(name for name, ordinary in store.portal.greek_names if not ordinary)
+    content = filled(store, piece).replace("[2] ", f"[2] {name} ", 1)
+    with pytest.raises(ValueError, match="names_a_model"):
+        imported(store, piece, content)
+    assert store.db.execute("SELECT count(*) FROM translation").fetchone()[0] == 0
+
+
+def test_the_timers_test_of_the_tries_needs_no_newsroom(store, config):
+    piece = add_interview(store)
+    fail(store, piece, FIRST, times=2)
+    assert not used_up(store.db, piece, "el", config.translator(FIRST), 3)
+    assert used_up(store.db, piece, "el", config.translator(FIRST), 2)
+    assert not hasattr(translation_admin, "Newsroom")
 
 
 def test_the_timer_does_translate_what_was_not_imported(store, g):

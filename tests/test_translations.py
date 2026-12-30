@@ -520,6 +520,23 @@ def test_a_translator_that_refused_a_day_ago_and_again_gives_way(newsroom, g):
     assert translator_of(newsroom, interview) == SECOND
 
 
+def test_a_failed_call_after_a_give_way_keeps_the_piece_with_the_next_translator(newsroom, g):
+    interview = add_interview(newsroom)
+    g._behaviours[ONE] = refusing(newsroom.clock)
+    in_turn(g, TWO, lambda request: httpx.Response(500, text="internal error"), translated(UP[TWO]))
+    work(newsroom, quiet=True)
+    later(newsroom, hours=24)
+    work(newsroom, quiet=True)
+    assert work(newsroom, quiet=True) == "failed"
+    assert translations(newsroom, interview) == [(SECOND, "making")]
+    assert [row["reason"] for row in rows(newsroom, "SELECT reason FROM translation_failure WHERE refusal = 0")] == [
+        "error 500"
+    ]
+    assert work(newsroom, quiet=True) == "made"
+    assert asked(g) == [ONE, ONE, TWO, TWO]
+    assert translator_of(newsroom, interview) == SECOND
+
+
 def test_a_part_finished_in_between_starts_the_day_again(newsroom, g):
     settings(newsroom, translation_older_calls=1)
     interview = add_interview(newsroom, TEXT, OTHER, TEXT)
@@ -1116,8 +1133,8 @@ def test_a_greek_remake_leaves_the_french_rows(newsroom, g):
     duel = add_duel(newsroom)
     add_french(newsroom, duel)
     translates(g)
-    assert remade(newsroom, duel).public
     before = french(newsroom)
+    assert remade(newsroom, duel).public
     g.on_request(TWO, lambda request: touch_french(newsroom))
     assert remade(newsroom, duel, SECOND).public
     assert translator_of(newsroom, duel) == SECOND

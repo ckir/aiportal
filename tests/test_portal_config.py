@@ -112,7 +112,9 @@ def test_a_switch_that_is_not_a_bool_is_refused(tmp_path, roster, key, value):
     assert _refusal(tmp_path, roster, _set(key, value)) == f"{key} must be true or false"
 
 
-@pytest.mark.parametrize(("key", "bound"), [("translation_timeout_s", 180), ("painting_timeout_s", 300)])
+@pytest.mark.parametrize(("key", "bound"), [
+    ("translation_timeout_s", 180), ("painting_timeout_s", 300), ("translation_minutes", 25), ("painting_minutes", 15),
+])
 def test_a_time_above_its_bound_is_refused(tmp_path, roster, key, bound):
     assert getattr(_load(tmp_path, roster, _set(key, str(bound))), key) == bound
     assert key in _refusal(tmp_path, roster, _set(key, str(bound + 1)))

@@ -73,11 +73,11 @@ from aiportal.translations import (
     TranslationFailed,
     TranslationMade,
     TranslationUnreached,
-    _shown,
     import_translation,
     piece_of,
     public_translation,
     remake_translation,
+    shown,
 )
 
 # A file with a translation is read no further than this.
@@ -917,7 +917,7 @@ def _translate_command(args: argparse.Namespace) -> int:
                 try:
                     piece = piece_of(db, args.kind, args.number)
                     # Before any call, and before the file is looked at.
-                    if not _shown(db, piece):
+                    if not shown(db, piece):
                         raise ValueError(f"no visitor can see {piece.kind} {piece.id}: nothing done")
                     if not remakes:
                         print(import_translation(newsroom, piece, args.translator, _translation_file(args.file)))
@@ -987,6 +987,10 @@ def _faces_repaint(args: argparse.Namespace) -> int:
         return 1
     except OSError as error:
         return _cannot_use(error, settings.db_file)
+    with closing(open_db_readonly(settings.db_file)) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            print("no newsroom data yet", file=sys.stderr)
+            return 1
     config = load_newsroom_config(settings.newsroom_file, roster)
     try:
         with _newsroom_lock(settings.data_dir) as locked:
@@ -995,9 +999,12 @@ def _faces_repaint(args: argparse.Namespace) -> int:
                 return 1
             with closing(open_db_frontdesk(settings.db_file)) as db:
                 newsroom = Newsroom(db, None, roster, (), config, clock=_now, portal=portal)
+                def say(line: str) -> None:
+                    print(line, file=sys.stderr if ": failed: " in line else sys.stdout, flush=True)
+
                 try:
                     # Named here, so that it is looked up at each call.
-                    lines = paintings.paint_faces(newsroom, args.model_id, engine=paintings.run_engine)
+                    lines = paintings.paint_faces(newsroom, args.model_id, engine=paintings.run_engine, say=say)
                 except ValueError as error:
                     print(error, file=sys.stderr)
                     return 1
@@ -1005,12 +1012,7 @@ def _faces_repaint(args: argparse.Namespace) -> int:
         return _cannot_use(error, settings.data_dir)
     if not lines:
         print("no public portrait to paint from")
-    code = 0
-    for line in lines:
-        failed = ": failed: " in line
-        print(line, file=sys.stderr if failed else sys.stdout)
-        code = 1 if failed else code
-    return code
+    return 1 if any(": failed: " in line for line in lines) else 0
 
 
 def _faces_export(args: argparse.Namespace) -> int:
