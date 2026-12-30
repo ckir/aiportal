@@ -88,7 +88,7 @@ file only and is never printed or logged.
 | `uv run aiportal db-backup` | copies the database into the backups folder, checks the copy and keeps the newest fourteen |
 | `uv run aiportal erase-expired` | erases the voters' numbers, their scrambled network addresses and the scrambling salt of closed matchups, and the counting numbers past their end with their days; every `newsroom-run` does the same first, and `newsroom-status` warns when something has been due for two hours |
 | `uv run aiportal frontdesk` | serves the site on this machine |
-| `uv run aiportal readers` | prints each day's page totals and how many readers acted, and how many came back |
+| `uv run aiportal readers` | prints each day's page totals, votes and skips, how many readers agreed to be counted and how many of those came back |
 | `uv run aiportal interviews` | lists the interviews, newest first |
 | `uv run aiportal interview-show <id>` | prints one interview |
 | `uv run aiportal interview-withdraw <id>` | takes a published interview down |

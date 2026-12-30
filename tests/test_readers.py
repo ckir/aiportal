@@ -4,28 +4,69 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from frontdesk_data import add_matchup
 
-from aiportal import cli
+from aiportal import cli, counting
 from aiportal.db import open_db
+from aiportal.erasure import erase
 from aiportal.frontdesk.store import record_reaction
+from aiportal.readers import agreed, by_day
 
-READERS = "2026-12-25  {} pages{}  2 readers acted\n2026-12-24  0 pages  1 reader acted\n" \
-    "1 reader acted on more than one day\n"
+FIRST = datetime(2026, 12, 24, 6, 0, tzinfo=UTC)
+AGREED = "2 readers agreed to be counted, 1 of them acted on more than one day (a lower bound)\n"
+READERS = "2026-12-25  {} pages{}  3 votes, 1 skip\n2026-12-24  0 pages  1 vote, 0 skips\n" + AGREED
 
 
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "a.db"))
     monkeypatch.setenv("AIPORTAL_DATA_DIR", str(tmp_path / "data"))
-    first = datetime(2026, 12, 24, 6, 0, tzinfo=UTC)
     with closing(open_db(tmp_path / "a.db")) as db:
-        one = add_matchup(db, published_at=first, voting_hours=72)
-        two = add_matchup(db, published_at=first, voting_hours=72)
-        for matchup, reader, day in ((one, "A", 0), (two, "A", 1), (one, "B", 1), (two, "B", 1)):
-            outcome = record_reaction(db, matchup_id=matchup, reader_id=reader, kind="skip", entry_id=None,
-                                      range_digest=reader, entry_order=(1, 2, 3),
-                                      now=first + timedelta(days=day, hours=1))
-            assert outcome == "counted"
+        one = add_matchup(db, published_at=FIRST, voting_hours=72)
+        two = add_matchup(db, published_at=FIRST, voting_hours=72)
+        entries = [db.execute("SELECT min(id) FROM entry WHERE matchup_id = ?", (m,)).fetchone()[0]
+                   for m in (one, two)]
+        # The third reaction shares a network with the second, so it does not count; it is shown all the same.
+        for matchup, reader, network, kind, day, expected in (
+            (0, "A", "A", "vote", 0, "counted"),
+            (0, "B", "B", "vote", 1, "counted"),
+            (0, "C", "B", "vote", 1, "not_counted"),
+            (1, "A", "A", "vote", 1, "counted"),
+            (1, "B", "B", "skip", 1, "counted"),
+        ):
+            outcome = record_reaction(db, matchup_id=(one, two)[matchup], reader_id=reader, kind=kind,
+                                      entry_id=entries[matchup] if kind == "vote" else None, range_digest=network,
+                                      entry_order=(1, 2, 3), now=FIRST + timedelta(days=day, hours=1))
+            assert outcome == expected
+        back = counting.agree(db, FIRST)
+        counting.act(db, back, FIRST + timedelta(days=1))
+        counting.agree(db, FIRST)
     return tmp_path
+
+
+def test_what_is_counted_outlives_the_erasing_of_the_numbers(folder):
+    with closing(open_db(folder / "a.db")) as db:
+        days = {"2026-12-24": (1, 0), "2026-12-25": (3, 1)}
+        assert by_day(db) == days and agreed(db) == (2, 1)
+        assert erase(db, FIRST + timedelta(days=10)).duels == 2
+        assert db.execute("SELECT count(reader_id) FROM reaction").fetchone()[0] == 0
+        assert by_day(db) == days and agreed(db) == (2, 1)
+
+
+@pytest.mark.parametrize(("others", "returned", "line"), [
+    (0, False, "0 readers agreed to be counted, 0 of them acted on more than one day (a lower bound)"),
+    (1, False, "1 reader agreed to be counted, 0 of them acted on more than one day (a lower bound)"),
+    (3, True, "3 readers agreed to be counted, 3 of them acted on more than one day (a lower bound)"),
+])
+def test_the_last_line(tmp_path, monkeypatch, capsys, others, returned, line):
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(tmp_path / "a.db"))
+    monkeypatch.setenv("AIPORTAL_DATA_DIR", str(tmp_path / "data"))
+    with closing(open_db(tmp_path / "a.db")) as db:
+        for _ in range(others):
+            consent = counting.agree(db, FIRST)
+            if returned:
+                for day in (1, 2):  # three days are still one reader
+                    counting.act(db, consent, FIRST + timedelta(days=day))
+    assert cli.main(["readers"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == line
 
 
 def test_pages_and_readers_newest_day_first(folder, capsys):
@@ -38,7 +79,7 @@ def test_pages_and_readers_newest_day_first(folder, capsys):
 def test_a_day_with_one_page(folder, capsys):
     (folder / "page-totals.json").write_text('{"2026-12-25": {"home": 1}}', encoding="utf-8")
     assert cli.main(["readers"]) == 0
-    assert capsys.readouterr().out.splitlines()[0] == "2026-12-25  1 page (home 1)  2 readers acted"
+    assert capsys.readouterr().out.splitlines()[0] == "2026-12-25  1 page (home 1)  3 votes, 1 skip"
 
 
 def test_no_page_totals_yet(folder, capsys):

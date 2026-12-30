@@ -54,7 +54,7 @@ from aiportal.portrait_admin import restore as restore_portrait
 from aiportal.portrait_admin import withdraw as withdraw_portrait
 from aiportal.portrait_config import Painter, PortraitConfig, load_portrait_config
 from aiportal.portraits import Failed, Made, Unreached, remake, repaint
-from aiportal.readers import by_day, returning
+from aiportal.readers import agreed, by_day
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
 
@@ -564,7 +564,7 @@ def _readers() -> int:
         if db.execute("PRAGMA user_version").fetchone()[0] == 0:
             print("no newsroom data yet")
             return 0
-        acted, again = by_day(db), returning(db)
+        reactions, (numbers, returned) = by_day(db), agreed(db)
 
     path = totals_file(settings.db_file)
     totals: Totals = {}
@@ -577,14 +577,16 @@ def _readers() -> int:
     except (TotalsError, OSError) as error:
         print(f"cannot read page totals: {error}", file=sys.stderr)
         code = 1
-    for day in sorted(totals.keys() | acted.keys(), reverse=True):
+    for day in sorted(totals.keys() | reactions.keys(), reverse=True):
         counts = totals.get(day, {})
         line = f"{day}  {_number_of(sum(counts.values()), 'page')}"
         kinds = ", ".join(f"{kind} {counts[kind]}" for kind in KINDS if counts.get(kind))
         if kinds:
             line += f" ({kinds})"
-        print(f"{line}  {_number_of(acted.get(day, 0), 'reader')} acted")
-    print(f"{_number_of(again, 'reader')} acted on more than one day")
+        votes, skips = reactions.get(day, (0, 0))
+        print(f"{line}  {_number_of(votes, 'vote')}, {_number_of(skips, 'skip')}")
+    print(f"{_number_of(numbers, 'reader')} agreed to be counted,"
+          f" {returned} of them acted on more than one day (a lower bound)")
     return code
 
 
@@ -771,7 +773,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("db-backup", help="copy the database into the backups folder and check the copy")
     commands.add_parser("erase-expired", help="erase the voters' numbers of closed matchups and expired counting numbers")
     commands.add_parser("frontdesk", help="serve the site on this machine")
-    commands.add_parser("readers", help="say how many pages were served each day and how many readers acted")
+    commands.add_parser("readers",
+                        help="say each day's pages, votes and skips, and how many readers agreed to be counted")
     commands.add_parser("interviews", help="list the interviews, newest first")
     for name, text in (
         ("interview-show", "print one interview"),
