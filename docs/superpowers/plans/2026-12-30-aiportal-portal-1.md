@@ -1,0 +1,328 @@
+# Portal, first release: paintings and Greek, unseen. Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** The newsroom paints every model's face out of its own words and translates every published text into Greek, stores both, and shows neither to a visitor.
+
+**Architecture:** Pure parts first (sentences, translation checks, the painting engine), then two stores with their timer parts (`translations.py`, `paintings.py`), then the commands, and last the one place where `run_once` calls them. One SQL rule in `paintings.py` says who may see a painting; the second release asks the same rule. The engine runs in a child process, so that a hang or a crash of it ends with it.
+
+**Tech Stack:** Python 3.14, SQLite, httpx, Pillow 13; no new dependency.
+
+**Spec:** `docs/superpowers/specs/2026-12-29-portal-design.md` (sections "The paintings", "Translations", "Order of work" 1). Its pages, vote, feed and Caddy line are the second release.
+
+## Global Constraints
+
+- "Pillow and the standard library; no numpy." No new entry in `dependencies`.
+- "No page changes": every test of the front desk passes unchanged. One exception, told to the owner: the Greek group title, which the interview page already shows in capitals, gets its accents.
+- "Never an open duel's" words in a face. "Never two calls at once" to a translator.
+- "A fault in painting or translating" never "harms an edition, an interview, a vote or a page".
+- No text of a model is ever edited. A database of version 6 is moved only by `db-upgrade`.
+- A time is stored with `to_db`, a change of several rows in one `transaction`, a refusal of a command is a `ValueError` with the message to print; model text is printed through `printable` or `one_line`.
+- The programs under test never reach the network, the live database or `~/.config`. Never run `aiportal` outside pytest.
+- Tests: `rtk uv run pytest -q tests/test_X.py`; expected: all passed. The whole suite runs in parts at the same time.
+- Comments and messages in plain short English, in the style of the neighbouring code. Commits end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
+
+## Review Focus
+
+1. The owner withdraws a portrait, an interview or a translation while it is being painted or remade: what comes out must not be visible. (Tasks 5, 7)
+2. A firing killed in the middle of a duel's translation: the next one goes on with what is finished, and nothing half Greek is ever public. (Task 5)
+3. A translator that answers with the right numbers but wrong content: English left standing, two sentences on one line and an empty next one, a preface, a heading, a model's name. (Task 4)
+4. A portrait painted again from the same words (`portrait-repaint`): its Greek must not be lost, nor asked for again. (Task 5)
+5. The clock passes the end of voting while an answer painting is being made: it must not stay behind. (Task 7)
+
+## Files
+
+| File | Holds |
+|---|---|
+| `src/aiportal/db.py` | version 7 |
+| `src/aiportal/sentences.py` | the one way a text is cut into sentences |
+| `src/aiportal/portal_config.py`, `config/portal.toml` | translators and limits |
+| `src/aiportal/wording.py` | the repository's Greek wording, stored on older rows |
+| `src/aiportal/brushwork.py`, `src/aiportal/fonts/` | the painting engine (agy) |
+| `src/aiportal/translation_text.py` | the request to a translator and the checks of its answer; pure |
+| `src/aiportal/translations.py`, `translation_admin.py` | storing and making translations; what the owner reads and does |
+| `src/aiportal/paintings.py`, `painting_admin.py` | storing, choosing and making paintings, the access rule; what the owner reads and does |
+| `src/aiportal/newsroom.py`, `cli.py`, `settings.py` | the firing, the commands, `AIPORTAL_PORTAL_FILE` |
+
+---
+
+### Task 1: Database version 7
+
+**Files:** Modify `src/aiportal/db.py`; Test `tests/test_db.py`.
+
+**Interfaces, produces:** `SCHEMA_VERSION = 7`; `_UPGRADE_FROM_6`; the tables below, word for word, in `_SCHEMA` (there with `IF NOT EXISTS`) and in the upgrade.
+
+New columns, each the last column of its table, before the table's own `CHECK`s: `matchup.prompt_text_el TEXT` (null: none written); `reaction.language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'el'))` (the language in which the answers stood on the page).
+
+```sql
+CREATE TABLE translation (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
+    piece_id INTEGER NOT NULL,            -- matchup, interview, or the first portrait with these words
+    translator TEXT NOT NULL,             -- the display name
+    state TEXT NOT NULL CHECK (state IN ('making', 'public', 'replaced', 'withdrawn')),
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command')),
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    changed_at TEXT NOT NULL,             -- when the state last changed
+    CHECK ((state = 'making') = (finished_at IS NULL))
+);
+CREATE UNIQUE INDEX translation_one_public ON translation (kind, piece_id) WHERE state = 'public';
+CREATE UNIQUE INDEX translation_one_making ON translation (kind, piece_id) WHERE state = 'making';
+CREATE TABLE translation_part (
+    id INTEGER PRIMARY KEY,
+    translation_id INTEGER NOT NULL REFERENCES translation ON DELETE CASCADE,
+    text_id INTEGER NOT NULL,             -- entry, interview_answer, or the piece's portrait
+    part INTEGER NOT NULL,                -- from 1
+    parts INTEGER NOT NULL,
+    pairs TEXT NOT NULL,                  -- JSON: [[paragraph, original sentence, Greek line], ...]
+    routed_via TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK (part BETWEEN 1 AND parts)
+);
+CREATE UNIQUE INDEX translation_part_once ON translation_part (translation_id, text_id, part);
+CREATE TABLE translation_failure (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
+    piece_id INTEGER NOT NULL,
+    translator TEXT NOT NULL,
+    at TEXT NOT NULL,
+    reason TEXT NOT NULL,                 -- this program's own words
+    refusal INTEGER NOT NULL CHECK (refusal IN (0, 1)),   -- too many calls: not counted as a failure
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command'))
+);
+CREATE TABLE translator_rest (
+    translator TEXT PRIMARY KEY,
+    until TEXT NOT NULL                   -- the time it named itself: not asked before
+) WITHOUT ROWID;
+CREATE TABLE painting (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
+    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    editor_id TEXT NOT NULL,
+    portrait_id INTEGER NOT NULL REFERENCES portrait,
+    entry_id INTEGER REFERENCES entry,
+    way INTEGER NOT NULL,                 -- the engine's version
+    made_from TEXT NOT NULL,              -- digest of all it was made from
+    small BLOB,                           -- 240 pixels
+    middle BLOB,                          -- 640
+    large BLOB NOT NULL,                  -- 1120, an answer painting 720
+    near BLOB,
+    near_place INTEGER CHECK (near_place BETWEEN 0 AND 8),
+    strokes TEXT NOT NULL,                -- JSON
+    painted_at TEXT NOT NULL,
+    CHECK ((kind = 'answer') = (entry_id IS NOT NULL)),
+    CHECK ((kind = 'face') = (small IS NOT NULL)),
+    CHECK ((small IS NULL) = (middle IS NULL)),
+    CHECK ((small IS NULL) = (near IS NULL)),
+    CHECK ((small IS NULL) = (near_place IS NULL))
+);
+CREATE UNIQUE INDEX painting_one_face ON painting (editor_id, language) WHERE kind = 'face';
+CREATE UNIQUE INDEX painting_one_answer ON painting (entry_id, language) WHERE kind = 'answer';
+CREATE TABLE painting_source (
+    painting_id INTEGER NOT NULL REFERENCES painting ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('entry', 'interview', 'translation')),
+    source_id INTEGER NOT NULL,
+    PRIMARY KEY (painting_id, kind, source_id)
+) WITHOUT ROWID;
+CREATE TABLE painting_failure (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
+    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    editor_id TEXT NOT NULL,
+    entry_id INTEGER,
+    day TEXT NOT NULL,                    -- local
+    at TEXT NOT NULL,
+    reason TEXT NOT NULL
+);
+```
+
+- [ ] **Step 1: Write the failing tests**, after the pattern of `version_5_file` and the tests of the upgrade from 5: `version_6_file(path)`; `test_a_version_6_file_is_upgraded_and_keeps_its_rows` (a vote and a skip keep every value and have `language == 'en'`; `prompt_text_el` is null); `test_an_upgrade_from_6_that_cannot_finish_leaves_version_6`; version 6 added to the parametrised lists of `test_an_older_file_is_refused_and_left_as_it_was` and `test_readonly_open_takes_an_older_file_when_asked`; `test_a_piece_has_one_public_and_one_unfinished_translation`; `test_a_face_is_whole_and_an_answer_painting_has_its_entry` (each `CHECK` of `painting` refused once); `test_deleting_a_painting_or_a_translation_takes_its_parts`. `test_an_upgraded_file_and_a_new_file_have_the_same_schema` stays as it is and must pass.
+- [ ] **Step 2: Run** `rtk uv run pytest -q tests/test_db.py`. Expected: the new ones fail on `SCHEMA_VERSION`.
+- [ ] **Step 3: Implement.** `_UPGRADE_FROM_6` uses `ALTER TABLE ... ADD COLUMN`; if the schema test shows another text for `reaction` than a new file has, rebuild the table as `_UPGRADE_FROM_5` does.
+- [ ] **Step 4: Run** the same and `tests/test_erasure.py tests/test_release.py tests/test_undo.py tests/test_backup.py tests/test_frontdesk_store.py`. Expected: all passed. A test that names version 6 as the present one is changed to `SCHEMA_VERSION`; report each.
+- [ ] **Step 5: Commit** `Database version 7: translations, paintings, the language of a vote`.
+
+### Task 2: Sentences, settings, and the Greek wording
+
+**Files:** Create `src/aiportal/sentences.py`, `src/aiportal/portal_config.py`, `src/aiportal/wording.py`, `config/portal.toml`, `tests/data/portal.toml`, `tests/data/portal-off.toml`, `tests/test_sentences.py`, `tests/test_portal_config.py`, `tests/test_wording.py`; Modify `src/aiportal/newsroom_config.py` (`Prompt`, `load_prompts`), `src/aiportal/newsroom.py` (`_insert_edition`), `src/aiportal/settings.py`, `src/aiportal/cli.py`, `config/prompts.toml`, `config/interview.toml`, `README.md`, `tests/conftest.py`, `tests/test_settings.py`, `tests/test_cli.py`, `tests/test_newsroom_config.py`.
+
+**Interfaces, produces:**
+- `sentences.Sentence(paragraph: int, text: str)` (frozen dataclass, paragraphs from 0); `sentences.split(text: str) -> tuple[Sentence, ...]`. Paragraphs are parted by blank lines, white space inside one is joined; the pattern inside a paragraph is `\S.*?[.!?]+["”’)]*(?=\s|$)|\S.*$`.
+- `Prompt.text_el: str | None = None`; `matchup.prompt_text_el` is stored when the edition starts.
+- `portal_config.PortalConfig`, fields and shipped values: `translations_enabled = true`, `paintings_enabled = true`, `translation_timeout_s = 170`, `translation_max_tokens = 9000`, `translation_sentences = 20`, `translation_older_calls = 2`, `translation_wait_s = 180`, `translation_tries = 3`, `translation_minutes = 25`, `painting_timeout_s = 120`, `painting_minutes = 15`, `painting_faces = 2`, `painting_words = 6000`, `translators: tuple[Translator, ...]`, `greek_names: tuple[str, ...]`; `Translator(name: str, id: str, upstream_ids: tuple[str, ...])`; `load_portal_config(path: Path, roster: Roster) -> PortalConfig`; `PortalConfig.translator(name: str) -> Translator | None`.
+- Shipped translators: `DeepSeek V4.1 Flash`, `deepseek-v4.1-flash-1017`, `["DeepSeek-V4.1-Flash-1017"]`; `Gemini 3.6 Flash`, `gemini-3.6-flash`, `["gemini-3.6-flash"]`.
+- `Settings.portal_file`, `AIPORTAL_PORTAL_FILE`, default `config/portal.toml`.
+- `wording.update(db, prompts, interview) -> list[str]`: one transaction; sets `matchup.prompt_text_el` where `prompt_id` **and** `prompt_text` equal the bank's and `text_el` is written, and `interview.group_title_el` by `group_id`; returns one line per kind with the number of rows changed. Command `wording-update`; no lock.
+
+- [ ] **Step 1: Write the failing tests.** `test_the_sentences_of_a_paragraph_joined_give_it_back` (over every text of `tests/data` that holds an answer, and `"He said “No.” Then he left"`, `"Wait... what?! Yes"`, `"no end mark"`, `"1.5 is a number."`); `test_a_line_break_inside_a_paragraph_does_not_cut`; `test_blank_text_has_no_sentences`. Config: the shipped file loads against the shipped roster; each `int` below 1, a value that is not a bool, an unknown key, no translators, a duplicate name, an id `auto`, empty `upstream_ids`, and a translator whose id or upstream id belongs to a roster editor (`is on the roster: a translator may not write for the site`) are refused; `translation_timeout_s` above 180 and `painting_timeout_s` above 300 are refused. Prompts: `text_el` optional, not blank, at most 500 characters, printable; `test_every_shipped_prompt_and_group_has_its_greek` (no title is all capitals; each question ends in `;` or `.`). Wording: a row whose English differs from the bank's keeps its null; a second run changes 0 rows.
+- [ ] **Step 2: Run them.** Expected: import errors.
+- [ ] **Step 3: Implement.** `tests/conftest.py` freezes `AIPORTAL_PORTAL_FILE` to `tests/data/portal-off.toml` (both switches false) for all tests that do not say otherwise. The Greek of the 13 prompts and 6 titles is given by the orchestrator in the task's dispatch, letter by letter; the implementer writes none.
+- [ ] **Step 4: Run** the new files and `tests/test_newsroom_config.py tests/test_newsroom.py tests/test_interview_config.py tests/test_settings.py tests/test_cli.py`. Expected: all passed.
+- [ ] **Step 5: Commit** `Sentences, the portal's settings, and Greek wording for prompts and titles`.
+
+### Task 3: The painting engine (built by agy, reviewed by Claude)
+
+Built in its own worktree and branch `portal-engine` from this plan's commit; it depends on no other task and may run beside them.
+
+**Files:** Create `src/aiportal/brushwork.py`, `src/aiportal/fonts/stroke.ttf`, `src/aiportal/fonts/OFL.txt`, `tests/test_brushwork.py`; nothing else.
+
+**Starting point:** `bench_stdlib.py` (agy's own) and the look of demo B's pictures, both in the git-ignored `.superpowers/sdd/portal-spike/`. The Greek and Latin font is `translator-trial/gr/stroke.ttf` there: Source Serif 4, SIL Open Font License, whose text goes into `OFL.txt`.
+
+**Interfaces, produces:**
+
+```python
+WAY = 1        # raised whenever the same input would give another painting
+SIZE = 2048    # the side of the square in which strokes are measured
+
+@dataclass(frozen=True)
+class Stroke:
+    band: float               # its width
+    size: float               # of its letters
+    gap: float                # added after each letter
+    dark: bool                # dark letters on light paint
+    sentence: int             # index into the sentences given
+    text: str                 # the words it carries, a piece of that sentence as it stands there
+    points: tuple[int, ...]   # x, y, x, y, ...
+
+@dataclass(frozen=True)
+class Painted:
+    pictures: dict[int, bytes]  # WebP by side: 240, 640, 1120; for an answer only 720
+    near: bytes | None          # WebP, 720 pixels: the close detail; None for an answer
+    near_place: int | None      # row * 3 + column
+    strokes: tuple[Stroke, ...]
+
+def paint(picture: bytes, sentences: Sequence[str], *, seed: int, answer: bool) -> Painted | None: ...
+```
+
+- `picture` is one that `pictures.prepare` made. `None`: fewer than 40 words in all, or no sentence that the font can draw.
+- The nine places are squares of 640 units: left edges 504, 704, 904; top edges 280, 480, 680. The one with the smallest mean band, weighted by length, is drawn at 1.5 and saved at 720.
+- WebP quality: 240 at 62, 640 and 1120 at 50, near at 42, an answer's 720 at 58; `method=6`.
+- A letter the font lacks (`ImageFont` gives the `.notdef` box) is left out of the strokes; a stroke's text is then a run between two such letters.
+- No cutting into sentences here; clauses and runs of words are the engine's own, with `;` and `·` as ends in Greek.
+- No clock, no file but the font, no global state: the same input gives the same bytes.
+
+- [ ] **Step 1: Write the failing tests**, with pictures drawn by Pillow in the test: `test_the_same_input_gives_the_same_painting` (equal `Painted`, twice in one process and once in a child process); `test_each_strokes_words_stand_in_its_sentence`; `test_points_lie_in_the_square_and_come_in_pairs`; `test_a_face_has_its_sizes_and_an_answer_only_one` (each opened with Pillow and measured); `test_the_close_detail_is_the_finest_place` (a picture with detail in one place only); `test_too_few_words_give_no_painting` (39 and 40 words); `test_letters_the_font_lacks_are_left_out` (`"日本 and more words"`: no stroke holds them); `test_greek_is_drawn` (accented capitals and `;`); `test_another_seed_gives_another_painting`.
+- [ ] **Step 2: Implement** until they pass. Bounds, measured with a real portrait and 6,000 words on this machine: at most 40 seconds and 200 MB peak (`resource.getrusage`), the three pictures and the detail together at most 400 KB.
+- [ ] **Step 3: Look.** Paint the six live portraits from the pack in `portal-spike/portal-demo/real/pack`, English, and one in Greek; Claude and the owner compare them with demo B.
+- [ ] **Step 4: Commit** `Brushwork: a face painted out of sentences`; Claude reviews the diff, merges the branch.
+
+### Task 4: The request to a translator and the checks of its answer
+
+**Files:** Create `src/aiportal/translation_text.py`, `tests/test_translation_text.py`, `tests/data/translations.json` (the sample's replies, public texts, chosen by the orchestrator).
+
+**Interfaces.** Consumes `sentences.Sentence`, `checks.names_found`, `checks.links_in`. Produces:
+- `request(kind: str, title: str, numbered: Sequence[tuple[int, str]]) -> str`: the sample's request (`.superpowers/sdd/portal-spike/sample/sample.py`, constants `P` and `SELF`), word for word; numbers are the sentence's own in the whole text, from 1.
+- `parts(sentences: Sequence[Sentence], most: int) -> list[range]`: `ceil(n / most)` even parts, longer ones first.
+- `read(reply: str, finish_reason: str | None, numbers: range) -> tuple[list[str], list[str]]`: the lines and the codes of one call. Codes in this order: `not_finished`, `outside_lines` (anything but blank lines and `[n] ...`), `wrong_numbers`, `empty_line`.
+- `check(source: Sequence[str], greek: Sequence[str], names: Sequence[tuple[str, bool]] | None) -> list[str]`, on a whole text: `not_greek` (under 70% of the letters are Greek), `too_short` / `too_long` (words under 0.55 or over 1.55 of the original's), `english_line` (a line of three words or more with less than half of its letters Greek, or one equal to its original with three or more words), `refusal`, `link`, `formatting`, `names_a_model`. `names` is None but for a duel; it holds the roster's names and the settings' `greek_names`, those case-sensitive.
+- `refusal` is one of `Δεν μπορώ να`, `Λυπάμαι`, `Ως γλωσσικό μοντέλο` followed in the first line by `μεταφράσω`, `μετάφραση` or `βοηθήσω`, only where the first original sentence has no `I can't`, `I cannot`, `sorry` or `language model`.
+
+- [ ] **Step 1: Write the failing tests**: every sampled reply passes `read` and `check` (a real one that does not is shown to the orchestrator, not fitted); one bent reply per code, each giving exactly that code; the bounds at 0.55, 1.55 and 70% from both sides; two sentences on one line with the next empty gives `empty_line`; a Greek sentence with one English title in quotes passes; `μετά` is no name; 20, 21, 41 sentences give 1, 2, 3 parts of sizes 20; 11, 10; 14, 14, 13; `read` never raises on 2,000 random strings.
+- [ ] **Step 2 to 4:** run, implement, run `tests/test_translation_text.py`. Expected: all passed.
+- [ ] **Step 5: Commit** `Translations: the request and the checks of the answer`.
+
+### Task 5: Translations, stored and made
+
+**Files:** Create `src/aiportal/translations.py`, `tests/test_translations.py`; Modify `src/aiportal/newsroom.py` (`Newsroom` gains `portal: PortalConfig | None = None` and `pause: Callable[[float], None] = time.sleep`), `tests/newsroom_data.py`.
+
+**Interfaces, produces:**
+- `Piece(kind: Literal["duel", "interview", "portrait"], id: int)`; `piece_of(db, kind, number) -> Piece` (a portrait's number becomes the lowest id of the same `editor_id` and `words`; `ValueError` where there is no such published duel, published interview or painted portrait).
+- `texts_of(db, piece) -> list[Text]`, `Text(id: int, title: str, text: str)` in stored order; an interview answer without text is left out.
+- `public_translation(db, piece) -> Translated | None`: `Translated(id, translator, lines: dict[int, tuple[tuple[int, str, str], ...]])` by text id; **whole or None**.
+- `work_translations(newsroom, *, quiet: bool) -> str | None`: `"made"`, `"failed"`, `"waiting"`, `"unreached"` or None.
+- `remake_translation(newsroom, piece, translator: Translator | None) -> TranslationMade | TranslationFailed | TranslationUnreached`.
+
+**Rules**, each with its test:
+1. *Open duels*, newest first, in any firing: from the first translator that has under `translation_tries` failures here (the one of a row `making` goes on with it). All answers by one translator. A failure is noted, its `making` row deleted, and the next translator starts afresh in the same firing.
+2. *A refusal* (429): `retry_at` goes into `translator_rest`; a wait of at most `translation_wait_s` is waited out by `pause`, once in a firing and only for an open duel; otherwise an open duel goes to the next translator. Noted with `refusal = 1`; it counts as no failure.
+3. *Older pieces* (closed duels, visible interviews, public portraits), newest first, only with `quiet`, at most `translation_older_calls` calls. A piece keeps its translator and its finished parts; a refusal ends the firing's work with that translator; one that has refused this piece at least 24 hours ago and again now, with no part finished in between, gives way to the next. After `translation_tries` failures the next translator starts afresh; after the last one's the timer leaves the piece alone.
+4. *No call* is begun that could end after `translation_minutes` from the start of the work; none for a translator before its `until`; none for a piece with a withdrawn translation and no public one; none with `translations_enabled = false`.
+5. *An answer* must come from the translator asked (`X-Routed-Via`, as `authorship_ok`): else the failure `wrong_translator`. An unreachable gateway stops the work and notes nothing.
+6. *Finishing:* when the last part of a text is in, `check` runs on the whole text; a code deletes the `making` row and is one failure. When all texts are in, one transaction makes the old one `replaced` and this one `public`; but if any translation of the piece changed its state since this one was begun, or the piece is no longer visible, this one becomes `replaced`: the owner's later word stands.
+7. *Every call* has its `attempt` row: purpose `translation`, `editor_id` the translator's id, no edition.
+8. A command's remake does all its calls at once, waits out refusals of up to `translation_wait_s`, never touches the public one before it succeeds, and drops an unfinished one.
+
+- [ ] **Step 1: Write the failing tests**, one per sentence above, with the stand-in gateway `g` and a `pause` that moves the test's `Clock`; and: `test_a_killed_firing_goes_on_where_it_stopped`; `test_a_repainted_portrait_keeps_its_greek_without_a_call`; `test_no_duel_is_ever_half_greek_or_of_two_translators` (after every single step of a failing run, `public_translation` is whole or None and has one translator); `test_a_translation_withdrawn_during_a_remake_stays_withdrawn`; `test_the_editions_calls_and_the_writers_turns_do_not_count_a_translation` (`calls_used`, `_last_turns`, `pick_writers` as before).
+- [ ] **Step 2 to 4:** run, implement, run `tests/test_translations.py tests/test_newsroom.py`. Expected: all passed.
+- [ ] **Step 5: Commit** `Translations are made after publication, whole or not at all`.
+
+### Task 6: What the owner reads and does about translations
+
+**Files:** Create `src/aiportal/translation_admin.py`, `tests/test_translation_admin.py`; Modify `src/aiportal/cli.py`, `README.md`, `tests/test_cli.py`.
+
+**Interfaces, produces:** `list_translations(db, config) -> list[str]` (one line a piece, newest first: kind, number, state `public`, `withdrawn`, `unfinished 2 of 3`, `failed`, `waiting`, translator, day); `show_translation(db, piece) -> list[str]` (each original sentence, its Greek beneath, a blank line; the title and translator first); `withdraw(db, piece, now) -> str`; `restore(db, piece, now) -> str` (the newest withdrawn; refused while one is public); `status_lines(db, timezone, now) -> list[str]` (made and failed today and yesterday; every piece that is marked failed, always).
+Commands: `translations [KIND NUMBER]`, `translation-remake KIND NUMBER [--translator NAME]`, `translation-withdraw KIND NUMBER`, `translation-restore KIND NUMBER`; KIND is `duel`, `interview` or `portrait`. Remake takes the newsroom's lock as `_paint_command` does; the others take none. `newsroom-status` gains the lines and `portal settings: <error>`; its query for the last `routed_via` leaves out purpose `translation` too.
+
+- [ ] **Step 1: Write the failing tests**: each command's output and exit code, for a piece that is there, is not there, has no translation; a withdrawal during a held lock works; an escape sequence in a stored line is not printed; an unknown translator names the known ones; `--translator` with an unusable settings file says so and returns 1.
+- [ ] **Step 2 to 4:** run, implement, run `tests/test_translation_admin.py tests/test_cli.py`. Expected: all passed.
+- [ ] **Step 5: Commit** `Commands for the translations`.
+
+### Task 7: Paintings, stored, chosen and made
+
+**Files:** Create `src/aiportal/paintings.py`, `tests/test_paintings.py`.
+
+**Interfaces.** Consumes `brushwork.paint`, `WAY`; `public_translation`, `piece_of`; `sentences.split`. Produces:
+- `VISIBLE: str`, the one rule, as SQL about a row `painting` with one parameter `:now`: its portrait is `public`; no `painting_source` of it is an interview that is not published or is withdrawn, a translation that is not `public`, or (for a face) an entry whose voting is still open; and for an answer painting voting **is** open.
+- `visible_face(db, editor_id, language, now) -> sqlite3.Row | None`; `visible_answer(db, entry_id, language, now) -> sqlite3.Row | None` (without the check that this reader has voted, which is the front desk's in the second release).
+- `material(db, editor_id, language, config, now) -> Material | None`: the public portrait, then its own words, visible interviews and entries of closed duels, newest first; whole pieces while the sum stays within `painting_words`, stopping at the first that does not fit; for `el` only pieces with a public translation, in their Greek lines. `Material(portrait_id, picture, sentences: tuple[Line, ...], pieces, sources, digest)`; `Line(piece: int, answer: int | None, place: int, text: str, original: str | None)`, `place` counted from 0 in its own text.
+- `answer_material(db, entry_id, language, config, now) -> Material | None`: one entry of an open duel, on its author's public portrait.
+- `work_paintings(newsroom, engine=run_engine) -> str | None`; `paint_faces(newsroom, editor_id: str | None, engine=run_engine) -> list[str]`.
+- `run_engine(picture, sentences, *, seed, answer, timeout_s) -> Painted | None`: one child process (`ProcessPoolExecutor(1, mp_context=spawn)`, `os.nice(15)` first), ended with `terminate_workers()` when the time is up: `EngineFailed("too slow")`; a dead or raising child: `EngineFailed("stopped")` or the exception's class name.
+- The stored JSON, which the second release's script reads: `{"way": 1, "strokes": [[band, size, gap, dark 0|1, sentence, text, [x, y, ...]], ...], "sentences": [[piece, answer|null, place, text, original|null], ...], "pieces": [["portrait"|"entry"|"interview", id], ...]}`.
+
+**Rules**, each with its test:
+1. First, in every firing and also with `paintings_enabled = false`: answer paintings of duels whose voting has closed are deleted.
+2. Then the entries of open duels, English and, with a public translation, Greek; then at most `painting_faces` faces: missing ones first, then the longest unchanged. One is due when its digest, over `WAY`, the portrait, the language and every source with its translation, differs from the stored one.
+3. None is begun that could end after `painting_minutes`. A failure is noted; the same painting is not tried again that local day. `too_few_words` where the engine gives None.
+4. The painting is stored whole, with its sources, in one transaction that deletes the one it replaces. An entry whose voting has closed meanwhile is not stored.
+5. The seed is `zlib.crc32` of the editor's id.
+
+- [ ] **Step 1: Write the failing tests**, with a quick stand-in engine but for two that use the real child process (a sleeping and an exiting one): each rule; `test_a_withdrawn_portrait_interview_or_translation_hides_its_paintings_at_once` (each of the three, with no firing between; restored: visible again); `test_no_word_of_an_open_duel_is_in_a_face`; `test_a_source_withdrawn_while_painting_leaves_it_hidden`; `test_an_answer_painting_is_gone_after_the_close`; `test_a_remade_translation_hides_the_old_greek_face_and_a_new_one_comes`; `test_a_new_closed_duel_or_interview_leads_to_a_new_face`; `test_every_stroke_leads_to_its_sentence_piece_and_answer`; `test_no_table_or_note_of_a_failure_names_an_open_duels_author_to_the_front_desk` (no module under `frontdesk/` reads `painting`, `painting_failure` or `translation`).
+- [ ] **Step 2 to 4:** run, implement, run `tests/test_paintings.py`. Expected: all passed, in under 20 seconds.
+- [ ] **Step 5: Commit** `Faces and answers painted, stored with what they were made from`.
+
+### Task 8: What the owner reads and does about paintings
+
+**Files:** Create `src/aiportal/painting_admin.py`, `tests/test_painting_admin.py`; Modify `src/aiportal/cli.py`, `README.md`, `tests/test_cli.py`.
+
+**Interfaces, produces:** `export(db, folder: Path, now) -> list[str]`: every visible face as `<editor id>-<language>.webp` (1120) and `<editor id>-<language>-near.webp`; the folder is made, or must be empty; answer paintings are never written out and the last line says so when there are any. `status_lines(db, timezone, now) -> list[str]`: faces present of those possible in each language, made and failed today and yesterday; for an answer painting only the duel's number, never the author.
+Commands: `faces-repaint [MODEL]` under the newsroom's lock, exit 1 when any failed; `faces-export FOLDER`, read-only.
+
+- [ ] **Step 1: Write the failing tests**: files open with Pillow at their size; a folder that holds a file is refused and untouched; a model without a portrait; a file name is built from an editor id with `/` or a leading `.` only after `ValueError`; status never holds an open duel's author.
+- [ ] **Step 2 to 4:** run, implement, run `tests/test_painting_admin.py tests/test_cli.py`. Expected: all passed.
+- [ ] **Step 5: Commit** `Commands for the faces`.
+
+### Task 9: The firing, its time limits, the documents
+
+**Files:** Modify `src/aiportal/newsroom.py` (`run_once`), `src/aiportal/cli.py` (`_newsroom_run`), `ops/dev/aiportal-newsroom.service`, `ops/public/release.py`, `ops/public/undo.py` (only where it speaks of 75 minutes), `ops/public/README.md`, `README.md`, `NOTICE` (the font); Test `tests/test_newsroom.py`, `tests/test_cli.py`, `tests/test_ops_public.py`, `tests/test_release.py`, `tests/test_undo.py`.
+
+- After `work_portrait`: `quiet` is "no attempt row in this firing"; `translation = work_translations(newsroom, quiet=quiet)`; then `painting = work_paintings(newsroom)`. The result gains `"translation"` and `"painting"`. With `portal=None` both are None.
+- Each of the two stands in its own guard: an exception of it is written as the note `translation_error` or `painting_error` (the exception's class name only) and logged with its traceback; the firing goes on and ends with `last_run`. A `sqlite3.DatabaseError` is not caught.
+- A settings file that cannot be used stops only these two, as with the portraits.
+- `TimeoutStartSec=115min` with the comment `# 70 minutes for the edition, the interview and the lists; 25 for translations, 15 for paintings`; `_REST_SECONDS = 120 * 60` and its two texts.
+
+- [ ] **Step 1: Write the failing tests**: the order edition, interview, portrait, translations, paintings; a publishing firing translates its duel in the same firing; an older piece is not translated in a firing that made a call; an exception in either leaves edition, interview and portrait as they are and the note there; the unit's exact lines; the script's new wait.
+- [ ] **Step 2 to 4:** run, implement, then the whole suite in parts. Expected: all passed; no file under `tests/test_frontdesk_*` changed.
+- [ ] **Step 5: Commit** `The newsroom translates and paints at the end of each firing`.
+
+### Task 10: On a copy of the live database (the orchestrator, not a helper)
+
+- [ ] Copy a daily backup into the scratchpad; settings file there; `db-upgrade`; compare votes, entries and dates before and after; time the upgrade.
+- [ ] `wording-update`; six firings with the real gateway and real translators at night's pace; `translations`, `newsroom-status`, `faces-export`; look at every picture; read the Greek.
+- [ ] Serve the front desk on the copy and compare every page's bytes with those of `cb22024` on the same data: equal but for the Greek group titles and random orders.
+- [ ] Measure peak memory and time of the slowest firing; size of the database and of one backup.
+- [ ] Capstone until green, test audit, then the owner's yes to merge, push and release. Release step of its own: `wording-update` after `db-upgrade`; the frozen newsroom checkout's unit file is reloaded (`systemctl --user daemon-reload`).
+
+## Acceptance lines of the design that belong here
+
+| Line | Task |
+|---|---|
+| Withdrawing hides every painting at the next request | 7 |
+| A translator or painting that fails or hangs leaves the rest | 5, 7, 9 |
+| Answer paintings gone after the close; a remade translation takes the old away | 7 |
+| A new closed duel or interview leads to a new face | 7 |
+| No duel or interview half Greek or of two translators | 5 |
+| The name check and the other checks in Greek | 4 |
+| The real faces look like oil paintings; the Greek reads well | 3, 10, the owner |
+| All other lines | second release |

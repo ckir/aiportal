@@ -243,7 +243,7 @@ the stroke data, with each sentence's piece, answer and place in it. The demo's 
 - Tables, names of settings and files, the exact shape of the stroke data, the text catalogue's form (one set of templates; a test fails if a wording exists in only one language).
 - How the glass and the flight are drawn, within the limits above. The demo's lessons: letters drawn one by one are too slow in flight; the glass must not cover the face at the start;
   line breaks inside a paragraph must not stop a sentence from being found; Greek questions end in ";".
-- Moving the database from version 5 to 6, by `db-upgrade` only.
+- Moving the database from version 6 to 7, by `db-upgrade` only (6 went to the privacy release).
 
 ## Stand-downs
 
