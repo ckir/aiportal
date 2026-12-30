@@ -288,6 +288,9 @@ def _newsroom_run() -> int:
     portraits, portraits_error = _load_portraits(settings)
     if portraits_error is not None:
         print(portraits_error, file=sys.stderr)
+    portal, portal_error = _load_portal(settings, roster)
+    if portal_error is not None:
+        print(portal_error, file=sys.stderr)
     try:
         with _newsroom_lock(settings.data_dir) as locked:
             if not locked:
@@ -295,7 +298,15 @@ def _newsroom_run() -> int:
                 return 0
             with closing(open_db(settings.db_file)) as db, make_client(settings) as client:
                 newsroom = Newsroom(
-                    db, client, roster, prompts, config, clock=_now, interview=interview, portraits=portraits
+                    db,
+                    client,
+                    roster,
+                    prompts,
+                    config,
+                    clock=_now,
+                    interview=interview,
+                    portraits=portraits,
+                    portal=portal,
                 )
                 result = run_once(newsroom)
     except OSError as error:

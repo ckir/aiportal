@@ -34,8 +34,8 @@ _VERSIONS = ('import pathlib, sqlite3, sys; [print(sqlite3.connect(pathlib.Path(
              '.execute("PRAGMA user_version").fetchone()[0]) for path in sys.argv[1:]]')
 # A command that hangs would leave the site stopped and nothing said.
 _RUN_SECONDS = 10 * 60
-# the newsroom's longest firing is 70 minutes
-_REST_SECONDS = 75 * 60
+# the newsroom's longest firing is 115 minutes
+_REST_SECONDS = 120 * 60
 # The rules for the operator's file, as in src/aiportal/frontdesk/operator.py, which this script cannot import;
 # test_the_script_and_the_program_refuse_the_same_files holds the two together.
 _OPERATOR_KEYS = ("name", "name_el", "address", "address_el", "email", "host", "host_el")
@@ -173,7 +173,7 @@ def wait_until_at_rest(unit: str, run, sleep) -> None:
         if state in ("inactive", "failed"):
             return
         if waited >= _REST_SECONDS:
-            raise StepFailed(f"{unit} is still {state} after 75 minutes")
+            raise StepFailed(f"{unit} is still {state} after 120 minutes")
         sleep(5)
         waited += 5
 

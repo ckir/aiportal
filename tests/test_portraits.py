@@ -684,7 +684,7 @@ def test_a_firing_that_called_a_model_makes_no_portrait(newsroom, g, caller):
     assert result["matchup"] == ("published" if caller == "edition" else None)
     assert result["calls"] >= 1
     assert result["portrait"] is None
-    assert list(result)[-1] == "portrait"
+    assert list(result)[-1] == "painting"
     assert portraits(newsroom) == []
     assert painter(newsroom).id not in asked(g)
 
@@ -699,7 +699,8 @@ def test_an_interview_that_only_waits_does_not_hold_portraits_up(newsroom, g):
     result = run_once(newsroom)
 
     assert result == {
-        "edition": None, "matchup": None, "calls": 2, "note": None, "interview": "open", "portrait": "made"
+        "edition": None, "matchup": None, "calls": 2, "note": None, "interview": "open", "portrait": "made",
+        "translation": None, "painting": None,
     }
 
 

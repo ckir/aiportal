@@ -1,5 +1,7 @@
 import json
+import logging
 import re
+import sqlite3
 from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -35,7 +37,9 @@ from newsroom_data import (
     started,
     suggests,
 )
+from test_translations import add_duel, translates
 
+from aiportal import interview, paintings, portraits, translations
 from aiportal import newsroom as newsroom_module
 from aiportal.db import from_db, open_db, to_db, transaction
 from aiportal.gateway import GatewayUnreachable
@@ -55,6 +59,7 @@ from aiportal.newsroom import (
     unused_prompts,
 )
 from aiportal.newsroom_config import Prompt, load_newsroom_config, load_prompts
+from aiportal.portal_config import load_portal_config
 from aiportal.roster import Roster
 from aiportal.settings import load_settings
 
@@ -858,7 +863,7 @@ def test_full_edition_in_one_firing(newsroom, g):
     suggests(g, CHIEF, "One?")
     result = run_once(newsroom)
     edition = one(newsroom, "SELECT * FROM edition")
-    assert result == {"edition": edition["id"], "matchup": "published", "calls": 5, "note": None, "interview": None, "portrait": None}
+    assert result == {"edition": edition["id"], "matchup": "published", "calls": 5, "note": None, "interview": None, "portrait": None, "translation": None, "painting": None}
     row = matchup(newsroom)
     assert row["state"] == "published"
     assert from_db(row["voting_closes_at"]) == from_db(row["published_at"]) + timedelta(hours=24)
@@ -1002,7 +1007,7 @@ def test_every_firing_leaves_a_last_run_note(newsroom, g):
         return from_db(one(newsroom, "SELECT at FROM note WHERE kind = 'last_run'")["at"])
 
     newsroom.clock.now = datetime(2026, 12, 25, 1, 0, tzinfo=UTC)
-    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None, "portrait": None}
+    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None, "portrait": None, "translation": None, "painting": None}
     assert last_run() == newsroom.clock.now
     newsroom.clock.now += timedelta(minutes=15)
     run_once(newsroom)
@@ -1063,14 +1068,14 @@ def test_one_edition_a_day(newsroom, g):
     assert run_once(newsroom)["matchup"] == "published"
     sent = len(g.requests)
     newsroom.clock.now += timedelta(minutes=15)
-    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None, "portrait": None}
+    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None, "portrait": None, "translation": None, "painting": None}
     assert len(g.requests) == sent
 
 
 def test_nothing_starts_before_the_hour(newsroom, g):
     ready(newsroom, g, *WRITERS[:2])
     newsroom.clock.now = datetime(2026, 12, 25, 3, 59, tzinfo=UTC)
-    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None, "portrait": None}
+    assert run_once(newsroom) == {"edition": None, "matchup": None, "calls": 0, "note": None, "interview": None, "portrait": None, "translation": None, "painting": None}
     assert g.requests == []
 
 
@@ -1365,3 +1370,207 @@ def test_closed_gateway_stops_the_loop_without_spending_the_cap(newsroom, g):
         newsroom.clock.now += timedelta(minutes=1)
         assert run_once(newsroom)["calls"] == 0
     assert calls_used(newsroom) == 1
+
+
+# Translations and paintings, at the end of a firing
+
+
+def with_portal(newsroom, **changes):
+    """The newsroom with the frozen portal settings: both switches off unless `changes` says so."""
+    settings = load_settings(FROZEN_ENV)
+    portal = replace(load_portal_config(settings.portal_file, newsroom.roster), **changes)
+    return replace(newsroom, portal=portal)
+
+
+def stand_in(monkeypatch, module, name, result=None, seen=None, fails=None):
+    """In place of a part of the firing: it notes that it ran, then raises `fails` or gives `result`."""
+
+    def work(newsroom, **keywords):
+        if seen is not None:
+            seen.append((name, keywords) if keywords else name)
+        if fails is not None:
+            raise fails
+        return result
+
+    monkeypatch.setattr(module, name, work)
+
+
+def last_run(newsroom):
+    return "last_run" in note_kinds(newsroom)
+
+
+def test_the_firing_does_edition_interview_portrait_translations_and_paintings_in_this_order(
+    newsroom, g, monkeypatch
+):
+    newsroom = replace(with_portal(newsroom), interview=object())
+    ready(newsroom, g, *WRITERS[:2])
+    seen = []
+
+    def work_interview(newsroom):
+        # The edition is done by now.
+        seen.append(("work_interview", one(newsroom, "SELECT state FROM matchup")["state"]))
+
+    monkeypatch.setattr(interview, "work_interview", work_interview)
+    stand_in(monkeypatch, portraits, "work_portrait", seen=seen)
+    stand_in(monkeypatch, translations, "work_translations", "waiting", seen)
+    stand_in(monkeypatch, paintings, "work_paintings", "made", seen)
+    result = run_once(newsroom)
+    assert seen == [("work_interview", "published"), ("work_translations", {"quiet": False}), "work_paintings"]
+    assert (result["translation"], result["painting"]) == ("waiting", "made")
+    assert list(result)[-3:] == ["portrait", "translation", "painting"]
+
+
+def test_a_quiet_firing_runs_the_portrait_before_the_translations(newsroom, monkeypatch):
+    newsroom = with_portal(newsroom)
+    newsroom.clock.now = START.replace(hour=1)  # before today's hour: no edition
+    seen = []
+    stand_in(monkeypatch, portraits, "work_portrait", seen=seen)
+    stand_in(monkeypatch, translations, "work_translations", seen=seen)
+    stand_in(monkeypatch, paintings, "work_paintings", seen=seen)
+    run_once(newsroom)
+    assert seen == ["work_portrait", ("work_translations", {"quiet": True}), "work_paintings"]
+
+
+def test_a_call_of_the_portrait_alone_makes_the_firing_not_quiet(newsroom, monkeypatch):
+    newsroom = with_portal(newsroom)
+    newsroom.clock.now = START.replace(hour=1)
+    seen = []
+
+    def work_portrait(newsroom):
+        newsroom.db.execute(
+            "INSERT INTO attempt (editor_id, purpose, started_at, outcome) VALUES (?, 'portrait', ?, 'answered')",
+            (WRITERS[0], to_db(newsroom.clock())),
+        )
+        return "made"
+
+    monkeypatch.setattr(portraits, "work_portrait", work_portrait)
+    stand_in(monkeypatch, translations, "work_translations", seen=seen)
+    stand_in(monkeypatch, paintings, "work_paintings", seen=seen)
+    assert run_once(newsroom)["calls"] == 1
+    assert seen[0] == ("work_translations", {"quiet": False})
+
+
+def test_a_publishing_firing_translates_its_duel_and_counts_the_calls(newsroom, g):
+    newsroom = with_portal(newsroom, translations_enabled=True)
+    ready(newsroom, g, *WRITERS[:2])
+    translates(g)
+    result = run_once(newsroom)
+    assert (result["matchup"], result["translation"], result["painting"]) == ("published", "made", None)
+    assert result["calls"] == 4  # two writers, and one call for each of their two answers
+    assert one(newsroom, "SELECT state FROM translation")["state"] == "public"
+
+
+def test_an_older_piece_waits_for_a_firing_that_has_made_no_call(newsroom, g):
+    newsroom = with_portal(newsroom, translations_enabled=True)
+    translates(g)
+    old = add_duel(newsroom, hours=-1, age=60 * 48)
+    on_duty(g, *WRITERS[:2])
+    answers(g, WRITERS[0])
+    fails(g, WRITERS[1])
+    first = run_once(newsroom)
+    assert (first["matchup"], first["calls"], first["translation"]) == ("open", 2, None)
+    assert rows(newsroom, "SELECT * FROM translation") == []
+    newsroom.clock.now += timedelta(minutes=15)
+    on_duty(g, *WRITERS[:2])
+    second = run_once(newsroom)
+    assert (second["calls"], second["translation"]) == (2, "made")
+    assert one(newsroom, "SELECT piece_id FROM translation")["piece_id"] == old.id
+
+
+def test_without_a_portal_neither_runs(newsroom, monkeypatch):
+    newsroom.clock.now = START.replace(hour=1)
+    seen = []
+    stand_in(monkeypatch, translations, "work_translations", "made", seen)
+    stand_in(monkeypatch, paintings, "work_paintings", "made", seen)
+    result = run_once(newsroom)
+    assert (result["translation"], result["painting"], seen) == (None, None, [])
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "key"),
+    [(translations, "work_translations", "translation"), (paintings, "work_paintings", "painting")],
+)
+def test_a_fault_of_one_is_noted_and_the_firing_goes_on(newsroom, g, monkeypatch, module, name, key):
+    newsroom = replace(with_portal(newsroom), interview=object())
+    ready(newsroom, g, *WRITERS[:2])
+    stand_in(monkeypatch, interview, "work_interview", "published")
+    seen = []
+    stand_in(monkeypatch, translations, "work_translations", "made", seen)
+    stand_in(monkeypatch, paintings, "work_paintings", "made", seen)
+
+    def broken(newsroom, **keywords):
+        with transaction(newsroom.db):
+            _write_note(newsroom, "half_done", "rolled back")
+            raise KeyError("a secret of the message")
+
+    monkeypatch.setattr(module, name, broken)
+    result = run_once(newsroom)
+    assert not newsroom.db.in_transaction
+    assert (result["matchup"], result["interview"], result["portrait"], result["calls"]) == (
+        "published", "published", None, 2
+    )
+    other = {"translation": "painting", "painting": "translation"}[key]
+    assert (result[key], result[other]) == (None, "made")
+    assert result["note"] == f"{key}_error"  # the edition wrote none
+    note = one(newsroom, "SELECT detail FROM note WHERE kind = ?", f"{key}_error")
+    assert json.loads(note["detail"])["text"] == "KeyError"
+    assert "half_done" not in [row["kind"] for row in rows(newsroom, "SELECT kind FROM note")]
+    assert last_run(newsroom)
+    assert len(rows(newsroom, "SELECT * FROM entry")) == 2
+
+
+@pytest.mark.parametrize(
+    ("module", "name"), [(translations, "work_translations"), (paintings, "work_paintings")]
+)
+def test_a_database_error_is_not_caught(newsroom, monkeypatch, module, name):
+    newsroom = with_portal(newsroom)
+    newsroom.clock.now = START.replace(hour=1)
+    stand_in(monkeypatch, module, name, fails=sqlite3.OperationalError("database is locked"))
+    with pytest.raises(sqlite3.OperationalError):
+        run_once(newsroom)
+    assert not last_run(newsroom)
+    assert note_kinds(newsroom) == []
+
+
+def chained(editor_id):
+    """An error that names an editor in its own message and in that of its cause."""
+    try:
+        try:
+            raise ValueError(f"cause: {editor_id}")
+        except ValueError as cause:
+            raise RuntimeError(f"message: {editor_id}") from cause
+    except RuntimeError as error:
+        return error
+
+
+def test_nothing_of_a_painting_errors_message_is_logged_or_noted(newsroom, monkeypatch, caplog):
+    newsroom = with_portal(newsroom)
+    newsroom.clock.now = START.replace(hour=1)
+
+    def work_paintings(newsroom):
+        editor_id = WRITERS[0]
+        raise chained(editor_id)
+
+    monkeypatch.setattr(paintings, "work_paintings", work_paintings)
+    with caplog.at_level(logging.DEBUG):
+        assert run_once(newsroom)["painting"] is None
+    [record] = [record for record in caplog.records if record.name == "aiportal.newsroom"]
+    assert (record.levelno, record.exc_info, record.exc_text, record.stack_info) == (logging.ERROR, None, None, None)
+    said = record.getMessage()
+    assert "RuntimeError" in said
+    assert "test_newsroom.py" in said and "work_paintings" in said and re.search(r":\d+ ", said)
+    assert "raise chained" not in said  # no line of the source
+    for text in (caplog.text, *(str(record.__dict__) for record in caplog.records)):
+        assert WRITERS[0] not in text
+    assert all(WRITERS[0] not in row["detail"] for row in rows(newsroom, "SELECT detail FROM note"))
+
+
+def test_a_translation_error_is_logged_with_its_traceback(newsroom, monkeypatch, caplog):
+    newsroom = with_portal(newsroom)
+    newsroom.clock.now = START.replace(hour=1)
+    error = chained("x")
+    stand_in(monkeypatch, translations, "work_translations", fails=error)
+    run_once(newsroom)
+    [record] = [record for record in caplog.records if record.name == "aiportal.newsroom"]
+    assert record.exc_info[1] is error
+    assert "cause: x" in caplog.text

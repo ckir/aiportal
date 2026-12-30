@@ -730,14 +730,14 @@ def test_waiting_goes_on_until_the_unit_is_at_rest(rest):
     assert slept == [5, 5]
 
 
-def test_a_unit_that_never_rests_is_given_up_after_75_minutes():
+def test_a_unit_that_never_rests_is_given_up_after_120_minutes():
     slept = []
 
-    with pytest.raises(release.StepFailed, match="x.service"):
+    with pytest.raises(release.StepFailed, match="x.service is still activating after 120 minutes"):
         release.wait_until_at_rest("x.service", lambda arguments: "activating", slept.append)
 
     assert set(slept) == {5}
-    assert sum(slept) == 75 * 60
+    assert sum(slept) == 120 * 60
 
 
 def _python(code: str, *more: str) -> list[str]:

@@ -4,9 +4,11 @@ No gateway call is made inside a transaction: each call sits between two short o
 """
 
 import json
+import logging
 import secrets
 import sqlite3
 import time
+import traceback
 from collections.abc import Callable, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -33,6 +35,7 @@ _LIVE_STATES = ("pending", "waiting", "delivered")
 # The kinds of the notes the current firing has written; None outside `run_once`. The table
 # cannot tell: writing a kind a second time on a day changes no more than the row's `at`.
 _firing_notes: ContextVar[list[str] | None] = ContextVar("_firing_notes", default=None)
+_LOGGER = logging.getLogger(__name__)
 
 
 class GatewayClosed(Exception):
@@ -559,11 +562,39 @@ def _may_start(newsroom: Newsroom) -> bool:
     return in_the_way is None
 
 
+def _log_translation_error(error: Exception) -> None:
+    _LOGGER.error("the translations failed", exc_info=error)
+
+
+def _log_painting_error(error: Exception) -> None:
+    """The class and the places only: a message, or a line of the source, could tell who wrote an open duel's answer."""
+    places = "; ".join(
+        f"{frame.filename}:{frame.lineno} {frame.name}" for frame in traceback.extract_tb(error.__traceback__)
+    )
+    _LOGGER.error("the paintings failed: %s at %s", type(error).__name__, places)
+
+
+def _guarded(
+    newsroom: Newsroom, kind: str, work: Callable[[], str | None], log: Callable[[Exception], None]
+) -> str | None:
+    """A part of the firing whose fault is noted and logged, and ends that part only; its outcome, or None."""
+    try:
+        return work()
+    except sqlite3.DatabaseError:
+        raise
+    except Exception as error:  # noqa: BLE001 - the firing goes on
+        log(error)
+        _write_note(newsroom, kind, type(error).__name__)
+        return None
+
+
 def run_once(newsroom: Newsroom) -> dict:
     """One firing: close, continue, publish and start what can be done without waiting."""
     # Here, not at the top: those modules import this one.
     from aiportal.interview import work_interview
+    from aiportal.paintings import work_paintings
     from aiportal.portraits import work_portrait
+    from aiportal.translations import work_translations
 
     notes: list[str] = []
     token = _firing_notes.set(notes)
@@ -585,6 +616,17 @@ def run_once(newsroom: Newsroom) -> dict:
         # Portraits come last, and only in a firing that has called no model.
         called = newsroom.db.execute("SELECT 1 FROM attempt WHERE id > ?", (before,)).fetchone() is not None
         portrait = None if called else work_portrait(newsroom)
+        translation = painting = None
+        if newsroom.portal is not None:
+            # Asked again: the portrait may have called a model.
+            quiet = newsroom.db.execute("SELECT 1 FROM attempt WHERE id > ?", (before,)).fetchone() is None
+            translation = _guarded(
+                newsroom,
+                "translation_error",
+                lambda: work_translations(newsroom, quiet=quiet),
+                _log_translation_error,
+            )
+            painting = _guarded(newsroom, "painting_error", lambda: work_paintings(newsroom), _log_painting_error)
         # Every call has its attempt row; one that did not reach the gateway is not counted.
         calls = newsroom.db.execute(
             "SELECT count(*) FROM attempt WHERE id > ? AND outcome != 'unreachable'", (before,)
@@ -597,6 +639,8 @@ def run_once(newsroom: Newsroom) -> dict:
             "note": edition_note or (notes[-1] if notes else None),
             "interview": interview_state,
             "portrait": portrait,
+            "translation": translation,
+            "painting": painting,
         }
         # Last, and not in the `finally`: a killed run leaves no such note.
         _write_note(newsroom, "last_run", "a firing finished")

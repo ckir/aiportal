@@ -348,7 +348,7 @@ def test_newsroom_run_prints_one_line_and_exits_zero(newsroom_cli, roster, capsy
     assert cli.main(["newsroom-run"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none\n"
+    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none translation=none painting=none\n"
     assert captured.err == ""
 
 
@@ -1229,7 +1229,7 @@ def test_newsroom_run_prints_the_interview_state(newsroom_cli, interviews_on, ro
     assert cli.main(["newsroom-run"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == "edition=1 matchup=published calls=6 note=none interview=open portrait=none\n"
+    assert captured.out == "edition=1 matchup=published calls=6 note=none interview=open portrait=none translation=none painting=none\n"
     assert captured.err == ""
 
 
@@ -1355,7 +1355,7 @@ def test_a_bad_interview_file_does_not_stop_the_matchup(newsroom_cli, bad_interv
     assert cli.main(["newsroom-run"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none\n"
+    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none translation=none painting=none\n"
     assert str(bad_interview_file) in captured.err
     assert len(captured.err.splitlines()) == 1
     assert "Traceback" not in captured.err
@@ -1378,7 +1378,7 @@ def test_a_bad_portraits_file_does_not_stop_the_matchup(newsroom_cli, bad_portra
     assert cli.main(["newsroom-run"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none\n"
+    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none translation=none painting=none\n"
     assert str(bad_portraits_file) in captured.err
     assert len(captured.err.splitlines()) == 1
     assert "Traceback" not in captured.err
@@ -1617,13 +1617,13 @@ def test_portrait_remake_and_repaint_make_a_public_portrait(portraits_cli, portr
 def test_newsroom_run_makes_a_portrait_when_nothing_else_is_due(portraits_cli, portrait_db, roster, capsys):
     full_edition(portraits_cli, roster)
     assert cli.main(["newsroom-run"]) == 0
-    assert capsys.readouterr().out.endswith(" portrait=none\n")  # the edition comes first
+    assert capsys.readouterr().out.endswith(" portrait=none translation=none painting=none\n")  # the edition comes first
     for id in (CHIEF, *WRITERS):
         answers(portraits_cli, roster, id, WORDS)
 
     assert cli.main(["newsroom-run"]) == 0
 
-    assert capsys.readouterr().out.endswith(" portrait=made\n")
+    assert capsys.readouterr().out.endswith(" portrait=made translation=none painting=none\n")
     assert portrait_states(portrait_db) == [(1, "public")]
     assert portrait_db.execute("SELECT made_by FROM portrait").fetchone()[0] == "timer"
 
@@ -2214,3 +2214,38 @@ def test_newsroom_status_says_how_the_paintings_stand_after_the_translations(
     failed = lines.index("a face (en) failed today: too slow")
     assert lines[failed + 1].startswith("portal settings: ")
     assert not [line for line in lines if line.startswith("faces (") or " painted " in line]
+
+
+def test_newsroom_run_gives_the_portals_settings_to_the_firing(newsroom_cli, roster, monkeypatch, tmp_path, capsys):
+    # Both switches are on in this file: the paintings' part is replaced, so that no engine runs.
+    monkeypatch.setenv("AIPORTAL_PORTAL_FILE", PORTAL_ON)
+    given = []
+    monkeypatch.setattr(paintings, "work_paintings", lambda newsroom: given.append(newsroom.portal) or "made")
+    full_edition(newsroom_cli, roster)
+    for id, upstream in (("translator-one", "Translator-One"), ("gemini-3.6-flash", "gemini-3.6-flash")):
+        newsroom_cli._behaviours[id] = translated(upstream)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out.endswith(" portrait=none translation=made painting=made\n")
+    assert captured.err == ""
+    assert [one.translations_enabled for one in given] == [True]
+
+
+def test_unusable_portal_settings_stop_only_the_translations_and_paintings(
+    newsroom_cli, roster, monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setenv("AIPORTAL_PORTAL_FILE", str(tmp_path / "no-portal.toml"))
+    given = []
+    monkeypatch.setattr(paintings, "work_paintings", lambda newsroom: given.append(newsroom))
+    full_edition(newsroom_cli, roster)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == (
+        "edition=1 matchup=published calls=5 note=none interview=none portrait=none translation=none painting=none\n"
+    )
+    assert "no-portal.toml" in captured.err
+    assert given == []

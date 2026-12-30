@@ -780,8 +780,8 @@ def test_the_firing_counts_the_interview_call(newsroom, g):
     on_duty(g, A)
     answers(g, A)
     result = fire(newsroom)
-    assert result == {"edition": None, "matchup": None, "calls": 1, "note": None, "interview": "open", "portrait": None}
-    assert list(result)[-1] == "portrait"
+    assert result == {"edition": None, "matchup": None, "calls": 1, "note": None, "interview": "open", "portrait": None, "translation": None, "painting": None}
+    assert list(result)[-1] == "painting"
 
 
 def test_interview_attempts_are_not_in_the_reliability_figures(newsroom, g):

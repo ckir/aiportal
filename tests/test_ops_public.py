@@ -379,7 +379,7 @@ def test_the_newsrooms_unit_holds_exactly_the_expected_lines():
         "[Service]",
         "Type=oneshot",
         "UMask=0007",
-        "TimeoutStartSec=70min",  # release.py and undo.py wait 75 minutes for a firing to end
+        "TimeoutStartSec=115min",  # release.py and undo.py wait 120 minutes for a firing to end
         "WorkingDirectory=%h/.local/share/aiportal-runtime/newsroom",
         "ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal newsroom-run",
     ]
@@ -424,3 +424,15 @@ def test_the_readme_deletes_the_replaced_database_and_its_companions():
     [line] = [line for line in _readme_commands() if line.startswith("rm ")]
     names = {f"/var/lib/aiportal/aiportal.db.replaced{end}" for end in ("", "-wal", "-shm", "-journal")}
     assert set(shlex.split(line)[2:]) == names
+
+
+def test_the_newsrooms_time_limit_says_what_it_holds():
+    lines = (_ROOT / "ops" / "dev" / "aiportal-newsroom.service").read_text(encoding="utf-8").splitlines()
+    at = lines.index("TimeoutStartSec=115min")
+    assert lines[at - 1] == "# 70 minutes for the edition, the interview and the lists; 25 for translations, 15 for paintings"
+    assert "# 16 calls" not in "\n".join(lines)
+
+
+def test_the_readme_says_when_to_begin_a_release():
+    text = " ".join((_PUBLIC / "README.md").read_text(encoding="utf-8").split())
+    assert "Begin a release while `aiportal-newsroom.service` is inactive" in text

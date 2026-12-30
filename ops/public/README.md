@@ -74,6 +74,10 @@ repository, in a shell that sets no `AIPORTAL_*` variable:
 python3 -I ops/public/release.py COMMIT
 ```
 
+Begin a release while `aiportal-newsroom.service` is inactive
+(`systemctl --user show aiportal-newsroom.service -p ActiveState --value` says so): a firing can now last
+nearly two hours, and a `sudo` password asked for once may have run out after the wait.
+
 It checks that both checkouts (the newsroom's and `/opt/aiportal`) are clean and agree on what
 `COMMIT` is, and that the front desk's account can read `/etc/aiportal/operator.toml` and would accept it. A
 message about that file names the key at fault, if it is one of the seven, and never what is written there. Then it stops the newsroom and backup timers, waits for their services to come to rest and

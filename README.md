@@ -159,6 +159,12 @@ switch for each, the limits of their calls and of their time, the translators, t
 asked first, and the Greek names that a translated answer of an open matchup may not hold.
 `AIPORTAL_PORTAL_FILE` names another file.
 
+At the end of each firing the newsroom translates and paints, as far as the switches say. Open
+duels are translated first; older pieces only a few calls at a time, and only in a firing that has
+called no model. Then it paints the answers of open duels and a few faces. No page shows a
+translation or a painting yet. Each of the two has its own limit of minutes, and a fault
+in one is noted and does not stop the rest of the firing.
+
 A translation command names a piece by its kind, `duel`, `interview` or `portrait`, and its
 number. A piece is in Greek whole or not at all. The newsroom never remakes a withdrawn translation;
 `translation-remake` and `translation-import` can, and the old one stays until the new one has
@@ -196,7 +202,7 @@ The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`
 machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
 would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes
 are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that
-`db-upgrade` has not yet moved to schema version 6.
+`db-upgrade` has not yet moved to schema version 7.
 
 The page `/privacy`, linked at the foot of every page, says in English and Greek what the site keeps and who runs it, and
 lets a counted reader stop being counted. Its text is a legal notice: change it only together with the code it describes.
@@ -270,5 +276,5 @@ names a setting the program does not know, or that gives a relative path, stops 
 how we treat each other, and [SECURITY.md](SECURITY.md) how to report a vulnerability.
 
 The source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): any
-noncommercial use is allowed, commercial use is not. Pass on the line in [NOTICE](NOTICE) with every
+noncommercial use is allowed, commercial use is not. Pass on the lines in [NOTICE](NOTICE) with every
 copy. Texts quoted from other sites, such as those in `docs/measurements/`, belong to their authors.

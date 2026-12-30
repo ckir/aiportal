@@ -7,7 +7,7 @@ Description=aiportal newsroom (one firing)
 Type=oneshot
 # the front desk's account writes the same database, through its group
 UMask=0007
-# 16 calls of at most 180 seconds is 48 minutes, plus one interview call of at most 240 seconds, plus the model lists
-TimeoutStartSec=70min
+# 70 minutes for the edition, the interview and the lists; 25 for translations, 15 for paintings
+TimeoutStartSec=115min
 WorkingDirectory=%h/.local/share/aiportal-runtime/newsroom
 ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal newsroom-run
