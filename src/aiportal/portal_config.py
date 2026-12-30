@@ -117,7 +117,7 @@ def _translators(tables: object, roster: Roster, refuse: _Refuse) -> tuple[Trans
         upstream_ids = table.get("upstream_ids")
         if not isinstance(upstream_ids, list) or not upstream_ids or not all(map(_is_name, upstream_ids)):
             raise refuse(f"the upstream_ids of {name}", "must be a non-empty list of ids, none blank")
-        if any(known.translate(_ASCII_LOWER) in writers for known in (id, *upstream_ids)):
+        if any(known.strip().translate(_ASCII_LOWER) in writers for known in (id, *upstream_ids)):
             raise refuse(f"the translator {name!r}", "is on the roster: a translator may not write for the site")
         translators.append(Translator(name, id, tuple(upstream_ids)))
     return tuple(translators)

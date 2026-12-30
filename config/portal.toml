@@ -19,7 +19,7 @@ painting_words = 6000
 
 # Names that a Greek answer of an open duel may not hold, in any case.
 greek_names = [
-    "Κλοντ", "Τζέμινι", "Τζέμινάι", "Τσατ Τζι Πι Τι", "Τσατζιπιτί", "Κουέν", "Νέμοτρον", "Ντιπσίκ", "Γκουγκλ",
+    "Κλοντ", "Τζέμινι", "Τζεμινάι", "Τσατ Τζι Πι Τι", "Τσατζιπιτί", "Κουέν", "Νέμοτρον", "Ντιπσίκ", "Γκουγκλ",
     "Ενβίντια", "Αλιμπάμπα", "Πούλσαϊντ", "Όπεν Έι Άι",
 ]
 # Those that are Greek words too, looked for only as written.

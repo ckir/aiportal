@@ -155,7 +155,7 @@ text_el = "Ποια ανθρώπινη τέχνη καταλαβαίνεις λ�
 [[groups]]
 id = "people"
 title = "On its relationship with people"
-title_el = "Για τη σχέση με τους ανθρώπους"
+title_el = "Για τη σχέση του με τους ανθρώπους"
 
 [[groups.questions]]
 id = "q25"

@@ -236,7 +236,9 @@ def test_the_shipped_file_holds_the_owners_questions():
     assert [getattr(config, key) for key in NUMBERS] == [2, 72, 8000, 240, 80, 600, 14, 60]
     assert config.interviews_enabled is True
     owners = _owners_questions(interview_file.parent.parent / "docs" / "Questions.txt")
-    assert [_plain(group.title_el) for group in config.groups] == [_plain(title) for title, _ in owners]
+    # The owner added "του" to the fifth title on 2026-12-30; the paper keeps its first wording.
+    titles = [title.replace("ΣΧΕΣΗ ΜΕ", "ΣΧΕΣΗ ΤΟΥ ΜΕ") for title, _ in owners]
+    assert [_plain(group.title_el) for group in config.groups] == [_plain(title) for title in titles]
     assert [[(q.id, q.text_el) for q in group.questions] for group in config.groups] == [items for _, items in owners]
     assert [len(items) for _, items in owners] == [6] * 6
 

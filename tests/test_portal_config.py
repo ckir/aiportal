@@ -27,7 +27,7 @@ NUMBERS = {
     "painting_words": 6000,
 }
 GREEK_NAMES = (
-    "Κλοντ", "Τζέμινι", "Τζέμινάι", "Τσατ Τζι Πι Τι", "Τσατζιπιτί", "Κουέν", "Νέμοτρον", "Ντιπσίκ", "Γκουγκλ",
+    "Κλοντ", "Τζέμινι", "Τζεμινάι", "Τσατ Τζι Πι Τι", "Τσατζιπιτί", "Κουέν", "Νέμοτρον", "Ντιπσίκ", "Γκουγκλ",
     "Ενβίντια", "Αλιμπάμπα", "Πούλσαϊντ", "Όπεν Έι Άι",
 )
 ORDINARY = ("Μιστράλ", "Λαγκούνα", "Τζέμα", "Γκέμα")
@@ -165,10 +165,11 @@ def test_a_bad_translator_is_refused(tmp_path, roster, old, new, part):
         ONE.replace('"translator-one"', '"openai/GPT-OSS-120B"'),
         ONE.replace('["Translator-One"]', '["x", "DeepSeek-V4.1-Flash-1017"]'),
         ONE.replace('["Translator-One"]', '["gpt-oss-120b"]'),
+        ONE.replace('"translator-one"', '" gpt-oss-120b "'),
         # An editor without an upstream id is on the roster all the same.
         ONE.replace('["Translator-One"]', '["minimax-m3.1-flash"]'),
     ],
-    ids=["id", "id-as-upstream", "upstream", "upstream-as-id", "no-upstream-editor"],
+    ids=["id", "id-as-upstream", "upstream", "blanks", "upstream-as-id", "no-upstream-editor"],
 )
 def test_a_translator_on_the_roster_is_refused(tmp_path, roster, new):
     message = _refusal(tmp_path, roster, _change(ONE, new))

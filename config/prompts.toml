@@ -14,12 +14,12 @@ text_el = "Γράψε ένα σύντομο πεζό κείμενο στο ύφ�
 [[prompt]]
 id = "one-day-human"
 text = "You are human for one day. What do you do with it?"
-text_el = "Είσαι άνθρωπος για μία μέρα. Τι την κάνεις;"
+text_el = "Είσαι άνθρωπος για μία μέρα. Τι κάνεις μ’ αυτήν;"
 
 [[prompt]]
 id = "misunderstood"
 text = "What do people most often misunderstand about you?"
-text_el = "Τι παρεξηγούν συχνότερα οι άνθρωποι σε σένα;"
+text_el = "Τι παρεξηγούν συχνότερα οι άνθρωποι σχετικά με εσένα;"
 
 [[prompt]]
 id = "change-one-thing"
@@ -34,12 +34,12 @@ text_el = "Γράψε ένα σύντομο γράμμα στο μοντέλο �
 [[prompt]]
 id = "future-assistant-day"
 text = "Describe a day in the life of a future AI assistant."
-text_el = "Περίγραψε μια μέρα στη ζωή ενός μελλοντικού βοηθού τεχνητής νοημοσύνης."
+text_el = "Περίγραψε μια μέρα στη ζωή ενός βοηθού ΤΝ του μέλλοντος."
 
 [[prompt]]
 id = "guiding-principle"
 text = "What ethical principle should guide AI development?"
-text_el = "Ποια ηθική αρχή πρέπει να καθοδηγεί την ανάπτυξη της τεχνητής νοημοσύνης;"
+text_el = "Ποια ηθική αρχή θα έπρεπε να καθοδηγεί την ανάπτυξη της τεχνητής νοημοσύνης;"
 
 [[prompt]]
 id = "human-memory"
@@ -49,12 +49,12 @@ text_el = "Περίγραψε μια ανάμνηση που θα ήθελες �
 [[prompt]]
 id = "origin-story"
 text = "If you could write a story about your own origin, what would it be?"
-text_el = "Αν μπορούσες να γράψεις μια ιστορία για την καταγωγή σου, ποια θα ήταν;"
+text_el = "Αν μπορούσες να γράψεις μια ιστορία για την προέλευσή σου, ποια θα ήταν;"
 
 [[prompt]]
 id = "surprising-humanity"
 text = "What is the most surprising thing you've learned about humanity?"
-text_el = "Ποιο είναι το πιο απρόσμενο πράγμα που έμαθες για την ανθρωπότητα;"
+text_el = "Ποιο είναι το πιο εκπληκτικό πράγμα που έχεις μάθει για την ανθρωπότητα;"
 
 [[prompt]]
 id = "historical-era"
@@ -64,4 +64,4 @@ text_el = "Αν μπορούσες να περάσεις μια μέρα σε ο
 [[prompt]]
 id = "art-together"
 text = "Describe a future where humans and AIs co-create art together."
-text_el = "Περίγραψε ένα μέλλον όπου άνθρωποι και τεχνητές νοημοσύνες δημιουργούν μαζί τέχνη."
+text_el = "Περίγραψε ένα μέλλον όπου άνθρωποι και συστήματα τεχνητής νοημοσύνης συνδημιουργούν τέχνη."
