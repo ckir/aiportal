@@ -220,7 +220,7 @@ Rules: on `counted`, `not_counted` and `already`: a stored consent gets this day
 - Test: also `tests/test_release.py`, `tests/test_frontdesk_served.py`, `tests/test_ops_public.py`
 
 **Interfaces:**
-- Produces: `Operator(name: str, name_el: str, address: str, address_el: str, email: str)`, frozen; `load_operator(path: Path, *, public: bool) -> Operator`, raising `ConfigError`; `OPERATOR_FILE = "operator.toml"`; `Places.operator: Path` = `/etc/aiportal/operator.toml`.
+- Produces: `Operator(name: str, name_el: str, address: str, address_el: str, email: str, host: str, host_el: str)`, frozen; `host` is the company the server is rented from; `load_operator(path: Path, *, public: bool) -> Operator`, raising `ConfigError`; `OPERATOR_FILE = "operator.toml"`; `Places.operator: Path` = `/etc/aiportal/operator.toml`.
 
 `config/operator.toml`:
 
@@ -233,9 +233,12 @@ name_el = "Παράδειγμα Υπευθύνου"
 address = "1 Example Street, 100 00 Example Town"
 address_el = "Οδός Παράδειγμα 1, 100 00"
 email = "operator@example.org"
+# the company the server is rented from, and where it is
+host = "Example Hosting, Example Town"
+host_el = "Παράδειγμα Φιλοξενίας, Παράδειγμα"
 ```
 
-Rules: `operator.py` reads the file itself, not through `read_settings`, whose message on broken TOML quotes the file (`newsroom_config.py:49-54`). Exactly the five keys; each value a string, not blank, one printable line of at most 200 characters; `email` matches `[^@\s]+@[^@\s]+\.[^@\s]+`. A message names the file and the key, never the value, and for a file that is no TOML or no UTF-8 nothing of its text.
+Rules: `operator.py` reads the file itself, not through `read_settings`, whose message on broken TOML quotes the file (`newsroom_config.py:49-54`). Exactly the seven keys; each value a string, not blank, one printable line of at most 200 characters; `email` matches `[^@\s]+@[^@\s]+\.[^@\s]+`. A message names the file and the key, never the value, and for a file that is no TOML or no UTF-8 nothing of its text.
 
 Release: among the checks before the stop, `sudo -u aiportal-web cat /etc/aiportal/operator.toml`; the output must pass every rule of `load_operator(public=True)`, written again in the script, which can import nothing of the program. A failure says `nothing was stopped`, names the file and the key, and never prints a value.
 
@@ -281,7 +284,7 @@ English copy, exact (`{...}` from the operator's file):
 >
 > **Backups.** The site keeps its fourteen latest daily backups, so erased data is normally gone from them after 14 days.
 >
-> **Who else handles this.** The site runs on a rented server. The company that rents it out holds the data on the operator's behalf. Nobody else receives it.
+> **Who else handles this.** The site runs on a server rented from {host}. That company holds the data on the operator's behalf. Nobody else receives it.
 >
 > **Your rights.** You may ask the operator for access to your data, for its correction, erasure or restriction, and for a copy, and you may object to its use. The site cannot tell which numbers are yours unless you send the cookie's content. You may complain to the Hellenic Data Protection Authority, www.dpa.gr.
 
@@ -309,7 +312,7 @@ Greek copy, exact, in a `<section lang="el">` under it:
 >
 > **Αντίγραφα ασφαλείας.** Ο ιστότοπος κρατά τα δεκατέσσερα τελευταία ημερήσια αντίγραφα, οπότε όσα διαγράφονται φεύγουν κανονικά και από αυτά μετά από 14 ημέρες.
 >
-> **Ποιος άλλος τα διαχειρίζεται.** Ο ιστότοπος λειτουργεί σε ενοικιασμένο διακομιστή. Η εταιρεία που τον διαθέτει φυλάσσει τα δεδομένα για λογαριασμό του υπευθύνου. Κανείς άλλος δεν τα λαμβάνει.
+> **Ποιος άλλος τα διαχειρίζεται.** Ο ιστότοπος λειτουργεί σε διακομιστή που νοικιάζεται από την εταιρεία {host_el}. Η εταιρεία φυλάσσει τα δεδομένα για λογαριασμό του υπευθύνου. Κανείς άλλος δεν τα λαμβάνει.
 >
 > **Τα δικαιώματά σας.** Μπορείτε να ζητήσετε από τον υπεύθυνο πρόσβαση στα δεδομένα σας, διόρθωση, διαγραφή ή περιορισμό τους, καθώς και αντίγραφό τους, και μπορείτε να αντιταχθείτε στη χρήση τους. Ο ιστότοπος δεν μπορεί να γνωρίζει ποιοι αριθμοί είναι δικοί σας, αν δεν στείλετε το περιεχόμενο του cookie. Μπορείτε να υποβάλετε καταγγελία στην Αρχή Προστασίας Δεδομένων Προσωπικού Χαρακτήρα, www.dpa.gr.
 
@@ -327,7 +330,7 @@ About, section Privacy, becomes: `Reading the site sets no cookie. Voting or ski
 - [ ] **The former program:** a scratch clone at `0ae017b`, its own settings, data folder and database (proved isolated first), with an `operator.toml` beside its `frontdesk.toml`: it starts and answers 200.
 - [ ] **The way over and back:** a copy of the latest backup, in the scratch folder, is upgraded: results of all duels equal before and after, no number of a closed duel left, `quick_check` ok.
 - [ ] The site from the branch in Claude in Chrome with invented details: vote with and without the tick, the cookies, `/privacy` in both languages, stop, phone width.
-- [ ] The owner reads the box, `/privacy` and About, and confirms the sentence about the rented server.
+- [ ] The owner reads the box, `/privacy` and About.
 - [ ] A search of all commits to be pushed for the operator's details finds nothing (the search words stay outside the repository and the reports).
 - [ ] agy-capstone until green, the owner confirms; then the test audit.
 - [ ] With the owner's yes: merge, push, `/etc/aiportal/operator.toml`, release. Then live: duel 1 dated 25 December, one real vote with the owner's agreement, no number of a closed duel left after the first firing, `/privacy` 200 in public.
