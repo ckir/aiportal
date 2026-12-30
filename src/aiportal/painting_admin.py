@@ -1,16 +1,21 @@
 """What the owner reads and does about the paintings.
 
 As in `translation_admin`: each function takes an open connection and a refusal is a `ValueError` with the
-message to print. Nothing here names the author of an answer painting.
+message to print. No line of the status names a model, so that none can give away the author of an open
+duel; the export writes the public faces only.
 """
 
 import sqlite3
-from datetime import datetime
+from collections import Counter
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from aiportal.db import to_db
+from aiportal.db import from_db, to_db
 from aiportal.paintings import VISIBLE
+from aiportal.portal_config import PortalConfig
 from aiportal.portrait_admin import one_line
+from aiportal.translations import TRANSLATED_LANGUAGES
 
 
 def _refuse_as_name(editor_id: str) -> None:
@@ -67,3 +72,70 @@ def export(db: sqlite3.Connection, folder: Path, now: datetime) -> list[str]:
     if db.execute("SELECT 1 FROM painting WHERE kind = 'answer'").fetchone():
         lines.append("answer paintings of duels are not written out")
     return lines
+
+
+def _painted(number: int, duel: int | None, language: str) -> str:
+    """Faces, or answer paintings of one duel. An answer painting's entry would tell its author."""
+    if duel is None:
+        return f"{'a face' if number == 1 else f'{number} faces'} ({language})"
+    return f"{'an answer' if number == 1 else f'{number} answers'} of duel {duel} ({language})"
+
+
+def _joined(rows: list[tuple[date, int | None, str, str]], today: date) -> list[str]:
+    """One line for all that is equal: day, duel (None for a face), language and what happened."""
+    counted = Counter(rows)
+    # Yesterday first, then the faces before the answers.
+    order = sorted(counted, key=lambda row: (row[0], row[1] or 0, row[2], row[3]))
+    lines = []
+    for day, duel, language, what in order:
+        verb, _, reason = what.partition(": ")
+        line = f"{_painted(counted[day, duel, language, what], duel, language)} {verb}"
+        line += " today" if day == today else " yesterday"
+        lines.append(f"{line}: {reason}" if reason else line)
+    return lines
+
+
+def status_lines(
+    db: sqlite3.Connection, timezone: ZoneInfo, now: datetime, config: PortalConfig | None
+) -> list[str]:
+    """What failed today and yesterday; while painting is switched on also how many faces there are and what
+    was painted on those days.
+    """
+    today = now.astimezone(timezone).date()
+    days = (today - timedelta(days=1), today)
+    lines = []
+    if config is not None and config.paintings_enabled:
+        possible = db.execute("SELECT count(*) FROM portrait WHERE state = 'public'").fetchone()[0]
+        present = dict(
+            db.execute(
+                f"SELECT language, count(*) FROM painting WHERE kind = 'face' AND {VISIBLE} GROUP BY language",
+                {"now": to_db(now)},
+            ).fetchall()
+        )
+        lines = [
+            f"faces ({language}): {present.get(language, 0)} of {possible}"
+            for language in ("en", *TRANSLATED_LANGUAGES)
+        ]
+        window = tuple(
+            to_db(datetime.combine(day, time(), timezone)) for day in (days[0], today + timedelta(days=1))
+        )
+        made = [
+            (from_db(row["painted_at"]).astimezone(timezone).date(), row["duel"], row["language"], "painted")
+            for row in db.execute(
+                "SELECT painting.painted_at, painting.language, entry.matchup_id AS duel FROM painting"
+                " LEFT JOIN entry ON entry.id = painting.entry_id"
+                " WHERE painting.painted_at >= ? AND painting.painted_at < ?",
+                window,
+            )
+        ]
+        lines += _joined(made, today)
+    failed = [
+        # An entry that is gone leaves duel 0, never the line of a face.
+        (date.fromisoformat(row["day"]), row["duel"], row["language"], f"failed: {one_line(row['reason'])}")
+        for row in db.execute(
+            "SELECT day, language, reason, CASE kind WHEN 'answer' THEN coalesce(entry.matchup_id, 0) END AS duel"
+            " FROM painting_failure LEFT JOIN entry ON entry.id = painting_failure.entry_id WHERE day IN (?, ?)",
+            tuple(day.isoformat() for day in days),
+        )
+    ]
+    return lines + _joined(failed, today)

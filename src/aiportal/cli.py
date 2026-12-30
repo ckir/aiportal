@@ -44,6 +44,7 @@ from aiportal.newsroom_config import (
 )
 from aiportal.page_totals import KINDS, Totals, TotalsError, read_totals, totals_file
 from aiportal.painting_admin import export
+from aiportal.painting_admin import status_lines as painting_status_lines
 from aiportal.poll import authorship_or_none, poll_once, poll_report
 from aiportal.portal_config import PortalConfig, Translator, load_portal_config
 from aiportal.portrait_admin import (
@@ -531,6 +532,7 @@ def _status_of_database(
     if portraits_error is not None:
         lines.append(f"portrait settings: {portraits_error}")
     lines += translation_status_lines(db, config.timezone, now, portal)
+    lines += painting_status_lines(db, config.timezone, now, portal)
     if portal_error is not None:
         lines.append(f"portal settings: {portal_error}")
     return lines

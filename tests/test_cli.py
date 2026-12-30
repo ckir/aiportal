@@ -44,6 +44,7 @@ from aiportal.frontdesk.server import SilentRequestHandler
 from aiportal.gateway import GatewayClient
 from aiportal.newsroom import ANSWER_INSTRUCTIONS
 from aiportal.settings import load_settings
+from aiportal.testing.standin import StandInGateway
 
 FRONTDESK_TOML = """\
 host = "127.0.0.1"
@@ -2187,3 +2188,29 @@ def test_a_faces_command_without_a_usable_database(standin_cli, monkeypatch, tmp
             assert db.execute("PRAGMA user_version").fetchone()[0] == 6
     else:
         assert path.exists() == (there == "empty") and (there == "missing" or path.stat().st_size == 0)
+
+
+def test_newsroom_status_says_how_the_paintings_stand_after_the_translations(
+    faces_cli, monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(cli, "_gateway_version", lambda: "9.9.9")
+    monkeypatch.setattr(cli, "make_client", lambda settings: GatewayClient(
+        settings.gateway_url, KEY, transport=StandInGateway().transport, call_log=tmp_path / "calls.jsonl"
+    ))
+    monkeypatch.setenv("AIPORTAL_PORTAL_FILE", PORTAL_ON)
+    assert run(capsys, "faces-repaint")[0] == 0
+    faces_cli.fails = "too slow"
+    assert run(capsys, "faces-repaint")[0] == 1
+
+    lines = status(capsys)
+    first = lines.index("faces (en): 1 of 1")
+    assert lines[first - 1].startswith("translations: ")
+    assert lines[first:first + 4] == [
+        "faces (en): 1 of 1", "faces (el): 0 of 1", "a face (en) painted today", "a face (en) failed today: too slow"
+    ]
+
+    monkeypatch.setenv("AIPORTAL_PORTAL_FILE", str(tmp_path / "no-portal.toml"))
+    lines = status(capsys)
+    failed = lines.index("a face (en) failed today: too slow")
+    assert lines[failed + 1].startswith("portal settings: ")
+    assert not [line for line in lines if line.startswith("faces (") or " painted " in line]

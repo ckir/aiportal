@@ -187,6 +187,11 @@ folder must be new or empty, and no file is ever written over or deleted. If a f
 written, the message names it and the export is not complete: export again into another folder.
 The paintings of single answers in open duels are never written out.
 
+`newsroom-status` says after the translations how many faces there are in each language of those
+there could be, and what was painted today and yesterday; both only while painting is switched on.
+It says what failed on those days in any case. No such line names a model, because that could tell
+who wrote an answer of an open duel; `faces-repaint` says which face fails.
+
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
 machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
 would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes

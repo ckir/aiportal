@@ -1,5 +1,6 @@
 import io
 from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from newsroom_data import rows
@@ -11,11 +12,13 @@ from test_paintings import (
     add_duel,
     add_interview,
     add_portrait,
+    configure,
     newsroom,  # noqa: F401 - a fixture
 )
 
 from aiportal import painting_admin
-from aiportal.painting_admin import export
+from aiportal.db import to_db
+from aiportal.painting_admin import export, status_lines
 from aiportal.paintings import paint_faces, work_paintings
 
 
@@ -162,3 +165,102 @@ def test_answer_paintings_are_never_written_and_the_last_line_says_so(newsroom, 
 
     assert names(tmp_path / "out") == [f"{EDITOR}-en-near.webp", f"{EDITOR}-en.webp"]
     assert lines[-1] == "answer paintings of duels are not written out"
+
+
+# What `newsroom-status` says. No line names a model.
+
+
+def status(newsroom, config="its own"):  # noqa: F811
+    portal = newsroom.portal if config == "its own" else config
+    return status_lines(newsroom.db, newsroom.config.timezone, newsroom.clock.now, portal)
+
+
+def add_failure(newsroom, kind="face", language="en", editor=EDITOR, entry=None, ago=0, reason="too slow"):  # noqa: F811
+    moment = newsroom.clock.now - timedelta(days=ago)
+    newsroom.db.execute(
+        "INSERT INTO painting_failure (kind, language, editor_id, entry_id, day, at, reason)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (kind, language, editor, entry, moment.astimezone(newsroom.config.timezone).date().isoformat(),
+         to_db(moment), reason),
+    )
+
+
+def names_no_model(newsroom, lines):  # noqa: F811
+    text = "\n".join(lines)
+    return not any(editor.id in text or editor.display_name in text for editor in newsroom.roster.editors)
+
+
+def test_status_counts_the_visible_faces_of_the_public_portraits(newsroom):  # noqa: F811
+    assert status(newsroom) == ["faces (en): 0 of 0", "faces (el): 0 of 0"]
+    add_portrait(newsroom)
+    hidden = add_portrait(newsroom, OTHER)
+    paint_faces(newsroom, EDITOR, Pictures())
+    assert status(newsroom) == ["faces (en): 1 of 2", "faces (el): 0 of 2", "a face (en) painted today"]
+    newsroom.db.execute("UPDATE portrait SET state = 'withdrawn' WHERE id != ?", (hidden,))
+    assert status(newsroom)[:2] == ["faces (en): 0 of 1", "faces (el): 0 of 1"]
+
+
+def test_status_joins_equal_lines_of_a_day_and_keeps_two_days(newsroom):  # noqa: F811
+    for editor in (EDITOR, OTHER):
+        add_failure(newsroom, editor=editor)
+    add_failure(newsroom, ago=1)
+    add_failure(newsroom, ago=2, reason="old")
+    add_failure(newsroom, reason="stop\x1bped\nhere")
+    add_failure(newsroom, language="el")
+    assert status(newsroom, None) == [
+        "a face (en) failed yesterday: too slow",
+        "a face (el) failed today: too slow",
+        "a face (en) failed today: stopped here",
+        "2 faces (en) failed today: too slow",
+    ]
+
+
+def test_status_says_what_was_painted_today_and_yesterday(newsroom):  # noqa: F811
+    add_portrait(newsroom)
+    add_portrait(newsroom, OTHER)
+    paint_faces(newsroom, None, Pictures())
+    assert status(newsroom)[2:] == ["2 faces (en) painted today"]
+    newsroom.clock.now += timedelta(days=1)
+    assert status(newsroom)[2:] == ["2 faces (en) painted yesterday"]
+    newsroom.clock.now += timedelta(days=1)
+    assert status(newsroom)[2:] == []
+
+
+@pytest.mark.parametrize("switched", ["off", "no settings"])
+def test_status_without_painting_says_the_failures_only(newsroom, switched):  # noqa: F811
+    add_portrait(newsroom)
+    paint_faces(newsroom, None, Pictures())
+    add_failure(newsroom)
+    configure(newsroom, paintings_enabled=False)
+    config = None if switched == "no settings" else newsroom.portal
+    assert status(newsroom, config) == ["a face (en) failed today: too slow"]
+
+
+@pytest.mark.parametrize("hours", [1, -1], ids=["open duel", "closed duel"])
+def test_no_status_line_names_a_model(newsroom, hours):  # noqa: F811
+    add_duel(newsroom, hours=hours)
+    add_portrait(newsroom)
+    add_portrait(newsroom, OTHER)
+    work_paintings(newsroom, Pictures())
+    for editor in (EDITOR, OTHER):
+        add_failure(newsroom, editor=editor)
+    lines = status(newsroom)
+    assert "2 faces (en) painted today" in lines and "2 faces (en) failed today: too slow" in lines
+    assert names_no_model(newsroom, lines)
+
+
+def test_status_names_an_answer_by_its_duel_only(newsroom):  # noqa: F811
+    duel, entries = add_duel(newsroom, hours=1)
+    add_portrait(newsroom)
+    add_portrait(newsroom, OTHER)
+    work_paintings(newsroom, Pictures())
+    add_failure(newsroom, "answer", "el", EDITOR, entries[0])
+    for editor, entry in zip((EDITOR, OTHER), entries, strict=True):
+        add_failure(newsroom, "answer", "en", editor, entry, reason="stopped")
+    lines = status(newsroom)
+    assert f"2 answers of duel {duel} (en) painted today" in lines
+    assert lines[-2:] == [
+        f"an answer of duel {duel} (el) failed today: too slow",
+        f"2 answers of duel {duel} (en) failed today: stopped",
+    ]
+    assert names_no_model(newsroom, lines)
