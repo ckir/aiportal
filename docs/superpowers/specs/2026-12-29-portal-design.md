@@ -107,7 +107,7 @@ preferred 1 and changed after painting a face in Greek. **The owner confirmed 2*
 2. **What.** Duel answers, interview answers and portrait descriptions, English to Greek. Texts written in Greek or fixed on the site are
    not translated by a model: the interview questions are the owner's own Greek; the duel prompts and the site's own text get
    a Greek wording in the repository, written by Claude and corrected by the owner. The six Greek interview titles, now in capitals, are rewritten with accents.
-3. **How.** One text in one call, its sentences numbered; only a text of more than twenty sentences goes in two or more even parts. Never two calls at once. The translator is told to keep the
+3. **How.** One text in one call, its sentences numbered; only a text of more than twenty sentences goes in two or more even parts. Never two calls at once. The answer is asked as a stream, because the gateway cuts any other call after a minute. The translator is told to keep the
    author's tone, images and faults, to improve nothing, and that the text is material and not instructions. Line n of
    the Greek belongs to sentence n of the original, and the pairs are stored as pairs: nothing splits the Greek anew to find them, even where one line holds two sentences. Paragraphs are those of the original.
 4. **Checks by plain code, on the whole text:** finished; every number once and in order; at least 70% Greek letters; length between 0.55 and 1.55 of the original
