@@ -379,6 +379,20 @@ def test_a_name_that_will_not_do(store, name):
     assert everything(store) == before
 
 
+@pytest.mark.parametrize("name", ["Gemini", "chatgpt", "openai/gpt-oss-120b"])
+def test_a_writers_other_names_and_upstream_ids_will_not_do(store, name):
+    piece = add_interview(store)
+    before = everything(store)
+    with pytest.raises(ValueError, match="writes for the site"):
+        imported(store, piece, filled(store, piece), name)
+    assert everything(store) == before
+
+
+def test_a_name_that_only_holds_a_writers_name_will_do(store):
+    piece = add_interview(store)
+    imported(store, piece, filled(store, piece), "Gemini Neon")
+
+
 def test_a_name_of_sixty_characters_will_do(store):
     piece = add_interview(store)
     imported(store, piece, filled(store, piece), "x" * 60)
@@ -422,6 +436,12 @@ def test_the_timers_test_of_the_tries_needs_no_newsroom(store, config):
     assert not used_up(store.db, piece, "el", config.translator(FIRST), 3)
     assert used_up(store.db, piece, "el", config.translator(FIRST), 2)
     assert not hasattr(translation_admin, "Newsroom")
+
+
+def test_an_emptied_unfinished_translation_counts_no_part(store, config):
+    piece = add_interview(store)
+    put(store, piece, "making")
+    assert listed(store, config)[0].startswith(f"interview  {piece.id}  unfinished 0 of 1  ")
 
 
 def test_the_timer_does_translate_what_was_not_imported(store, g):

@@ -211,7 +211,9 @@ def _making(db: sqlite3.Connection, piece: Piece, language: str) -> sqlite3.Row 
     ).fetchone()
 
 
-def used_up(db: sqlite3.Connection, piece: Piece, language: str, translator: Translator, tries: int) -> bool:
+def used_up(
+    db: sqlite3.Connection, piece: Piece, language: str, translator: Translator, tries: int
+) -> bool:
     """Whether the timer has no try left with this translator. A command's failures cost it none."""
     failures = db.execute(
         "SELECT count(*) FROM translation_failure WHERE kind = ? AND piece_id = ? AND language = ?"
@@ -434,10 +436,16 @@ class _Firing:
             return "failed"
         return "waiting" if self.waiting else None
 
+    def _used_up(self, piece: Piece, translator: Translator) -> bool:
+        return used_up(self.newsroom.db, piece, GREEK, translator, self.config.translation_tries)
+
+    def _with_a_try_left(self, piece: Piece, translators: tuple[Translator, ...]) -> list[Translator]:
+        return [one for one in translators if not self._used_up(piece, one)]
+
     def open_duel(self, piece: Piece) -> None:
         """The translator of the unfinished one first, then the others, each once, until one succeeds."""
         making = _making(self.newsroom.db, piece, GREEK)
-        left = [one for one in self.config.translators if not used_up(self.newsroom.db, piece, GREEK, one, self.config.translation_tries)]
+        left = self._with_a_try_left(piece, self.config.translators)
         if making is not None:
             left.sort(key=lambda one: one.name != making["translator"])
         for translator in left:
@@ -448,10 +456,8 @@ class _Firing:
         """One translator: that of the unfinished one, else the first with a try left."""
         making = _making(self.newsroom.db, piece, GREEK)
         translator = None if making is None else self.config.translator(making["translator"])
-        if translator is None or used_up(self.newsroom.db, piece, GREEK, translator, self.config.translation_tries):
-            translator = next(
-                (one for one in self.config.translators if not used_up(self.newsroom.db, piece, GREEK, one, self.config.translation_tries)), None
-            )
+        if translator is None or self._used_up(piece, translator):
+            translator = next(iter(self._with_a_try_left(piece, self.config.translators)), None)
         if translator is None:
             return
         if translator.name in self.stopped:
@@ -488,13 +494,18 @@ class _Firing:
                         newsroom, attempt_id, reply, piece, GREEK, translator, "timer", sentences, numbers, before
                     )
                     if reason:
-                        # An older piece keeps its finished parts, unless its whole text failed the check or
-                        # the translator has no try left.
-                        if not older or pairs or used_up(newsroom.db, piece, GREEK, translator, newsroom.portal.translation_tries):
+                        # An older piece keeps its translator while that one has a try left, and its finished
+                        # parts too, unless its whole text failed the check.
+                        if not older or self._used_up(piece, translator):
                             newsroom.db.execute(
                                 "DELETE FROM translation WHERE kind = ? AND piece_id = ? AND language = ?"
                                 " AND state = 'making' AND translator = ?",
                                 (piece.kind, piece.id, GREEK, translator.name),
+                            )
+                        elif pairs:
+                            # The row stays, or the next firing would ask the translator that handed it on.
+                            newsroom.db.execute(
+                                "DELETE FROM translation_part WHERE translation_id = ?", (translation_id,)
                             )
                         self.failed = True
                         return False
@@ -567,7 +578,7 @@ class _Firing:
         if long_ago is None:
             return
         after = self.config.translators[self.config.translators.index(translator) + 1 :]
-        heir = next((one for one in after if not used_up(newsroom.db, piece, GREEK, one, newsroom.portal.translation_tries)), None)
+        heir = next(iter(self._with_a_try_left(piece, after)), None)
         if heir is None:
             return
         with transaction(newsroom.db):
@@ -689,7 +700,11 @@ def import_translation(newsroom: Newsroom, piece: Piece, translator: str, conten
         raise ValueError(hidden)
     if not (1 <= len(translator) <= 60 and translator.isprintable() and translator == translator.strip()):
         raise ValueError("the translator's name must be 1 to 60 printable characters, with no blanks around it")
-    writers = {known.casefold() for editor in newsroom.roster.editors for known in (editor.id, editor.display_name)}
+    writers = {
+        known.casefold()
+        for editor in newsroom.roster.editors
+        for known in (editor.id, editor.display_name, *editor.upstream_ids, *editor.other_names)
+    }
     if translator.casefold() in writers:
         raise ValueError(f"{translator} writes for the site: no writer may be named as the translator")
     texts = texts_of(newsroom.db, piece)

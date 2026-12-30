@@ -95,6 +95,11 @@ def _letters(text: str) -> tuple[int, int]:
     return len(letters), sum(any(first <= char <= last for first, last in _LETTERS_GREEK) for char in letters)
 
 
+def _has_no_greek(line: str, original: str, links: set[str]) -> bool:
+    """A line without a letter for an original that has some: the share of Greek letters cannot see it."""
+    return _letters(_without(original, links))[0] > 0 and _letters(_without(line, links))[0] == 0
+
+
 def _links(text: str) -> set[str]:
     # The Greek semicolon, in either of its two codes, follows a link as other punctuation does.
     return {link.rstrip(_TRAILING + "\u00b7\u0387") for link in links_in(text)}
@@ -138,12 +143,14 @@ def check(source: Sequence[str], greek: Sequence[str], names: Sequence[tuple[str
     # Whole numbers: a bound is met or not, with no rounding.
     words, original = len(ours.split()), len(theirs.split())
     pairs = list(zip(greek, source))
+    no_greek = any(_has_no_greek(line, other, links) for line, other in pairs)
+    endless = any(len(line) > 10 * len(other) + 200 for line, other in pairs)
     says_so = source[0].lower().replace("\u2019", "'") if source else ""
     failed = (
-        ("not_greek", 100 * in_greek < 70 * total),
+        ("not_greek", 100 * in_greek < 70 * total or no_greek),
         ("too_short", 100 * words < 55 * original),
         # By characters too: the lengths count words, and one word may be of any size.
-        ("too_long", 100 * words > 155 * original or any(len(line) > 10 * len(other) + 200 for line, other in pairs)),
+        ("too_long", 100 * words > 155 * original or endless),
         ("english_line", any(_is_english(line, other, links) for line, other in pairs)),
         ("refusal", bool(greek) and _refuses(greek[0]) and not any(said in says_so for said in _SAYS_SO)),
         ("link", bool(_links(ours) - links)),

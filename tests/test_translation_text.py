@@ -181,6 +181,30 @@ def test_a_line_too_long_beside_too_many_words_is_one_code():
     assert check(["Sea."], ["α " * 300], None) == ["too_long"]
 
 
+@pytest.mark.parametrize("line", ["... ... ... ... ...", "1 2 3 4 5", "! - ; , ."])
+def test_a_line_without_a_letter_is_not_greek(line):
+    assert check(["The sea was quiet that morning."], [line], None) == ["not_greek"]
+
+
+def test_one_line_without_a_letter_fails_a_text_that_is_greek_otherwise():
+    source = ["The sea was quiet.", "It waited for me there."]
+    assert check(source, ["Η θάλασσα ήταν ήσυχη.", "... ... ... ... ..."], None) == ["not_greek"]
+
+
+def test_a_link_alone_is_no_letter_of_the_greek_line():
+    source = ["Read it at https://example.org/page today."]
+    assert "not_greek" in check(source, ["https://example.org/page ... ... ... ..."], None)
+
+
+@pytest.mark.parametrize("line", ["\U0001f30a", "1984.", "https://example.org/page"])
+def test_a_line_whose_original_has_no_letter_passes(line):
+    assert check(["The sea was quiet.", line], ["Η θάλασσα ήταν ήσυχη.", line], None) == []
+
+
+def test_no_lines_are_too_short_only():
+    assert check(["The sea was quiet that morning."], [], None) == ["too_short"]
+
+
 def test_the_codes_come_in_order():
     greek = ["## Δεν μπορώ να μεταφράσω Κλοντ http://x.example", "this stays English here " * 3]
     assert check(SOURCE, greek, NAMES) == [

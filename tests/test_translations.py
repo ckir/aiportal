@@ -537,6 +537,55 @@ def test_a_failed_call_after_a_give_way_keeps_the_piece_with_the_next_translator
     assert translator_of(newsroom, interview) == SECOND
 
 
+def too_long(line):
+    return greek(" ".join([line] * 4))
+
+
+def handed_on(newsroom, g, *heirs):
+    """A day of refusals of the first translator, and the piece is the second's, which answers as `heirs`."""
+    interview = add_interview(newsroom, "One is here. Two is here.")
+    g._behaviours[ONE] = refusing(newsroom.clock)
+    in_turn(g, TWO, *heirs)
+    work(newsroom, quiet=True)
+    later(newsroom, hours=24)
+    work(newsroom, quiet=True)
+    assert translations(newsroom, interview) == [(SECOND, "making")]
+    return interview
+
+
+def test_a_whole_text_failure_leaves_the_piece_with_the_translator_it_was_handed_to(newsroom, g):
+    settings(newsroom, translation_sentences=1, translation_older_calls=10)
+    good = translated(UP[TWO])
+    interview = handed_on(newsroom, g, good, translated(UP[TWO], too_long), good)
+    given = one(newsroom, "SELECT id, started_at FROM translation")
+    assert work(newsroom, quiet=True) == "failed"
+    assert translations(newsroom, interview) == [(SECOND, "making")]
+    assert tuple(one(newsroom, "SELECT id, started_at FROM translation")) == tuple(given)
+    assert rows(newsroom, "SELECT * FROM translation_part") == []
+    assert work(newsroom, quiet=True) == "made"
+    assert asked(g) == [ONE, ONE, TWO, TWO, TWO, TWO]
+    assert translator_of(newsroom, interview) == SECOND
+    stored = public_translation(newsroom.db, interview)
+    assert stored.id == given["id"]
+    [lines] = stored.lines.values()
+    assert [line[2] for line in lines] == [greek("One is here."), greek("Two is here.")]
+    assert len(rows(newsroom, "SELECT * FROM translation_part")) == 2
+
+
+def test_after_the_heirs_last_try_its_row_goes_and_the_first_is_asked_again(newsroom, g):
+    settings(newsroom, translation_sentences=1, translation_older_calls=10, translation_tries=2)
+    good, bad = translated(UP[TWO]), translated(UP[TWO], too_long)
+    interview = handed_on(newsroom, g, good, bad, good, bad)
+    assert work(newsroom, quiet=True) == "failed"
+    assert translations(newsroom, interview) == [(SECOND, "making")]
+    assert work(newsroom, quiet=True) == "failed"
+    assert translations(newsroom, interview) == []
+    # The first with a try left: the first translator, whose refusals are no failures. No heir is left for it.
+    assert work(newsroom, quiet=True) == "waiting"
+    assert asked(g) == [ONE, ONE, TWO, TWO, TWO, TWO, ONE]
+    assert translations(newsroom, interview) == []
+
+
 def test_a_part_finished_in_between_starts_the_day_again(newsroom, g):
     settings(newsroom, translation_older_calls=1)
     interview = add_interview(newsroom, TEXT, OTHER, TEXT)
@@ -605,7 +654,9 @@ def test_a_whole_text_that_fails_its_check_drops_the_older_pieces_parts(newsroom
     in_turn(g, ONE, translated(UP[ONE]), translated(UP[ONE], lambda line: greek(" ".join([line] * 4))))
     assert work(newsroom, quiet=True) == "failed"
     assert failures(newsroom) == [(FIRST, "too_long", 0, "timer")]
-    assert translations(newsroom, interview) == []
+    # The row stays for the same translator's next try, with no part of the failed text.
+    assert translations(newsroom, interview) == [(FIRST, "making")]
+    assert rows(newsroom, "SELECT * FROM translation_part") == []
 
 
 @pytest.mark.parametrize("translators", [1, 2])
