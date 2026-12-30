@@ -15,7 +15,7 @@ GOOD = FROZEN.read_text(encoding="utf-8")
 SWITCHES = ("translations_enabled", "paintings_enabled")
 NUMBERS = {
     "translation_timeout_s": 170,
-    "translation_max_tokens": 9000,
+    "translation_max_tokens": 20000,
     "translation_sentences": 20,
     "translation_older_calls": 2,
     "translation_wait_s": 180,
