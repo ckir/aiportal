@@ -41,6 +41,7 @@ class NewsroomConfig:
 class Prompt:
     id: str
     text: str
+    text_el: str | None = None
 
 
 def _read_toml(path: Path) -> dict[str, object]:
@@ -124,17 +125,22 @@ def load_prompts(path: Path) -> tuple[Prompt, ...]:
         if not isinstance(table, dict):
             raise ConfigError(f"{path}: a prompt is not a table")
         for key in table:
-            if key not in ("id", "text"):
+            if key not in ("id", "text", "text_el"):
                 raise ConfigError(f"{path}: {key} is not a known key of a prompt")
         for field in ("id", "text"):
             value = table.get(field)
             if not isinstance(value, str) or not value.strip():
                 raise ConfigError(f"{path}: a prompt's {field} is missing, blank or not a string")
-        prompt = Prompt(table["id"], table["text"])
+        text_el = table.get("text_el")
+        if text_el is not None and (not isinstance(text_el, str) or not text_el.strip() or not text_el.isprintable()):
+            raise ConfigError(f"{path}: a prompt's text_el is blank, not a string or cannot be printed")
+        prompt = Prompt(table["id"], table["text"], text_el)
         if not _PROMPT_ID.fullmatch(prompt.id):
             raise ConfigError(f"{path}: id {prompt.id!r} is not [a-z0-9-]+")
         if len(prompt.text) > _PROMPT_TEXT_LIMIT:
             raise ConfigError(f"{path}: the text of {prompt.id} is longer than {_PROMPT_TEXT_LIMIT} characters")
+        if text_el is not None and len(text_el) > _PROMPT_TEXT_LIMIT:
+            raise ConfigError(f"{path}: the text_el of {prompt.id} is longer than {_PROMPT_TEXT_LIMIT} characters")
         if any(other.id == prompt.id for other in prompts):
             raise ConfigError(f"{path}: duplicate id {prompt.id}")
         prompts.append(prompt)

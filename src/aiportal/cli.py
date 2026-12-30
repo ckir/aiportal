@@ -13,7 +13,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from aiportal import backup
+from aiportal import backup, wording
 from aiportal.db import (
     SCHEMA_VERSION,
     DatabaseError,
@@ -291,6 +291,25 @@ def _db_upgrade() -> int:
     except OSError as error:
         return _cannot_use(error, settings.db_file)
     print(f"database {settings.db_file} is at schema version {SCHEMA_VERSION}")
+    return 0
+
+
+def _wording_update() -> int:
+    """No lock: it is one short transaction."""
+    settings = _settings()
+    prompts = load_prompts(settings.prompts_file)
+    interview = load_interview_config(settings.interview_file)
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet", file=sys.stderr)
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    with closing(open_db_frontdesk(settings.db_file)) as db:
+        lines = wording.update(db, prompts, interview)
+    print("\n".join(lines))
     return 0
 
 
@@ -770,6 +789,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("newsroom-run", help="run one firing of the newsroom")
     commands.add_parser("newsroom-status", help="say what the newsroom has done; no model is called")
     commands.add_parser("db-upgrade", help="move the database to this program's schema version")
+    commands.add_parser("wording-update",
+                        help="give stored prompts and interview titles the repository's Greek")
     commands.add_parser("db-backup", help="copy the database into the backups folder and check the copy")
     commands.add_parser("erase-expired", help="erase the voters' numbers of closed matchups and expired counting numbers")
     commands.add_parser("frontdesk", help="serve the site on this machine")
@@ -811,6 +832,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _newsroom_status()
         if args.command == "db-upgrade":
             return _db_upgrade()
+        if args.command == "wording-update":
+            return _wording_update()
         if args.command == "db-backup":
             return _db_backup()
         if args.command == "erase-expired":

@@ -278,9 +278,9 @@ def _insert_edition(newsroom: Newsroom, prompt: Prompt, writers: Sequence[Editor
         (day.isoformat(), to_db(started_at), to_db(deadline_at)),
     ).lastrowid
     matchup_id = newsroom.db.execute(
-        "INSERT INTO matchup (edition_id, kind, prompt_id, prompt_text, instructions, state)"
-        " VALUES (?, 'prompt', ?, ?, ?, 'open')",
-        (edition_id, prompt.id, prompt.text, ANSWER_INSTRUCTIONS),
+        "INSERT INTO matchup (edition_id, kind, prompt_id, prompt_text, prompt_text_el, instructions, state)"
+        " VALUES (?, 'prompt', ?, ?, ?, ?, 'open')",
+        (edition_id, prompt.id, prompt.text, prompt.text_el, ANSWER_INSTRUCTIONS),
     ).lastrowid
     for slot, editor in enumerate(writers, 1):
         _insert_assignment(newsroom, matchup_id, slot, editor)

@@ -82,6 +82,44 @@ def standin_cli(monkeypatch, g, tmp_path):
     return g
 
 
+def test_wording_update_gives_older_rows_the_banks_greek(monkeypatch, tmp_path, capsys):
+    bank = tmp_path / "prompts.toml"
+    bank.write_text('[[prompt]]\nid = "a-prompt"\ntext = "What would you change?"\ntext_el = "Τι;"\n', "utf-8")
+    monkeypatch.setenv("AIPORTAL_PROMPTS_FILE", str(bank))
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_matchup(db)
+
+    # A firing may go on meanwhile: the command takes no lock.
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert cli.main(["wording-update"]) == 0
+
+    assert capsys.readouterr().out == "matchup prompts changed: 1\ninterview group titles changed: 0\n"
+    with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+        assert db.execute("SELECT prompt_text_el FROM matchup").fetchone()[0] == "Τι;"
+
+
+def test_wording_update_without_a_database_creates_none(tmp_path, capsys):
+    assert cli.main(["wording-update"]) == 1
+    assert capsys.readouterr().err == "no newsroom data yet\n"
+    assert not (tmp_path / "data").exists()
+
+
+def test_wording_update_refuses_an_older_database(tmp_path, capsys):
+    (tmp_path / "data").mkdir()
+    version_4_file(tmp_path / "data" / "aiportal.db")
+    assert cli.main(["wording-update"]) == 1
+    assert "db-upgrade" in capsys.readouterr().err
+    with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+
+
+def test_wording_update_with_an_unusable_bank_says_so(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AIPORTAL_PROMPTS_FILE", str(tmp_path / "none.toml"))
+    assert cli.main(["wording-update"]) == 1
+    assert str(tmp_path / "none.toml") in capsys.readouterr().err
+
+
 def test_probe_unknown_id_exits_1_without_a_call(standin_cli, capsys):
     assert cli.main(["probe", "no-such-model"]) == 1
     assert standin_cli.requests == []

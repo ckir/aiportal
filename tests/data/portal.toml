@@ -1,0 +1,37 @@
+# The settings of the translations into Greek and of the paintings. A frozen file of the tests.
+
+translations_enabled = true
+paintings_enabled = true
+
+translation_timeout_s = 170
+translation_max_tokens = 9000
+translation_sentences = 20
+translation_older_calls = 2
+translation_wait_s = 180
+translation_tries = 3
+translation_minutes = 25
+
+painting_timeout_s = 120
+painting_minutes = 15
+painting_faces = 2
+painting_words = 6000
+
+# Names that a Greek answer of an open duel may not hold, in any case.
+greek_names = [
+    "Κλοντ", "Τζέμινι", "Τζέμινάι", "Τσατ Τζι Πι Τι", "Τσατζιπιτί", "Κουέν", "Νέμοτρον", "Ντιπσίκ", "Γκουγκλ",
+    "Ενβίντια", "Αλιμπάμπα", "Πούλσαϊντ", "Όπεν Έι Άι",
+]
+# Those that are Greek words too, looked for only as written.
+greek_ordinary_names = [
+    "Μιστράλ", "Λαγκούνα", "Τζέμα", "Γκέμα",
+]
+
+[[translators]]
+name = "Translator One"
+id = "translator-one"
+upstream_ids = ["Translator-One"]
+
+[[translators]]
+name = "Gemini 3.6 Flash"
+id = "gemini-3.6-flash"
+upstream_ids = ["gemini-3.6-flash"]

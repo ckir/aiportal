@@ -27,6 +27,7 @@ SETTING_NAMES = frozenset({
     "AIPORTAL_FRONTDESK_FILE",
     "AIPORTAL_INTERVIEW_FILE",
     "AIPORTAL_PORTRAIT_FILE",
+    "AIPORTAL_PORTAL_FILE",
     "AIPORTAL_COOKIE_SECRET_FILE",
     "AIPORTAL_BACKUP_DIR",
 })
@@ -48,6 +49,7 @@ class Settings:
     frontdesk_file: Path
     interview_file: Path
     portrait_file: Path
+    portal_file: Path
     cookie_secret_file: Path
     backup_dir: Path
 
@@ -125,6 +127,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         frontdesk_file=path("AIPORTAL_FRONTDESK_FILE", _REPOSITORY_ROOT / "config" / "frontdesk.toml"),
         interview_file=path("AIPORTAL_INTERVIEW_FILE", _REPOSITORY_ROOT / "config" / "interview.toml"),
         portrait_file=path("AIPORTAL_PORTRAIT_FILE", _REPOSITORY_ROOT / "config" / "portraits.toml"),
+        portal_file=path("AIPORTAL_PORTAL_FILE", _REPOSITORY_ROOT / "config" / "portal.toml"),
         cookie_secret_file=path("AIPORTAL_COOKIE_SECRET_FILE", "~/.config/aiportal/cookie.secret"),
         backup_dir=path("AIPORTAL_BACKUP_DIR", data_dir / "backups"),
     )

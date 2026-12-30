@@ -95,6 +95,7 @@ file only and is never printed or logged.
 | `uv run aiportal interview-restore <id>` | puts a withdrawn interview back |
 | `uv run aiportal suggestions` | lists the new questions the models suggested, for interviews (`i1`) and for the daily edition (`p1`); `--all` adds those already handled |
 | `uv run aiportal suggestions --done <id> ...` | marks suggestions as handled, one by one (`p7 i2`) or a range (`p1-p7`) |
+| `uv run aiportal wording-update` | gives stored matchup prompts and interview titles the Greek of `config/prompts.toml` and `config/interview.toml`; a prompt whose English differs is left alone |
 | `uv run aiportal portraits` | lists every portrait with its number: model, date, painter, public or not; and the painters to choose from |
 | `uv run aiportal portrait-remake <model> [--painter NAME]` | new words and a new picture |
 | `uv run aiportal portrait-repaint <model> [--painter NAME]` | the same words, a new picture |
@@ -115,6 +116,7 @@ Settings, each an environment variable with a default:
 | `AIPORTAL_PROMPTS_FILE` | `config/prompts.toml` |
 | `AIPORTAL_INTERVIEW_FILE` | `config/interview.toml` |
 | `AIPORTAL_PORTRAIT_FILE` | `config/portraits.toml` |
+| `AIPORTAL_PORTAL_FILE` | `config/portal.toml` |
 | `AIPORTAL_FRONTDESK_FILE` | `config/frontdesk.toml` |
 | `AIPORTAL_COOKIE_SECRET_FILE` | `~/.config/aiportal/cookie.secret` |
 
@@ -142,6 +144,11 @@ public portrait's, else those of the portrait changed last. Remake and repaint r
 withdraw and restore act at once. The free Cloudflare allowance, shared by everything that uses
 the Cloudflare key in the gateway, is about nine pictures a day by the default painter, by the
 gateway's own estimate.
+
+`config/portal.toml` holds the settings of the translations into Greek and of the paintings: a
+switch for each, the limits of their calls and of their time, the translators, the first being
+asked first, and the Greek names that a translated answer of an open matchup may not hold.
+`AIPORTAL_PORTAL_FILE` names another file.
 
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
 machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser

@@ -54,7 +54,7 @@ from aiportal.newsroom import (
     start_edition,
     unused_prompts,
 )
-from aiportal.newsroom_config import load_newsroom_config, load_prompts
+from aiportal.newsroom_config import Prompt, load_newsroom_config, load_prompts
 from aiportal.roster import Roster
 from aiportal.settings import load_settings
 
@@ -124,6 +124,15 @@ def test_edition_is_started_and_the_chief_asked_for_suggestions(newsroom, g):
     assert suggestion["edition_id"] == edition_id
     shown = json.loads(completions(g)[0].content)["messages"][1]["content"]
     assert all(prompt.text in shown for prompt in newsroom.prompts)
+
+
+@pytest.mark.parametrize("greek", ["Γιατί;", None])
+def test_an_edition_keeps_the_greek_its_prompt_had_when_it_started(newsroom, g, greek):
+    newsroom = replace(newsroom, prompts=(Prompt("why", "Why?", greek),))
+    on_duty(g, *WRITERS[:2])
+    start_edition(newsroom)
+    matchup = one(newsroom, "SELECT prompt_text, prompt_text_el FROM matchup")
+    assert tuple(matchup) == ("Why?", greek)
 
 
 def test_an_edition_is_dated_the_day_its_start_began(newsroom, g, monkeypatch):

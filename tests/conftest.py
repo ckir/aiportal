@@ -21,6 +21,8 @@ FROZEN_ENV = {
     "AIPORTAL_PROMPTS_FILE": str(_DATA / "prompts.toml"),
     "AIPORTAL_INTERVIEW_FILE": str(_DATA / "interview.toml"),
     "AIPORTAL_PORTRAIT_FILE": str(_DATA / "portraits.toml"),
+    # Both switches off: a test of translating or painting names `portal.toml` itself.
+    "AIPORTAL_PORTAL_FILE": str(_DATA / "portal-off.toml"),
 }
 
 

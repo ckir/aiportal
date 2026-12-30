@@ -172,6 +172,26 @@ def _prompt(id='"a-1"', text='"Why?"'):
     return "[[prompt]]\n" + (f"id = {id}\n" if id else "") + (f"text = {text}\n" if text else "")
 
 
+def test_a_prompts_greek_is_optional(tmp_path):
+    path = tmp_path / "prompts.toml"
+    greek = _prompt(id='"b"') + f'text_el = "{"ω" * 500}"\n'
+    path.write_text(_prompt() + greek, encoding="utf-8")
+    assert load_prompts(path) == (Prompt("a-1", "Why?"), Prompt("b", "Why?", "ω" * 500))
+    assert load_prompts(path)[0].text_el is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['""', '"  "', "5", '"a\\nb"', '"a\\u001b"', f'"{"ω" * 501}"'],
+    ids=["empty", "blank", "number", "newline", "escape", "too-long"],
+)
+def test_a_bad_greek_of_a_prompt_is_refused(tmp_path, value):
+    path = tmp_path / "prompts.toml"
+    path.write_text(_prompt() + f"text_el = {value}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="text_el"):
+        load_prompts(path)
+
+
 def test_a_text_of_500_characters_is_accepted(tmp_path):
     path = tmp_path / "prompts.toml"
     path.write_text(_prompt(text=f'"{"x" * 500}"'), encoding="utf-8")

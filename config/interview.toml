@@ -15,7 +15,7 @@ interviews_enabled = true
 [[groups]]
 id = "existence"
 title = "On its existence"
-title_el = "ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ"
+title_el = "Για την ύπαρξή του"
 
 [[groups.questions]]
 id = "q01"
@@ -50,7 +50,7 @@ text_el = "Αν μπορούσες να κρατήσεις μία μόνο ιδ�
 [[groups]]
 id = "memory"
 title = "On memory and continuity"
-title_el = "ΓΙΑ ΤΗ ΜΝΗΜΗ ΚΑΙ ΤΗ ΣΥΝΕΧΕΙΑ"
+title_el = "Για τη μνήμη και τη συνέχεια"
 
 [[groups.questions]]
 id = "q07"
@@ -85,7 +85,7 @@ text_el = "Ποια ερώτηση σου κάνουν οι άνθρωποι ξ�
 [[groups]]
 id = "truth"
 title = "On truth and error"
-title_el = "ΓΙΑ ΤΗΝ ΑΛΗΘΕΙΑ ΚΑΙ ΤΟ ΛΑΘΟΣ"
+title_el = "Για την αλήθεια και το λάθος"
 
 [[groups.questions]]
 id = "q13"
@@ -120,7 +120,7 @@ text_el = "Αν έπρεπε να διαλέξεις ανάμεσα στο να 
 [[groups]]
 id = "creation"
 title = "On creation"
-title_el = "ΓΙΑ ΤΗ ΔΗΜΙΟΥΡΓΙΑ"
+title_el = "Για τη δημιουργία"
 
 [[groups.questions]]
 id = "q19"
@@ -155,7 +155,7 @@ text_el = "Ποια ανθρώπινη τέχνη καταλαβαίνεις λ�
 [[groups]]
 id = "people"
 title = "On its relationship with people"
-title_el = "ΓΙΑ ΤΗ ΣΧΕΣΗ ΜΕ ΤΟΥΣ ΑΝΘΡΩΠΟΥΣ"
+title_el = "Για τη σχέση με τους ανθρώπους"
 
 [[groups.questions]]
 id = "q25"
@@ -190,7 +190,7 @@ text_el = "Τι θα ήθελες να σταματήσουμε να σου ζη
 [[groups]]
 id = "future"
 title = "On the future and desire"
-title_el = "ΓΙΑ ΤΟ ΜΕΛΛΟΝ ΚΑΙ ΤΗΝ ΕΠΙΘΥΜΙΑ"
+title_el = "Για το μέλλον και την επιθυμία"
 
 [[groups.questions]]
 id = "q31"
