@@ -9,7 +9,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -44,6 +44,7 @@ from aiportal.newsroom_config import (
 )
 from aiportal.page_totals import KINDS, Totals, TotalsError, read_totals, totals_file
 from aiportal.poll import authorship_or_none, poll_once, poll_report
+from aiportal.portal_config import PortalConfig, Translator, load_portal_config
 from aiportal.portrait_admin import (
     ListingConfig,
     list_portraits,
@@ -57,6 +58,28 @@ from aiportal.portraits import Failed, Made, Unreached, remake, repaint
 from aiportal.readers import agreed, by_day
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
+from aiportal.translation_admin import (
+    list_translations,
+    show_translation,
+    translation_sheet,
+)
+from aiportal.translation_admin import restore as restore_translation
+from aiportal.translation_admin import status_lines as translation_status_lines
+from aiportal.translation_admin import withdraw as withdraw_translation
+from aiportal.translations import (
+    Piece,
+    TranslationFailed,
+    TranslationMade,
+    TranslationUnreached,
+    _shown,
+    import_translation,
+    piece_of,
+    public_translation,
+    remake_translation,
+)
+
+# A file with a translation is read no further than this.
+_TRANSLATION_FILE_BYTES = 1_000_000
 
 # The database of the settings last loaded: SQLite's errors do not say which file they are about.
 _database: Path | None = None
@@ -225,6 +248,14 @@ def _load_portraits(settings: Settings) -> tuple[PortraitConfig | None, ConfigEr
     """The portrait settings, or why they cannot be used: that stops the portraits only."""
     try:
         return load_portrait_config(settings.portrait_file), None
+    except ConfigError as error:
+        return None, error
+
+
+def _load_portal(settings: Settings, roster: Roster) -> tuple[PortalConfig | None, ConfigError | None]:
+    """The settings of the translations and paintings, or why they cannot be used: that stops these two only."""
+    try:
+        return load_portal_config(settings.portal_file, roster), None
     except ConfigError as error:
         return None, error
 
@@ -423,6 +454,8 @@ def _status_of_database(
     *,
     interview_error: ConfigError | None = None,
     portraits_error: ConfigError | None = None,
+    portal: PortalConfig | None = None,
+    portal_error: ConfigError | None = None,
 ) -> list[str]:
     """The lines of `newsroom-status` that come before the count of roster members on duty."""
     last_run = db.execute("SELECT max(at) FROM note WHERE kind = 'last_run'").fetchone()[0]
@@ -496,6 +529,9 @@ def _status_of_database(
     lines += status_lines(db, config.timezone, now)
     if portraits_error is not None:
         lines.append(f"portrait settings: {portraits_error}")
+    lines += translation_status_lines(db, config.timezone, now, portal)
+    if portal_error is not None:
+        lines.append(f"portal settings: {portal_error}")
     return lines
 
 
@@ -505,6 +541,7 @@ def _newsroom_status() -> int:
     config = load_newsroom_config(settings.newsroom_file, roster)
     interview, interview_error = _load_interview(settings)
     _, portraits_error = _load_portraits(settings)
+    portal, portal_error = _load_portal(settings, roster)
     now = _now()
     try:
         # Not `Path.exists`: it calls a file that cannot be looked at absent.
@@ -522,7 +559,8 @@ def _newsroom_status() -> int:
             print("no newsroom data yet")
             return 0
         lines = _status_of_database(
-            db, config, now, roster, interview, interview_error=interview_error, portraits_error=portraits_error
+            db, config, now, roster, interview, interview_error=interview_error, portraits_error=portraits_error,
+            portal=portal, portal_error=portal_error,
         )
         marks = ", ".join("?" * len(roster.editors))
         answering = db.execute(
@@ -532,7 +570,7 @@ def _newsroom_status() -> int:
         ).fetchone()[0]
         routed = db.execute(
             "SELECT routed_via FROM attempt WHERE routed_via IS NOT NULL"
-            " AND purpose NOT IN ('portrait', 'painting') ORDER BY id DESC LIMIT 1"
+            " AND purpose NOT IN ('portrait', 'painting', 'translation') ORDER BY id DESC LIMIT 1"
         ).fetchone()
 
     on_duty = key_error = None
@@ -775,6 +813,148 @@ def _portrait_outcome(
     return line
 
 
+def _translation_command(args: argparse.Namespace) -> int:
+    """List, show, sheet, withdraw and restore. None takes the newsroom lock: a withdrawal must not wait."""
+    settings = _settings()
+    writes = args.command in ("translation-withdraw", "translation-restore")
+    listing = args.command == "translations" and args.kind is None
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        # Only a list or a page that was asked for and is empty has done what was asked.
+        reads = args.command == "translations"
+        print("no newsroom data yet", file=sys.stdout if reads else sys.stderr)
+        return 0 if reads else 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+
+    portal_error = None
+    open_it = open_db_frontdesk if writes else open_db_readonly
+    with closing(open_it(settings.db_file)) as db:
+        if not writes:
+            db.execute("BEGIN")  # one snapshot, though a run may be writing
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                print("no newsroom data yet")
+                return 0
+        try:
+            if listing:
+                # Only the list needs settings: a slip in them must not hinder a withdrawal.
+                roster = load_roster(settings.roster_file)
+                config = load_newsroom_config(settings.newsroom_file, roster)
+                portal, portal_error = _load_portal(settings, roster)
+                lines = list_translations(db, portal, config.timezone)
+            else:
+                piece = piece_of(db, args.kind, args.number)
+                if args.command == "translations":
+                    lines = show_translation(db, piece)
+                elif args.command == "translation-sheet":
+                    lines = [translation_sheet(db, piece)]
+                elif args.command == "translation-withdraw":
+                    lines = [withdraw_translation(db, piece, _now())]
+                else:
+                    lines = [restore_translation(db, piece, _now())]
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+    print("\n".join(lines))
+    if portal_error is not None:
+        print(portal_error, file=sys.stderr)
+        return 1
+    return 0
+
+
+def _translate_command(args: argparse.Namespace) -> int:
+    """Remake and import, under the newsroom's lock: a firing must not translate the same piece meanwhile."""
+    settings = _settings()
+    roster = load_roster(settings.roster_file)
+    portal, portal_error = _load_portal(settings, roster)
+    if portal_error is not None:
+        print(portal_error, file=sys.stderr)
+        return 1
+    try:
+        # Before the lock, which would create the data directory, and for a message of its own.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet", file=sys.stderr)
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    remakes = args.command == "translation-remake"
+    translator = None
+    if remakes and args.translator is not None:
+        translator = portal.translator(args.translator)
+        if translator is None:
+            names = ", ".join(choice.name for choice in portal.translators)
+            print(f"no translator {one_line(args.translator)!r}; choose from: {names}", file=sys.stderr)
+            return 1
+    config = load_newsroom_config(settings.newsroom_file, roster)
+    try:
+        with _newsroom_lock(settings.data_dir) as locked:
+            if not locked:
+                print("a newsroom run is in progress; try again when it has finished", file=sys.stderr)
+                return 1
+            # An import makes no call: it needs no gateway and no key.
+            gateway = make_client(settings) if remakes else nullcontext()
+            with closing(open_db_frontdesk(settings.db_file)) as db, gateway as client:
+                newsroom = Newsroom(db, client, roster, (), config, clock=_now, portal=portal)
+                try:
+                    piece = piece_of(db, args.kind, args.number)
+                    # Before any call, and before the file is looked at.
+                    if not _shown(db, piece):
+                        raise ValueError(f"no visitor can see {piece.kind} {piece.id}: nothing done")
+                    if not remakes:
+                        print(import_translation(newsroom, piece, args.translator, _translation_file(args.file)))
+                        return 0
+                except ValueError as error:
+                    print(one_line(str(error)), file=sys.stderr)
+                    return 1
+                translator = translator or portal.translators[0]
+                outcome = remake_translation(newsroom, piece, translator)
+                line = _translation_outcome(db, piece, translator, outcome)
+    except OSError as error:
+        return _cannot_use(error, settings.data_dir)
+    made = isinstance(outcome, TranslationMade) and outcome.public
+    print(line, file=sys.stdout if made else sys.stderr)
+    return 0 if made else 1
+
+
+def _translation_file(path: str) -> str:
+    """The text of a file with a translation; `ValueError` with the message where it cannot be taken."""
+    name = one_line(path)
+    try:
+        with open(path, "rb") as file:
+            data = file.read(_TRANSLATION_FILE_BYTES + 1)
+    except OSError as error:
+        raise ValueError(f"cannot read {name}: {error.strerror}") from None
+    if len(data) > _TRANSLATION_FILE_BYTES:
+        raise ValueError(f"{name} is larger than 1 MB")
+    try:
+        return data.decode("utf-8-sig")  # an editor may have put a mark at the start
+    except UnicodeDecodeError:
+        raise ValueError(f"{name} is not UTF-8 text") from None
+
+
+def _translation_outcome(
+    db: sqlite3.Connection,
+    piece: Piece,
+    translator: Translator,
+    outcome: TranslationMade | TranslationFailed | TranslationUnreached,
+) -> str:
+    """What a remake came to, and after a failure what is still there."""
+    name = f"{piece.kind} {piece.id}"
+    if isinstance(outcome, TranslationMade):
+        if outcome.public:
+            return f"translation of {name} is public, translated by {translator.name}"
+        return f"translation of {name} is kept but not public: the piece or its translation was changed meanwhile"
+    if isinstance(outcome, TranslationUnreached):
+        return "no translation made: the gateway was not reached"
+    line = f"no translation made: {outcome.reason}"
+    if public_translation(db, piece) is not None:
+        line += "; the present one stays"
+    return line
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         # A path whose name is not UTF-8 is printed with the bytes it has, not a traceback after the work is done.
@@ -820,7 +1000,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("portrait-restore", help="make that portrait the public one again").add_argument(
         "portrait_id", type=int
     )
+    kinds = ("duel", "interview", "portrait")
+    listing = commands.add_parser("translations", help="list the translations, or show one beside its original")
+    listing.add_argument("kind", nargs="?", choices=kinds)
+    listing.add_argument("number", nargs="?", type=int)
+    for name, text in (
+        ("translation-remake", "translate a piece anew"),
+        ("translation-withdraw", "take a piece's translation down"),
+        ("translation-restore", "put a withdrawn translation back"),
+        ("translation-sheet", "write out what is to be translated, for a translator outside the gateway"),
+        ("translation-import", "take in a translation from a file"),
+    ):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("kind", choices=kinds)
+        command.add_argument("number", type=int)
+        if name == "translation-remake":
+            command.add_argument("--translator", metavar="NAME", help="instead of the first of the settings")
+        if name == "translation-import":
+            command.add_argument("file", metavar="FILE")
+            command.add_argument("--translator", metavar="NAME", required=True, help="the model that translated")
     args = parser.parse_args(argv)
+    if args.command == "translations" and args.kind is not None and args.number is None:
+        parser.error("say the number of the " + args.kind)
     try:
         if args.command == "poll-once":
             return _poll_once()
@@ -848,6 +1049,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _paint_command(args)
         if args.command.startswith("portrait"):
             return _portrait_command(args)
+        if args.command in ("translation-remake", "translation-import"):
+            return _translate_command(args)
+        if args.command.startswith("translation"):
+            return _translation_command(args)
         settings = _settings()
         roster = load_roster(settings.roster_file)
         if args.command == "models":

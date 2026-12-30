@@ -11,6 +11,7 @@ import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import flask
@@ -19,6 +20,7 @@ import pytest
 from conftest import FROZEN_ENV, KEY
 from frontdesk_app import OPERATOR, OPERATOR_TOML
 from frontdesk_data import add_matchup, add_votes
+from newsroom_data import START, Clock, translated
 from test_db import (
     schema_not_utf_8,
     stored_text_not_utf_8,
@@ -27,6 +29,9 @@ from test_db import (
 )
 from test_portrait_admin import add_failure, add_portrait
 from test_portraits import PICTURE
+from test_translations import FIRST, ONE, SECOND, TWO, UP, add_duel
+from test_translations import add_interview as add_translated_interview
+from test_translations import add_portrait as add_translated_portrait
 from werkzeug.serving import make_server
 
 from aiportal import cli, pictures
@@ -1874,3 +1879,189 @@ def test_stored_words_of_a_model_that_cannot_be_asked_are_repainted(portraits_cl
     assert run(capsys, "portrait-repaint", UNKNOWN_UPSTREAM) == (
         0, f"portrait 1 of {UNKNOWN_UPSTREAM} is public, painted by flux-2-klein-9b\n", ""
     )
+
+
+# The translations' commands.
+
+PORTAL_ON = str(Path(__file__).parent / "data" / "portal.toml")
+NEON = "Gemini Neon"
+
+
+@pytest.fixture
+def translations_cli(monkeypatch, standin_cli, tmp_path):
+    """A database with an open duel, an interview and a portrait, none translated."""
+    monkeypatch.setattr(cli, "_now", lambda: START)
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        store = SimpleNamespace(db=db, clock=Clock())
+        add_duel(store)
+        add_translated_interview(store, age=1)
+        add_translated_portrait(store, age=2)
+    standin_cli._behaviours[ONE] = translated(UP[ONE])
+    return standin_cli
+
+
+def stored(tmp_path, sql):
+    with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+        return db.execute(sql).fetchall()
+
+
+def test_translation_commands_from_the_remake_to_the_restore(translations_cli, tmp_path, capsys):
+    assert run(capsys, "translations")[:2] == (0, "duel  1  waiting\ninterview  1  waiting\nportrait  1  waiting\n")
+    assert run(capsys, "translations", "duel", "1") == (1, "", "duel 1 has no translation\n")
+
+    assert run(capsys, "translation-remake", "duel", "1") == (0, f"translation of duel 1 is public, translated by {FIRST}\n", "")
+    code, out, _ = run(capsys, "translations", "duel", "1")
+    assert code == 0 and out.startswith(f"duel 1: public, translated by {FIRST}\n\ntext 1: What is the sea?\n")
+    assert run(capsys, "translations")[1].startswith(f"duel  1  public  {FIRST}  2026-12-25\n")
+
+    # Withdrawing and restoring do not wait for a run.
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert run(capsys, "translation-withdraw", "duel", "1") == (0, "translation of duel 1 withdrawn\n", "")
+        assert run(capsys, "translation-restore", "duel", "1") == (0, "translation of duel 1 is public\n", "")
+        for command in (["translation-remake", "duel", "1"], ["translation-import", "duel", "1", "f", "--translator", "N"]):
+            assert run(capsys, *command) == (1, "", "a newsroom run is in progress; try again when it has finished\n")
+    assert run(capsys, "translation-restore", "duel", "1")[::2] == (1, "duel 1 already has a public translation\n")
+    assert run(capsys, "translation-withdraw", "interview", "1")[::2] == (1, "interview 1 has no public translation\n")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["translations"], ["translation-remake"], ["translation-withdraw"], ["translation-restore"],
+        ["translation-sheet"], ["translation-import", "--translator", "N"],
+    ],
+    ids=lambda command: command[0],
+)
+def test_a_translation_command_for_what_is_not_there(translations_cli, capsys, command):
+    name, *options = command
+    files = ["f"] if name == "translation-import" else []
+    assert run(capsys, name, "duel", "99", *files, *options) == (1, "", "there is no published duel 99\n")
+    big = str(2**70)
+    assert run(capsys, name, "portrait", big, *files, *options)[2] == f"there is no painted portrait {big}\n"
+    assert translations_cli.requests == []
+
+
+def test_translations_takes_a_kind_with_its_number_only(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["translations", "duel"])
+    with pytest.raises(SystemExit):
+        cli.main(["translations", "painting", "1"])
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    "command, code", [(["translations"], 0), (["translation-withdraw", "duel", "1"], 1),
+                      (["translation-sheet", "duel", "1"], 1), (["translation-remake", "duel", "1"], 1),
+                      (["translation-import", "duel", "1", "f", "--translator", "N"], 1)]
+)
+def test_a_translation_command_without_a_database(standin_cli, tmp_path, capsys, command, code):
+    assert cli.main(command) == code
+    captured = capsys.readouterr()
+    assert (captured.out if code == 0 else captured.err) == "no newsroom data yet\n"
+    assert not (tmp_path / "data").exists()
+
+
+def test_translation_remake_with_an_unknown_translator_names_the_known_ones(translations_cli, capsys):
+    assert run(capsys, "translation-remake", "duel", "1", "--translator", "No\x1bne") == (
+        1, "", f"no translator 'None'; choose from: {FIRST}, {SECOND}\n"
+    )
+    assert translations_cli.requests == []
+
+
+def test_translation_remake_with_another_translator(translations_cli, capsys):
+    translations_cli._behaviours[TWO] = translated(UP[TWO])
+    assert run(capsys, "translation-remake", "interview", "1", "--translator", SECOND)[:2] == (
+        0, f"translation of interview 1 is public, translated by {SECOND}\n"
+    )
+
+
+def test_translation_remake_of_a_hidden_piece_makes_no_call(translations_cli, tmp_path, capsys):
+    with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+        db.execute("UPDATE interview SET withdrawn_at = ?", (to_db(START),))
+        db.commit()
+    assert run(capsys, "translation-remake", "interview", "1") == (
+        1, "", "no visitor can see interview 1: nothing done\n"
+    )
+    # Before the file is looked at.
+    assert run(capsys, "translation-import", "interview", "1", str(tmp_path / "none"), "--translator", "N")[2] == (
+        "no visitor can see interview 1: nothing done\n"
+    )
+    assert translations_cli.requests == []
+
+
+def test_a_failed_translation_remake_says_what_stays(translations_cli, capsys):
+    assert run(capsys, "translation-remake", "interview", "1")[0] == 0
+    translations_cli._behaviours[ONE] = translated(UP[ONE], str)
+    code, out, err = run(capsys, "translation-remake", "interview", "1")
+    assert (code, out) == (1, "")
+    assert err.startswith("no translation made: not_greek") and err.endswith("; the present one stays\n")
+
+
+def test_translation_remake_with_unusable_settings(translations_cli, monkeypatch, tmp_path, capsys):
+    path = tmp_path / "no-portal.toml"
+    monkeypatch.setenv("AIPORTAL_PORTAL_FILE", str(path))
+    for command in (
+        ["translation-remake", "duel", "1", "--translator", FIRST],
+        ["translation-import", "duel", "1", "f", "--translator", "N"],
+    ):
+        code, out, err = run(capsys, *command)
+        assert (code, out) == (1, "") and str(path) in err
+    assert translations_cli.requests == []
+
+    # The list still shows what is stored, and a withdrawal needs no settings.
+    code, out, err = run(capsys, "translations")
+    assert (code, out) == (1, "no translations yet\n") and str(path) in err
+    assert run(capsys, "translation-withdraw", "duel", "1")[2] == "duel 1 has no public translation\n"
+
+
+def test_translation_sheet_and_import(translations_cli, tmp_path, monkeypatch, capsys):
+    # No key file and no gateway.
+    monkeypatch.setattr(cli, "make_client", REAL_MAKE_CLIENT)
+    code, sheet, err = run(capsys, "translation-sheet", "interview", "1")
+    assert (code, err) == (0, "") and sheet.startswith("== interview 1 text 1 ==\nTranslate the numbered")
+    path = tmp_path / "answer.txt"
+    path.write_text("\ufeff== interview 1 text 1 ==\n[1] λέξη λέξη λέξη λέξη\n[2] λέξη λέξη λέξη λέξη\n", "utf-8")
+
+    command = ["translation-import", "interview", "1", str(path), "--translator", NEON]
+    assert run(capsys, *command) == (0, f"translation of interview 1 is public, translated by {NEON}\n", "")
+    assert run(capsys, "translations", "interview", "1")[1].startswith(f"interview 1: public, translated by {NEON}")
+    assert translations_cli.requests == []
+
+
+@pytest.mark.parametrize("content", [None, b"\xff\xfe\x00", b"x" * 1_000_001, b"nothing", "directory"])
+def test_a_bad_translation_file(translations_cli, tmp_path, capsys, content):
+    path = tmp_path / "answer.txt"
+    if content == "directory":
+        path.mkdir()
+    elif content is not None:
+        path.write_bytes(content)
+    code, out, err = run(capsys, "translation-import", "interview", "1", str(path), "--translator", NEON)
+    assert (code, out) == (1, "") and err.count("\n") == 1 and "Traceback" not in err
+    assert stored(tmp_path, "SELECT count(*) FROM translation") == [(0,)]
+
+
+def test_newsroom_status_says_how_the_translations_stand(translations_cli, monkeypatch, capsys):
+    monkeypatch.setenv("AIPORTAL_PORTAL_FILE", PORTAL_ON)
+    lines = status(capsys)
+    assert "translations: 0 public, 0 unfinished, 3 waiting" in lines
+    assert "open duel 1 has no Greek translation" in lines
+
+
+def test_newsroom_status_with_unusable_portal_settings(translations_cli, monkeypatch, tmp_path, capsys):
+    path = tmp_path / "no-portal.toml"
+    monkeypatch.setenv("AIPORTAL_PORTAL_FILE", str(path))
+    lines = status(capsys)
+    assert [line for line in lines if line.startswith("portal settings: ") and str(path) in line]
+    assert not [line for line in lines if line.startswith("translations:")]
+
+
+def test_newsroom_status_passes_over_the_translators_route(translations_cli, tmp_path, capsys):
+    with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+        for purpose, via in (("answer", "host/writer"), ("translation", "host/translator")):
+            db.execute(
+                "INSERT INTO attempt (editor_id, purpose, started_at, routed_via) VALUES ('e', ?, ?, ?)",
+                (purpose, to_db(START), via),
+            )
+        db.commit()
+    assert status(capsys)[-1] == "last routed via: host/writer"

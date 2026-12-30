@@ -677,6 +677,64 @@ def remake_translation(
     return TranslationMade(translation_id, public)
 
 
+def import_translation(newsroom: Newsroom, piece: Piece, translator: str, content: str) -> str:
+    """The owner's command: a whole translation from a file, made outside the gateway. No call is made.
+
+    The file holds the `==` lines of the piece's sheet, each with the numbered Greek lines of its text.
+    `ValueError` refuses the whole file; nothing is written then.
+    """
+    name = f"{piece.kind} {piece.id}"
+    hidden = f"no visitor can see {name}: nothing done"
+    if not _shown(newsroom.db, piece):
+        raise ValueError(hidden)
+    if not (1 <= len(translator) <= 60 and translator.isprintable() and translator == translator.strip()):
+        raise ValueError("the translator's name must be 1 to 60 printable characters, with no blanks around it")
+    writers = {known.casefold() for editor in newsroom.roster.editors for known in (editor.id, editor.display_name)}
+    if translator.casefold() in writers:
+        raise ValueError(f"{translator} writes for the site: no writer may be named as the translator")
+    texts = texts_of(newsroom.db, piece)
+    headers = {f"== {name} text {text.id} ==": text.id for text in texts}
+    blocks: dict[int, list[str]] = {}
+    block = None
+    for line in _clean(content).split("\n"):
+        line = line.strip()
+        if line.startswith("=="):
+            # Not echoed: the line is from the file.
+            if line not in headers:
+                raise ValueError(f"the file has a == line that is not a line of this piece, {name}")
+            if headers[line] in blocks:
+                raise ValueError(f"the file has the line {line} twice")
+            block = blocks[headers[line]] = []
+        elif line:
+            if block is None:
+                raise ValueError("the file has text before the first == line")
+            block.append(line)
+    for header, text_id in headers.items():
+        if text_id not in blocks:
+            raise ValueError(f"the file has no line {header}")
+    names = (*newsroom.roster.names(), *newsroom.portal.greek_names) if piece.kind == "duel" else None
+    made = []  # of each text: its id and its pairs
+    for text in texts:
+        sentences = split(text.text)
+        lines, codes = read("\n".join(blocks[text.id]), "stop", range(1, len(sentences) + 1))
+        codes = codes or check([sentence.text for sentence in sentences], lines, names)
+        if codes:
+            raise ValueError(f"{name}, text {text.id}: {', '.join(codes)}")
+        pairs = [[sentence.paragraph, sentence.text, line] for sentence, line in zip(sentences, lines)]
+        made.append((text.id, pairs))
+    with transaction(newsroom.db):
+        # Again: a withdrawal of the piece does not wait for this command.
+        if not _shown(newsroom.db, piece):
+            raise ValueError(hidden)
+        _drop_making(newsroom, piece, _GREEK)
+        _replace_public(newsroom, piece, _GREEK)
+        now = to_db(newsroom.clock())
+        translation_id = _insert_translation(newsroom, piece, _GREEK, translator, "public", "command", now)
+        for text_id, pairs in made:
+            _insert_part(newsroom, translation_id, text_id, 1, 1, pairs, "file")
+    return f"translation of {name} is public, translated by {translator}"
+
+
 def _answer_command(
     newsroom: Newsroom, piece: Piece, language: str, translator: Translator, title: str, numbered: list
 ) -> tuple[int, Attempt] | TranslationFailed | TranslationUnreached:

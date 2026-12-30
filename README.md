@@ -101,6 +101,13 @@ file only and is never printed or logged.
 | `uv run aiportal portrait-repaint <model> [--painter NAME]` | the same words, a new picture |
 | `uv run aiportal portrait-withdraw <model>` | takes the portrait down at once |
 | `uv run aiportal portrait-restore <number>` | makes that portrait the model's public one again, a withdrawn or a replaced one |
+| `uv run aiportal translations` | lists what can be translated, newest first, and how each stands |
+| `uv run aiportal translations <kind> <number>` | prints one translation, each sentence with its Greek beneath |
+| `uv run aiportal translation-remake <kind> <number> [--translator NAME]` | translates a piece anew |
+| `uv run aiportal translation-withdraw <kind> <number>` | takes a translation down at once |
+| `uv run aiportal translation-restore <kind> <number>` | makes the newest withdrawn translation public again |
+| `uv run aiportal translation-sheet <kind> <number>` | writes out what is to be translated |
+| `uv run aiportal translation-import <kind> <number> FILE --translator NAME` | takes in a translation from a file |
 
 Settings, each an environment variable with a default:
 
@@ -149,6 +156,22 @@ gateway's own estimate.
 switch for each, the limits of their calls and of their time, the translators, the first being
 asked first, and the Greek names that a translated answer of an open matchup may not hold.
 `AIPORTAL_PORTAL_FILE` names another file.
+
+A translation command names a piece by its kind, `duel`, `interview` or `portrait`, and its
+number. A piece is in Greek whole or not at all. The newsroom never remakes a withdrawn translation;
+`translation-remake` and `translation-import` can, and the old one stays until the new one has
+passed. Both refuse a piece that no visitor can see, and refuse while a newsroom run is in progress;
+withdraw and restore act at once. A mistake in `config/portal.toml` does not stop the list, the
+withdrawal or the restoring.
+
+A translator outside the gateway can be used too, in three steps:
+
+1. `uv run aiportal translation-sheet duel 3 > sheet.txt`, and give the translator that file.
+2. Put its answer into a new file, say `greek.txt`: each `== ... ==` line of the sheet, followed by
+   the numbered Greek lines of that text and nothing else.
+3. `uv run aiportal translation-import duel 3 greek.txt --translator "Name of the model"`. The name
+   is shown on the site. The file passes the same checks as any translator's answer; if one fails,
+   nothing is stored, and the message says which.
 
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
 machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
