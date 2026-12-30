@@ -260,7 +260,9 @@ Release: among the checks before the stop, `sudo -u aiportal-web cat /etc/aiport
 - Consumes: `Operator`, `consent(now)`, `Signer.stop_value`, `is_stop_value`, `counting.stop`.
 - Produces: `GET /privacy` (endpoint `privacy`), `POST /privacy/stop` (endpoint `stop_counting`).
 
-The stop form is shown, once in each language, only to a counted reader; its hidden field is `value`. Order of checks in the POST: a foreign `Origin` 403, as for a vote; the vote's limiter, by `_rate_key(address)`, all requests without a usable address sharing one key. `_rate_key` now cuts an IPv6 address to its /64 network, so that the page's words about memory are true and one network cannot pass as many; then the cookie and the value: a missing, false or foreign one 400 `This page is out of date. Reload it and try again.` Then the number is erased, `aiportal_count` removed, and 303 to `/privacy`. No IPv4 address is needed.
+The stop form is shown, once in each language, only to a counted reader; its hidden field is `value`. Order of checks in the POST: a foreign `Origin` 403, as for a vote; the vote's limiter, by `_rate_key(address)`, all requests without a usable address sharing one key. `_rate_key` now cuts an IPv6 address to its /64 network, so that the page's words about memory are true and one network cannot pass as many; then the cookie and the value: a missing, false or foreign one 400 `This page is out of date. Open the Privacy page again.` with a link `Privacy` to `/privacy` Then the number is erased, `aiportal_count` removed, and 303 to `/privacy`. No IPv4 address is needed.
+
+The bold words that open a paragraph are headings, without their full stop or colon: `h2` in English; the Greek title is an `h2`, its parts `h3`. "Only if you tick the box beside the vote:" and the like stay as text. Under the `h1` stands a link `Ελληνικά` (`lang="el"`) to the Greek section.
 
 English copy, exact (`{...}` from the operator's file):
 
@@ -271,18 +273,19 @@ English copy, exact (`{...}` from the operator's file):
 >
 > **Voting or skipping.** The site needs the following so that each reader votes once:
 > - A cookie, `aiportal_vote`, with a random number for each matchup still open in which you voted or skipped. It ends when the last of them closes, at most a day later.
-> - Beside your vote or skip: that number and a scrambled form of the network your address belongs to. Your address itself is not stored. Both are erased shortly after voting has closed, normally within minutes. From then on the vote carries neither.
-> - Your network's address is also held in memory for a short time, to limit how many requests one network can send in a minute.
+> - Beside your vote or skip: that number and a scrambled form of the network your address belongs to. Your address itself is not stored. Someone who holds the site's database could work out the network from the scrambled form. Both are erased shortly after voting has closed, normally within a quarter of an hour.
+> - What stays: the vote or skip itself, its time, whether it counted, and the order in which you saw the answers. It then carries neither the number nor the network.
+> - Your network's address is also held in memory, to limit how many requests one network can send in a minute. It is dropped at the first request the site gets after that minute.
 >
 > The legal ground is the operator's legitimate interest in a fair vote (GDPR, article 6(1)(f)). The cookie is needed for the vote you ask for, so the law does not require your consent for it (Greek law 3471/2006, article 4(5)).
 >
 > **Being counted as a returning reader.** Only if you tick the box beside the vote:
 > - A second cookie, `aiportal_count`, with another random number. It ends 180 days after you ticked the box at the latest, and later visits do not lengthen it.
-> - On the server: that number and the days on which you voted or skipped. Not what you voted, on which matchup, or from where. On a day with very few votes, the day alone can hint at which vote was yours. All of it is erased shortly after the cookie ends, normally within minutes.
+> - On the server: that number, the day it ends, and the days on which you sent a vote or skip. Not what you voted, on which matchup, or from where. On a day with very few votes, the day alone can hint at which vote was yours. All of it is erased when you press the button on this page, otherwise shortly after the 180 days, normally within a quarter of an hour. Deleting the cookie yourself does not erase it.
 >
 > The legal ground is your consent (GDPR, article 6(1)(a); law 3471/2006, article 4(5)). You can take it back here at any time, and you can vote without it.
 >
-> [counted: `This browser is counted.` and the button `Stop counting me`] [not counted: `This browser is not counted.`]
+> [counted: `This browser is counted.` and the button `Stop counting me`] [not counted: `This browser is not counted.`] [the database cannot be read: `The site cannot tell right now whether this browser is counted.`]
 >
 > **Backups.** The site keeps its fourteen latest daily backups, so erased data is normally gone from them after 14 days.
 >
@@ -295,22 +298,23 @@ Greek copy, exact, in a `<section lang="el">` under it:
 > # Απόρρητο
 > **Ποιος έχει την ευθύνη του ιστοτόπου.** {name_el}, {address_el}. E-mail: {email}. Δεν υπάρχει εταιρεία πίσω από αυτόν, ούτε διαφημίσεις, παρακολούθηση ή cookies τρίτων.
 >
-> **Ανάγνωση.** Όταν απλώς διαβάζετε, ο ιστότοπος δεν τοποθετεί κανένα cookie και δεν αποθηκεύει τίποτα για εσάς. Μετρά πόσες σελίδες εμφανίζει κάθε μέρα, όχι ποιος τις ζήτησε. Δεν καταγράφει διευθύνσεις αναγνωστών.
+> **Ανάγνωση.** Όταν απλώς διαβάζετε, ο ιστότοπος δεν τοποθετεί κανένα cookie και δεν αποθηκεύει τίποτα για εσάς. Μετρά πόσες σελίδες εμφανίζει κάθε μέρα, όχι ποιος τις ζήτησε. Δεν γράφει διευθύνσεις αναγνωστών στα αρχεία καταγραφής του.
 >
 > **Ψήφος ή παράλειψη.** Για να ψηφίζει ο κάθε αναγνώστης μία φορά, ο ιστότοπος χρειάζεται τα εξής:
 > - Ένα cookie, `aiportal_vote`, με έναν τυχαίο αριθμό για κάθε ανοιχτή αναμέτρηση στην οποία ψηφίσατε ή επιλέξατε παράλειψη. Λήγει όταν κλείσει η τελευταία από αυτές, το πολύ μία ημέρα αργότερα.
-> - Δίπλα στην ψήφο ή την παράλειψη: αυτόν τον αριθμό και μια κωδικοποιημένη μορφή του δικτύου στο οποίο ανήκει η διεύθυνσή σας. Η ίδια η διεύθυνση δεν αποθηκεύεται. Και τα δύο διαγράφονται λίγο μετά το κλείσιμο της ψηφοφορίας, συνήθως μέσα σε λίγα λεπτά. Από τότε η ψήφος δεν συνοδεύεται από κανένα από τα δύο.
-> - Η διεύθυνση του δικτύου σας κρατιέται επίσης για λίγο στη μνήμη, ώστε να περιορίζεται το πόσα αιτήματα στέλνει ένα δίκτυο το λεπτό.
+> - Δίπλα στην ψήφο ή την παράλειψη: αυτόν τον αριθμό και μια κωδικοποιημένη μορφή του δικτύου στο οποίο ανήκει η διεύθυνσή σας. Η ίδια η διεύθυνση δεν αποθηκεύεται. Όποιος έχει στα χέρια του τη βάση δεδομένων του ιστοτόπου θα μπορούσε να βρει το δίκτυο από την κωδικοποιημένη μορφή. Και τα δύο διαγράφονται λίγο μετά το κλείσιμο της ψηφοφορίας, συνήθως μέσα σε ένα τέταρτο της ώρας.
+> - Τι μένει: η ίδια η ψήφος ή η παράλειψη, η ώρα της, το αν μέτρησε, και η σειρά με την οποία είδατε τις απαντήσεις. Από τότε δεν συνοδεύεται ούτε από τον αριθμό ούτε από το δίκτυο.
+> - Η διεύθυνση του δικτύου σας κρατιέται επίσης στη μνήμη, ώστε να περιορίζεται το πόσα αιτήματα στέλνει ένα δίκτυο το λεπτό. Σβήνεται με το πρώτο αίτημα που δέχεται ο ιστότοπος μετά από αυτό το λεπτό.
 >
 > Νομική βάση είναι το έννομο συμφέρον του υπευθύνου για μια δίκαιη ψηφοφορία (ΓΚΠΔ, άρθρο 6 παρ. 1 στ΄). Το cookie είναι απαραίτητο για την ψήφο που ζητάτε, γι' αυτό ο νόμος δεν απαιτεί τη συγκατάθεσή σας (ν. 3471/2006, άρθρο 4 παρ. 5).
 >
 > **Μέτρηση όσων επιστρέφουν.** Μόνο αν σημειώσετε το τετραγωνάκι δίπλα στην ψήφο:
 > - Ένα δεύτερο cookie, `aiportal_count`, με έναν άλλο τυχαίο αριθμό. Λήγει το αργότερο 180 ημέρες αφότου σημειώσατε το τετραγωνάκι, και οι επόμενες επισκέψεις δεν το παρατείνουν.
-> - Στον διακομιστή: αυτός ο αριθμός και οι ημέρες στις οποίες ψηφίσατε ή επιλέξατε παράλειψη. Όχι τι ψηφίσατε, σε ποια αναμέτρηση ή από πού. Σε μια ημέρα με πολύ λίγες ψήφους, η ημέρα από μόνη της μπορεί να δείχνει ποια ψήφος ήταν η δική σας. Όλα διαγράφονται λίγο μετά τη λήξη του cookie, συνήθως μέσα σε λίγα λεπτά.
+> - Στον διακομιστή: αυτός ο αριθμός, η ημέρα λήξης του και οι ημέρες στις οποίες στείλατε ψήφο ή παράλειψη. Όχι τι ψηφίσατε, σε ποια αναμέτρηση ή από πού. Σε μια ημέρα με πολύ λίγες ψήφους, η ημέρα από μόνη της μπορεί να δείχνει ποια ψήφος ήταν η δική σας. Όλα διαγράφονται όταν πατήσετε το κουμπί αυτής της σελίδας, αλλιώς λίγο μετά τις 180 ημέρες, συνήθως μέσα σε ένα τέταρτο της ώρας. Αν σβήσετε εσείς το cookie, δεν διαγράφονται.
 >
 > Νομική βάση είναι η συγκατάθεσή σας (ΓΚΠΔ, άρθρο 6 παρ. 1 α΄· ν. 3471/2006, άρθρο 4 παρ. 5). Μπορείτε να την ανακαλέσετε εδώ όποτε θέλετε, και μπορείτε να ψηφίζετε χωρίς αυτήν.
 >
-> [`Αυτός ο browser μετριέται.` και το κουμπί `Μη με μετράτε πια`] [`Αυτός ο browser δεν μετριέται.`]
+> [`Αυτός ο browser μετριέται.` και το κουμπί `Μη με μετράτε πια`] [`Αυτός ο browser δεν μετριέται.`] [`Ο ιστότοπος δεν μπορεί να πει αυτή τη στιγμή αν αυτός ο browser μετριέται.`]
 >
 > **Αντίγραφα ασφαλείας.** Ο ιστότοπος κρατά τα δεκατέσσερα τελευταία ημερήσια αντίγραφα, οπότε όσα διαγράφονται φεύγουν κανονικά και από αυτά μετά από 14 ημέρες.
 >
@@ -342,3 +346,4 @@ About, section Privacy, becomes: `Reading the site sets no cookie. Voting or ski
 
 Panel round 1 (own pass 1 finding, agy 10): all folded. Two fixes differ from the proposed ones: the upgrade reads the clock once instead of erasing a second time, and the whole newsroom file stays checked at the front desk's start (decision 7).
 Panel round 2 (agy, 3 findings, all MINOR): all folded, two of them as tests.
+Review of Task 7 (18:13): the copy now names what stays with a vote, the stored end day, what deleting the cookie does not do, and when the network's address is dropped; the owner reads the changed sentences.
