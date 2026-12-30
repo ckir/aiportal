@@ -28,6 +28,7 @@ from test_db import (
     version_4_file,
     version_6_file,
 )
+from test_paintings import Engine
 from test_portrait_admin import add_failure, add_portrait
 from test_portraits import PICTURE
 from test_translations import FIRST, ONE, SECOND, TWO, UP, add_duel
@@ -35,7 +36,7 @@ from test_translations import add_interview as add_translated_interview
 from test_translations import add_portrait as add_translated_portrait
 from werkzeug.serving import make_server
 
-from aiportal import cli, pictures
+from aiportal import cli, paintings, pictures
 from aiportal.db import SCHEMA_VERSION, open_db, to_db
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import load_frontdesk_config
@@ -2094,3 +2095,95 @@ def test_newsroom_status_passes_over_the_translators_route(translations_cli, tmp
             )
         db.commit()
     assert status(capsys)[-1] == "last routed via: host/writer"
+
+
+# The faces: the owner's two commands.
+
+
+@pytest.fixture
+def faces_cli(monkeypatch, standin_cli, tmp_path):
+    """A database with one public portrait and a stand-in for the engine. No key and no gateway."""
+    monkeypatch.setattr(cli, "_now", lambda: START)
+    monkeypatch.setattr(cli, "make_client", REAL_MAKE_CLIENT)
+    engine = Engine()
+    monkeypatch.setattr(paintings, "run_engine", engine)
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_translated_portrait(SimpleNamespace(db=db, clock=Clock()))
+    return engine
+
+
+def test_faces_repaint_paints_every_face_and_one_models(faces_cli, tmp_path, capsys):
+    assert run(capsys, "faces-repaint") == (0, "face e en: painted\nface e el: nothing to paint\n", "")
+    assert run(capsys, "faces-repaint", "e")[0] == 0
+    assert len(faces_cli.calls) == 2
+    assert stored(tmp_path, "SELECT editor_id, language FROM painting") == [("e", "en")]
+
+
+def test_faces_repaint_that_fails_exits_1(faces_cli, capsys):
+    faces_cli.fails = "too slow"
+    assert run(capsys, "faces-repaint") == (1, "face e el: nothing to paint\n", "face e en: failed: too slow\n")
+
+
+def test_faces_repaint_for_a_model_without_a_portrait(faces_cli, capsys):
+    assert run(capsys, "faces-repaint", "no\x1bne") == (1, "", "none has no public portrait\n")
+    assert faces_cli.calls == []
+
+
+def test_faces_repaint_with_no_portrait_at_all(faces_cli, tmp_path, capsys):
+    with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+        db.execute("UPDATE portrait SET state = 'withdrawn'")
+        db.commit()
+    assert run(capsys, "faces-repaint") == (0, "no public portrait to paint from\n", "")
+
+
+def test_faces_repaint_takes_the_newsrooms_lock(faces_cli, tmp_path, capsys):
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert run(capsys, "faces-repaint") == (
+            1, "", "a newsroom run is in progress; try again when it has finished\n"
+        )
+    assert faces_cli.calls == []
+
+
+def test_faces_repaint_with_unusable_portal_settings_and_export_without_them(faces_cli, monkeypatch, tmp_path, capsys):
+    assert run(capsys, "faces-repaint")[0] == 0
+    path = tmp_path / "no-portal.toml"
+    monkeypatch.setenv("AIPORTAL_PORTAL_FILE", str(path))
+    code, out, err = run(capsys, "faces-repaint")
+    assert (code, out) == (1, "") and str(path) in err
+    assert run(capsys, "faces-export", str(tmp_path / "out"))[0] == 0
+
+
+def test_faces_export_writes_and_takes_no_lock(faces_cli, tmp_path, capsys):
+    assert run(capsys, "faces-repaint")[0] == 0
+    folder = tmp_path / "out"
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert run(capsys, "faces-export", str(folder)) == (
+            0, f"face e en: e-en.webp and e-en-near.webp\n1 face written to {folder}\n", ""
+        )
+    assert (folder / "e-en.webp").read_bytes() == b"large" and (folder / "e-en-near.webp").read_bytes() == b"near"
+
+    code, out, err = run(capsys, "faces-export", str(folder))
+    assert (code, out, err) == (1, "", f"the folder {folder} is not empty: nothing written\n")
+
+
+@pytest.mark.parametrize("command", [["faces-repaint"], ["faces-export", "out"]], ids=lambda command: command[0])
+@pytest.mark.parametrize("there", ["missing", "empty", "older"])
+def test_a_faces_command_without_a_usable_database(standin_cli, monkeypatch, tmp_path, capsys, command, there):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "data" / "aiportal.db"
+    path.parent.mkdir()
+    if there == "empty":
+        path.touch()
+    elif there == "older":
+        version_6_file(path)
+    code, out, err = run(capsys, *command)
+    assert (code, out) == (1, "") and err.count("\n") == 1
+    said = {"missing": "no newsroom data yet", "older": "db-upgrade", "empty": ""}[there]
+    assert said in err and not (tmp_path / "out").exists()
+    if there == "older":
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+    else:
+        assert path.exists() == (there == "empty") and (there == "missing" or path.stat().st_size == 0)

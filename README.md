@@ -108,6 +108,8 @@ file only and is never printed or logged.
 | `uv run aiportal translation-restore <kind> <number>` | makes the newest withdrawn translation public again |
 | `uv run aiportal translation-sheet <kind> <number>` | writes out what is to be translated |
 | `uv run aiportal translation-import <kind> <number> FILE --translator NAME` | takes in a translation from a file |
+| `uv run aiportal faces-repaint [MODEL]` | paints the faces anew: all, or one model's |
+| `uv run aiportal faces-export FOLDER` | writes the faces into a new or empty folder |
 
 Settings, each an environment variable with a default:
 
@@ -172,6 +174,18 @@ A translator outside the gateway can be used too, in three steps:
 3. `uv run aiportal translation-import duel 3 greek.txt --translator "Name of the model"`. The name
    is shown on the site. The file passes the same checks as any translator's answer; if one fails,
    nothing is stored, and the message says which.
+
+A model's face is painted out of its own words, on its public portrait, once in each language;
+the program paints it on this machine and calls no model. `faces-repaint` paints every face anew,
+or with a model's name that model's faces, whether the timer's painting is switched on or not. It
+says one line for each face and language, refuses while a newsroom run is in progress, and ends in
+failure when a face could not be painted.
+
+`uv run aiportal faces-export faces` writes each face that a visitor could see into the folder
+`faces`: `<model>-<language>.webp`, and `<model>-<language>-near.webp` for the close detail. The
+folder must be new or empty, and no file is ever written over or deleted. If a file cannot be
+written, the message names it and the export is not complete: export again into another folder.
+The paintings of single answers in open duels are never written out.
 
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
 machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser

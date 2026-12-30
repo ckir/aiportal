@@ -13,7 +13,7 @@ from contextlib import closing, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from aiportal import backup, wording
+from aiportal import backup, paintings, wording
 from aiportal.db import (
     SCHEMA_VERSION,
     DatabaseError,
@@ -43,6 +43,7 @@ from aiportal.newsroom_config import (
     load_prompts,
 )
 from aiportal.page_totals import KINDS, Totals, TotalsError, read_totals, totals_file
+from aiportal.painting_admin import export
 from aiportal.poll import authorship_or_none, poll_once, poll_report
 from aiportal.portal_config import PortalConfig, Translator, load_portal_config
 from aiportal.portrait_admin import (
@@ -957,6 +958,73 @@ def _translation_outcome(
     return line
 
 
+def _faces_repaint(args: argparse.Namespace) -> int:
+    """Under the newsroom's lock: a firing must not paint the same faces meanwhile. No model is called."""
+    settings = _settings()
+    roster = load_roster(settings.roster_file)
+    portal, portal_error = _load_portal(settings, roster)
+    if portal_error is not None:
+        print(portal_error, file=sys.stderr)
+        return 1
+    try:
+        # Before the lock, which would create the data directory, and for a message of its own.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet", file=sys.stderr)
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    config = load_newsroom_config(settings.newsroom_file, roster)
+    try:
+        with _newsroom_lock(settings.data_dir) as locked:
+            if not locked:
+                print("a newsroom run is in progress; try again when it has finished", file=sys.stderr)
+                return 1
+            with closing(open_db_frontdesk(settings.db_file)) as db:
+                newsroom = Newsroom(db, None, roster, (), config, clock=_now, portal=portal)
+                try:
+                    # Named here, so that it is looked up at each call.
+                    lines = paintings.paint_faces(newsroom, args.model_id, engine=paintings.run_engine)
+                except ValueError as error:
+                    print(error, file=sys.stderr)
+                    return 1
+    except OSError as error:
+        return _cannot_use(error, settings.data_dir)
+    if not lines:
+        print("no public portrait to paint from")
+    code = 0
+    for line in lines:
+        failed = ": failed: " in line
+        print(line, file=sys.stderr if failed else sys.stdout)
+        code = 1 if failed else code
+    return code
+
+
+def _faces_export(args: argparse.Namespace) -> int:
+    """Reads the database only, and takes no lock."""
+    settings = _settings()
+    try:
+        # Not `Path.exists`: it calls a file that cannot be looked at absent.
+        settings.db_file.stat()
+    except FileNotFoundError:
+        print("no newsroom data yet", file=sys.stderr)
+        return 1
+    except OSError as error:
+        return _cannot_use(error, settings.db_file)
+    with closing(open_db_readonly(settings.db_file)) as db:
+        db.execute("BEGIN")  # one snapshot, though a run may be writing
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            print("no newsroom data yet", file=sys.stderr)
+            return 1
+        try:
+            lines = export(db, Path(args.folder), _now())
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+    print("\n".join(lines))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         # A path whose name is not UTF-8 is printed with the bytes it has, not a traceback after the work is done.
@@ -1021,6 +1089,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "translation-import":
             command.add_argument("file", metavar="FILE")
             command.add_argument("--translator", metavar="NAME", required=True, help="the model that translated")
+    repaint_faces = commands.add_parser("faces-repaint", help="paint the faces anew: all, or one model's")
+    repaint_faces.add_argument("model_id", nargs="?", metavar="MODEL")
+    commands.add_parser("faces-export", help="write the faces into a new or empty folder").add_argument(
+        "folder", metavar="FOLDER"
+    )
     args = parser.parse_args(argv)
     if args.command == "translations" and args.kind is not None and args.number is None:
         parser.error("say the number of the " + args.kind)
@@ -1055,6 +1128,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _translate_command(args)
         if args.command.startswith("translation"):
             return _translation_command(args)
+        if args.command == "faces-repaint":
+            return _faces_repaint(args)
+        if args.command == "faces-export":
+            return _faces_export(args)
         settings = _settings()
         roster = load_roster(settings.roster_file)
         if args.command == "models":
