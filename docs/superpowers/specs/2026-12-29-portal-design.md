@@ -125,6 +125,7 @@ preferred 1 and changed after painting a face in Greek. **The owner confirmed 2*
    `translation-remake` makes a new one, also where there is none yet or it was marked failed, with a translator of choice. The old one stays until the new one succeeds and is then
    replaced by it, not overwritten, so that paintings made from the old wording disappear at once; `translation-withdraw`
    and `translation-restore` act at once. A duel's answers and an interview's answers are always handled together, so that no duel and no interview mixes translators or languages.
+   `translation-sheet` writes out what is to be translated and `translation-import` takes in a translation from a file, through the same checks and with the name of the model that made it (owner, 2026-12-30: agy translates and proofreads in the owner's sessions; the timer's translators do the daily work).
    Pages that gather several pieces (a model, a question) may, and credit each.
    A withdrawn one is never remade by the timer.
 8. **What the reader sees:** on every translated text "Translated into Greek by <translator>, another AI", and the original one click away on the same page.
