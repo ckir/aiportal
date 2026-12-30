@@ -171,6 +171,7 @@ Payloads: votes `{"<matchup id>": "<32 hex>"}`, count `{"n": "<32 hex>", "e": "2
 
 Rules:
 - The number of a vote: the voting cookie's for that duel, else the old cookie's, else the form's (`app.py:535`).
+- A duel's page shows the reaction of the voting cookie's number for that duel, else of the old cookie's.
 - A form's token carries the voting cookie's number for that duel, else a new one; never the old cookie's.
 - An answer to an accepted vote removes the old cookie. So does the first HTML page answered 200 to a GET (`after_request`; not pictures, the feed or files); both first move the old number into the voting cookie for every open duel in which it reacted and which the voting cookie does not hold.
 - If the database cannot be read for that, the page is served and the old cookie stays for the next time.
