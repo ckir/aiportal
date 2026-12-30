@@ -958,6 +958,11 @@ def test_eight_upgrades_at_once_all_succeed(tmp_path):
             assert raw.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
+def older_refused(path, version):
+    return (f"database {path} has schema version {version}; this program needs 5. On the public server only"
+            " ops/public/release.py upgrades it; elsewhere run aiportal db-upgrade")
+
+
 @pytest.mark.parametrize("version, make", [(1, version_1_file), (2, version_2_file), (3, version_3_file),
                                            (4, version_4_file)])
 def test_an_older_file_is_refused_and_left_as_it_was(tmp_path, version, make):
@@ -968,9 +973,7 @@ def test_an_older_file_is_refused_and_left_as_it_was(tmp_path, version, make):
     before = path.read_bytes()
     with pytest.raises(DatabaseError) as refused:
         open_db(path)
-    assert str(refused.value) == (
-        f"database {path} has schema version {version}; this program needs {SCHEMA_VERSION}: run aiportal db-upgrade"
-    )
+    assert str(refused.value) == older_refused(path, version)
     assert path.read_bytes() == before
 
 
@@ -1044,7 +1047,8 @@ def test_frontdesk_open_refuses_version_1_and_an_empty_file(tmp_path):
         before = path.read_bytes()
         with pytest.raises(DatabaseError) as e:
             open_db_frontdesk(path)
-        assert str(e.value) == f"database {path} has schema version {version}; this program knows 5"
+        said = older_refused(path, 1) if version else f"database {path} has schema version 0; this program knows 5"
+        assert str(e.value) == said
         assert path.read_bytes() == before
 
 
@@ -1066,7 +1070,7 @@ def test_frontdesk_open_refuses_version_2(tmp_path):
     before = path.read_bytes()
     with pytest.raises(DatabaseError) as e:
         open_db_frontdesk(path)
-    assert str(e.value) == f"database {path} has schema version 2; this program knows 5"
+    assert str(e.value) == older_refused(path, 2)
     assert path.read_bytes() == before
 
 
@@ -1075,7 +1079,25 @@ def test_readonly_open_refuses_version_1(tmp_path):
     version_1_file(path)
     with pytest.raises(DatabaseError) as e:
         open_db_readonly(path)
-    assert str(e.value) == f"database {path} has schema version 1; this program knows 5"
+    assert str(e.value) == older_refused(path, 1)
+
+
+@pytest.mark.parametrize("version, make", [(1, version_1_file), (2, version_2_file), (3, version_3_file),
+                                           (4, version_4_file)])
+def test_readonly_open_takes_an_older_file_when_asked(tmp_path, version, make):
+    path = tmp_path / "a.db"
+    make(path)
+    with closing(open_db_readonly(path, older=True)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == version
+
+
+def test_readonly_open_never_takes_a_newer_file(tmp_path):
+    path = tmp_path / "a.db"
+    open_db(path).close()
+    with closing(sqlite3.connect(path)) as raw:
+        raw.execute("PRAGMA user_version = 6")
+    with pytest.raises(DatabaseError, match="has schema version 6; this program knows 5"):
+        open_db_readonly(path, older=True)
 
 
 def schema_of(connection):

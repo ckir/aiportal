@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import random
@@ -60,7 +61,8 @@ PICTURE = picture()
 
 
 def words(mark="plain", age="sixty-one"):
-    return f"I am {age}. My mark is {mark}. " + " ".join(["word"] * 60)
+    """Words that pass; those of two marks are no copies of each other."""
+    return f"I am {age}. My mark is {mark}. " + " ".join(f"{mark}{number}" for number in range(60))
 
 
 @pytest.fixture
@@ -267,6 +269,35 @@ def test_bad_words_are_noted_and_the_painter_is_not_called(newsroom, g, code, te
     assert asked(g) == [A]
 
 
+def test_a_copy_of_anothers_portrait_is_not_painted_and_asked_again_the_next_day(newsroom, g):
+    ready_to_paint(newsroom, g, A, B)
+    answers(g, B, words(MARKS[A]))
+
+    assert work_portrait(newsroom) == "made"
+    assert work_portrait(newsroom) == "failed"
+
+    assert failures(newsroom) == [(B, "2026-12-25", "words", "copied", "timer")]
+    assert [row["editor_id"] for row in rows(newsroom, "SELECT editor_id FROM portrait")] == [A]
+    assert asked(g).count(painter(newsroom).id) == 1
+    newsroom.clock.now += timedelta(days=1)
+    no_edition_today(newsroom)
+    answers(g, B, words(MARKS[B]))
+    assert work_portrait(newsroom) == "made"
+
+
+def test_a_remake_may_be_like_the_models_own_last_portrait(newsroom, g):
+    add_portrait(newsroom, A, "public", words(MARKS[A]))
+    ready_to_paint(newsroom, g, A)
+    assert isinstance(remake(newsroom, newsroom.roster.get(A), painter(newsroom), "command"), Made)
+
+
+def test_blank_lines_around_the_words_are_not_kept(newsroom, g):
+    ready_to_paint(newsroom, g, A)
+    answers(g, A, "\n\n" + words(MARKS[A]) + "\n ")
+    assert work_portrait(newsroom) == "made"
+    assert one(newsroom, "SELECT words FROM portrait")["words"] == words(MARKS[A])
+
+
 def test_a_failed_model_waits_for_the_next_local_day_and_others_go_on(newsroom, g):
     newsroom = replace(newsroom, config=replace(newsroom.config, not_before=time(0, 0)))
     ready_to_paint(newsroom, g, A, B)
@@ -324,6 +355,85 @@ def test_after_three_failed_pictures_the_timer_asks_for_new_words(newsroom, g):
     assert work_portrait(newsroom) == "made"
     assert asked(g).count(A) == 2
     assert [(row["state"], row["words"]) for row in portraits(newsroom)] == [("public", words("fresh"))]
+
+
+def test_new_words_have_three_tries_of_their_own(newsroom, g):
+    ready_to_paint(newsroom, g, A)
+    painter_fails(g, newsroom)
+    for _ in range(3):
+        assert work_portrait(newsroom) == "failed"
+        newsroom.clock.now += timedelta(days=1)
+    answers(g, A, words("fresh"))
+    assert work_portrait(newsroom) == "failed"
+    assert asked(g).count(A) == 2
+
+    newsroom.clock.now += timedelta(days=1)
+    paints(g, newsroom)
+    assert work_portrait(newsroom) == "made"
+    assert asked(g).count(A) == 2
+    assert [(row["state"], row["words"]) for row in portraits(newsroom)] == [("public", words("fresh"))]
+
+
+@pytest.mark.parametrize("way", ["timer", "remake", "repaint"])
+def test_a_new_portrait_leaves_those_of_others_as_they_are(newsroom, g, way):
+    others = [add_portrait(newsroom, A, "public", words(MARKS[A])), add_portrait(newsroom, C, "public", words(MARKS[C]))]
+    if way != "timer":
+        add_portrait(newsroom, B, "public", words(MARKS[B]))
+    before = [tuple(row) for row in portraits(newsroom) if row["id"] in others]
+    newsroom.clock.now += timedelta(hours=1)
+    ready_to_paint(newsroom, g, B)
+
+    if way == "timer":
+        assert work_portrait(newsroom) == "made"
+    elif way == "remake":
+        assert isinstance(remake(newsroom, newsroom.roster.get(B), painter(newsroom), "command"), Made)
+    else:
+        assert isinstance(repaint(newsroom, B, painter(newsroom), "command"), Made)
+
+    assert [tuple(row) for row in portraits(newsroom) if row["id"] in others] == before
+    public = [row["editor_id"] for row in portraits(newsroom) if row["state"] == "public"]
+    assert sorted(public) == sorted([A, B, C])
+
+
+def test_a_repaint_takes_the_models_own_words_only(newsroom, g):
+    add_portrait(newsroom, A, "public", words(MARKS[A]))
+    # Each would be taken before A's own, were the model not asked for: kept words, and a later change.
+    add_portrait(newsroom, B, "words", words(MARKS[B]), changed=5)
+    add_portrait(newsroom, C, "public", words(MARKS[C]), changed=9)
+    paints(g, newsroom)
+
+    assert isinstance(repaint(newsroom, A, painter(newsroom), "command"), Made)
+
+    (prompt,) = prompts_painted(g)
+    assert words(MARKS[A]) in prompt
+    (made,) = [row for row in portraits(newsroom) if row["editor_id"] == A and row["state"] == "public"]
+    assert made["words"] == words(MARKS[A])
+    newsroom.db.execute("DELETE FROM portrait WHERE editor_id = ?", (A,))
+    with pytest.raises(ValueError, match="has no words to paint"):
+        repaint(newsroom, A, painter(newsroom), "command")
+    assert len(prompts_painted(g)) == 1
+
+
+def test_a_remade_model_is_not_shown_its_own_portrait(newsroom, g):
+    add_portrait(newsroom, A, "public", words("quartz"))
+    add_portrait(newsroom, B, "public", words(MARKS[B]))
+    ready_to_paint(newsroom, g, A)
+
+    assert isinstance(remake(newsroom, newsroom.roster.get(A), painter(newsroom), "command"), Made)
+
+    assert MARKS[B] in question_to(g, A) and "quartz" not in question_to(g, A)
+
+
+@pytest.mark.parametrize("named", [{}, {"model": None}, {"model": ""}, {"model": 7}])
+def test_a_picture_that_names_no_painter_is_refused(newsroom, g, named):
+    ready_to_paint(newsroom, g, A)
+    body = {"data": [{"b64_json": base64.b64encode(PICTURE).decode()}], **named}
+    g._behaviours[painter(newsroom).id] = lambda request: httpx.Response(200, json=body)
+
+    assert work_portrait(newsroom) == "failed"
+
+    assert failures(newsroom) == [(A, "2026-12-25", "picture", "wrong_painter", "timer")]
+    assert [row["state"] for row in portraits(newsroom)] == ["words"]
 
 
 @pytest.mark.parametrize("case", ["list", "words", "picture"])

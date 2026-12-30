@@ -282,12 +282,11 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         backup = backup or None  # an empty path names nothing
         lines = [f"failed: {doing}", "interrupted" if stopped_by_hand else str(error), timers,
                  f"former commits: newsroom {former[0]}, front desk {former[1]}"]
-        # A second try of a release finds the commit checked out already: the way back would not leave it.
-        stood = [name for name, commit in zip(("newsroom", "front desk"), former) if commit == full]
-        if stood:
-            which = "both checkouts" if len(stood) == 2 else stood[0]
-            lines.append(f"note: {which} stood at the released commit before this run; if an earlier try failed, its "
-                         "report names the former commit")
+        # After a second failure the former commit may be the one that failed first, and the backup one of the
+        # upgraded database, which the last good commit refuses. Said always: the script cannot tell.
+        lines.append("note: if a release before this one failed too and was not taken back, go back by the report of "
+                     "the first that failed: it names the commit that last worked, and its backup is from before the "
+                     "upgrade")
         if backup:
             lines.append(f"backup: {backup}")
         message = "\n".join([*lines, *_way_back(checkouts, former, backup)])

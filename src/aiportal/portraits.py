@@ -197,7 +197,7 @@ def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str, began: date
     )
     if reply.outcome != "answered":
         return _take_no_reply(newsroom, attempt_id, editor.id, "words", reply, made_by, began)
-    text = _clean(reply.text or "")
+    text = _clean(reply.text or "").strip()
     if authorship_ok(editor, reply.routed_via):
         codes = check_words(
             text,
@@ -205,6 +205,7 @@ def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str, began: date
             newsroom.roster.names(),
             min_words=config.portrait_min_words,
             max_words=config.portrait_max_words,
+            others=others,
         )
     else:
         codes = ["wrong_author"]

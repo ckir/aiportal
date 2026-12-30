@@ -220,9 +220,9 @@ def test_the_lines_that_begin_with_one_hash_are_the_restores_commands_and_no_oth
     assert [line for line in way if line.startswith("# ")] == (commands if restore else [])
 
 
-@pytest.mark.parametrize(("stood", "said"), [((0,), "newsroom"), ((1,), "front desk"), ((0, 1), "both checkouts"),
-                                             ((), None)], ids=["newsroom", "front desk", "both", "neither"])
-def test_a_former_commit_that_is_the_released_one_is_said_to_be_no_way_back(monkeypatch, places, capsys, stood, said):
+@pytest.mark.parametrize("stood", [(), (0,), (1,), (0, 1)], ids=["neither", "newsroom", "front desk", "both"])
+def test_a_failed_release_says_when_an_earlier_report_is_the_way_back(monkeypatch, places, capsys, stood):
+    # Whatever commits stood there: the second try may be of a later commit, with a correction.
     # The answers to the two questions for HEAD, the fifth and sixth command.
     run = Recorder(places, fail_at=STOP, answers={4 + which: C for which in stood})
 
@@ -231,10 +231,10 @@ def test_a_former_commit_that_is_the_released_one_is_said_to_be_no_way_back(monk
     lines = capsys.readouterr().err.split("\n")
     former = [C if which in stood else commit for which, commit in enumerate((FORMER_N, FORMER_F))]
     after = lines[lines.index(f"former commits: newsroom {former[0]}, front desk {former[1]}") + 1]
-    note = (f"note: {said} stood at the released commit before this run; if an earlier try failed, its report names "
-            "the former commit")
-    assert [line for line in lines if line.startswith("note:")] == ([note] if said else [])
-    assert (after == note) == bool(said)
+    note = ("note: if a release before this one failed too and was not taken back, go back by the report of the first "
+            "that failed: it names the commit that last worked, and its backup is from before the upgrade")
+    assert [line for line in lines if line.startswith("note:")] == [note]
+    assert after == note
 
 
 def test_a_good_run_is_exactly_these_commands_and_then_the_page(monkeypatch, places, capsys):

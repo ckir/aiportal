@@ -394,6 +394,11 @@ def _version_of(connection: sqlite3.Connection, path: Path, *known: int) -> int:
         failure = f"database {path} is damaged: its schema holds text that is not UTF-8"
     if failure is not None:
         raise DatabaseError(failure)
+    if 0 < version < SCHEMA_VERSION and version not in known:
+        raise DatabaseError(
+            f"database {path} has schema version {version}; this program needs {SCHEMA_VERSION}. On the public server"
+            " only ops/public/release.py upgrades it; elsewhere run aiportal db-upgrade"
+        )
     if not (version == 0 and objects == 0) and version not in known:
         raise DatabaseError(f"database {path} has schema version {version}; this program knows {SCHEMA_VERSION}")
     return version
@@ -445,12 +450,7 @@ def _prepare(connection: sqlite3.Connection, path: Path) -> None:
     if connection.in_transaction:  # a schema script stopped halfway
         connection.execute("ROLLBACK")
     # Look before changing anything: a refused file must stay as it was.
-    version = _version_of(connection, path, *range(1, SCHEMA_VERSION + 1))
-    if 0 < version < SCHEMA_VERSION:
-        raise DatabaseError(
-            f"database {path} has schema version {version}; this program needs {SCHEMA_VERSION}:"
-            " run aiportal db-upgrade"
-        )
+    version = _version_of(connection, path, SCHEMA_VERSION)
     connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA foreign_keys = ON")
     if version == 0:
@@ -477,12 +477,12 @@ def open_db(path: Path, *, upgrade: bool = False) -> sqlite3.Connection:
     return connection
 
 
-def open_db_readonly(path: Path) -> sqlite3.Connection:
+def open_db_readonly(path: Path, *, older: bool = False) -> sqlite3.Connection:
     """For reading only: the database is not written, though SQLite may create the `-wal` and `-shm` files
-    beside one in WAL mode. An empty file is let through."""
+    beside one in WAL mode. An empty file is let through, and with `older` a file of an earlier version."""
     connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)
     try:
-        _version_of(connection, path, SCHEMA_VERSION)
+        _version_of(connection, path, *range(1 if older else SCHEMA_VERSION, SCHEMA_VERSION + 1))
         connection.row_factory = sqlite3.Row
     except BaseException:
         connection.close()
