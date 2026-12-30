@@ -26,9 +26,11 @@ from aiportal.db import open_db, to_db, transaction
 from aiportal.newsroom import Newsroom, _last_turns, close_interrupted, pick_writers
 from aiportal.newsroom_config import load_newsroom_config, load_prompts
 from aiportal.portal_config import load_portal_config
+from aiportal.sentences import split
 from aiportal.settings import load_settings
 from aiportal.translations import (
     PORTRAIT_TITLE,
+    TRANSLATED_LANGUAGES,
     Piece,
     Text,
     TranslationFailed,
@@ -679,8 +681,8 @@ def test_a_withdrawal_while_the_timer_translates_wins(newsroom, g):
     g.on_request(
         ONE,
         lambda request: newsroom.db.execute(
-            "INSERT INTO translation (kind, piece_id, translator, state, made_by, started_at, finished_at,"
-            " changed_at) VALUES ('interview', ?, 'By hand', 'withdrawn', 'command', ?, ?, ?)",
+            "INSERT INTO translation (kind, piece_id, language, translator, state, made_by, started_at,"
+            " finished_at, changed_at) VALUES ('interview', ?, 'el', 'By hand', 'withdrawn', 'command', ?, ?, ?)",
             (interview.id, at, at, at),
         ),
     )
@@ -930,3 +932,139 @@ def test_nothing_of_a_reply_is_kept_with_a_failure(newsroom, g):
     work(newsroom)
     for table in ("translation_failure", "attempt", "note"):
         assert "secret" not in str([tuple(row) for row in rows(newsroom, f"SELECT * FROM {table}")])
+
+
+# Other languages have their own rows. Greek alone is made.
+
+
+def add_french(newsroom, piece):
+    """A French translation by hand in each state, French failures up to the tries and an old French refusal."""
+    now = newsroom.clock.now
+    at, long_ago = to_db(now), to_db(now - timedelta(days=2))
+    ids = {}
+    for state, translator in (("public", "Public"), ("withdrawn", "Withdrawn"), ("making", SECOND)):
+        ids[state] = newsroom.db.execute(
+            "INSERT INTO translation (kind, piece_id, language, translator, state, made_by, started_at,"
+            " finished_at, changed_at) VALUES (?, ?, 'fr', ?, ?, 'timer', ?, ?, ?)",
+            (piece.kind, piece.id, translator, state, at, None if state == "making" else at, at),
+        ).lastrowid
+    for text in texts_of(newsroom.db, piece):
+        lines = [[0, sentence.text, "Une ligne."] for sentence in split(text.text)]
+        newsroom.db.execute(
+            "INSERT INTO translation_part (translation_id, text_id, part, parts, pairs, routed_via, created_at)"
+            " VALUES (?, ?, 1, 1, ?, 'host/up', ?)",
+            (ids["public"], text.id, json.dumps(lines), at),
+        )
+    for translator in (FIRST, SECOND):
+        for refusal, when in [(0, at)] * newsroom.portal.translation_tries + [(1, long_ago)]:
+            newsroom.db.execute(
+                "INSERT INTO translation_failure (kind, piece_id, language, translator, at, reason, refusal,"
+                " made_by) VALUES (?, ?, 'fr', ?, ?, 'x', ?, 'timer')",
+                (piece.kind, piece.id, translator, when, refusal),
+            )
+
+
+def french(newsroom):
+    return [
+        [tuple(row) for row in rows(newsroom, sql)]
+        for sql in (
+            "SELECT * FROM translation WHERE language = 'fr' ORDER BY id",
+            "SELECT * FROM translation_failure WHERE language = 'fr' ORDER BY id",
+            (
+                "SELECT part.* FROM translation_part AS part JOIN translation ON translation.id = translation_id"
+                " WHERE language = 'fr' ORDER BY part.id"
+            ),
+        )
+    ]
+
+
+def touch_french(newsroom):
+    """The owner's word on a French translation, later than any Greek one was begun."""
+    newsroom.db.execute(
+        "UPDATE translation SET changed_at = ? WHERE language = 'fr' AND state = 'withdrawn'",
+        (to_db(newsroom.clock.now + timedelta(seconds=1)),),
+    )
+
+
+@pytest.mark.parametrize("kind", ["open duel", "older piece"])
+def test_french_rows_change_nothing_for_the_timers_greek(newsroom, g, kind):
+    piece = add_duel(newsroom) if kind == "open duel" else add_interview(newsroom)
+    add_french(newsroom, piece)
+    before = french(newsroom)
+    assert public_translation(newsroom.db, piece) is None
+    translates(g)
+    assert work(newsroom, quiet=True) == "made"
+    assert asked(g) == [ONE] * len(texts_of(newsroom.db, piece))
+    assert translator_of(newsroom, piece) == FIRST
+    assert french(newsroom) == before
+
+
+def test_french_refusals_and_failures_do_not_make_a_translator_give_way(newsroom, g):
+    interview = add_interview(newsroom)
+    add_french(newsroom, interview)
+    before = french(newsroom)
+    g._behaviours[ONE] = refusing(newsroom.clock)
+    assert work(newsroom, quiet=True) == "waiting"
+    assert [row[0] for row in rows(newsroom, "SELECT id FROM translation WHERE language = 'el'")] == []
+    assert french(newsroom) == before
+
+
+def test_a_failed_greek_call_leaves_the_french_unfinished_one(newsroom, g):
+    duel = add_duel(newsroom)
+    add_french(newsroom, duel)
+    before = french(newsroom)
+    g.server_error(ONE)
+    g.server_error(TWO)
+    assert work(newsroom) == "failed"
+    assert asked(g) == [ONE, TWO]
+    assert french(newsroom)[::2] == before[::2]
+    assert french(newsroom)[1] == before[1]
+
+
+def test_the_owners_word_on_french_does_not_stop_the_greek(newsroom, g):
+    interview = add_interview(newsroom)
+    add_french(newsroom, interview)
+    translates(g)
+    g.on_request(ONE, lambda request: touch_french(newsroom))
+    assert work(newsroom, quiet=True) == "made"
+    assert translator_of(newsroom, interview) == FIRST
+
+
+def test_a_greek_remake_leaves_the_french_rows(newsroom, g):
+    duel = add_duel(newsroom)
+    add_french(newsroom, duel)
+    translates(g)
+    assert remade(newsroom, duel).public
+    before = french(newsroom)
+    g.on_request(TWO, lambda request: touch_french(newsroom))
+    assert remade(newsroom, duel, SECOND).public
+    assert translator_of(newsroom, duel) == SECOND
+    after = french(newsroom)
+    assert after[1:] == before[1:]
+    assert [row for row in after[0] if row[5] != "withdrawn"] == [row for row in before[0] if row[5] != "withdrawn"]
+
+
+def test_a_translation_is_read_in_the_language_asked_for(newsroom):
+    duel = add_duel(newsroom)
+    add_french(newsroom, duel)
+    found = public_translation(newsroom.db, duel, "fr")
+    assert found.translator == "Public"
+    assert {line[2] for lines in found.lines.values() for line in lines} == {"Une ligne."}
+    assert public_translation(newsroom.db, duel) is None
+
+
+@pytest.mark.parametrize("language", ["fr", "en", "EL"])
+def test_a_remake_in_another_language_is_refused_before_any_call(newsroom, g, language):
+    assert TRANSLATED_LANGUAGES == ("el",)
+    duel = add_duel(newsroom)
+    translates(g)
+    with pytest.raises(ValueError, match="Greek"):
+        remake_translation(newsroom, duel, None, language)
+    assert completions(g) == []
+
+
+@pytest.mark.parametrize("kind", ["duel", "interview", "portrait"])
+def test_a_number_too_large_for_sqlite_is_unknown(newsroom, kind):
+    for number in (2**63, 2**70, -(2**70)):
+        with pytest.raises(ValueError, match=f"there is no .* {number}"):
+            piece_of(newsroom.db, kind, number)

@@ -1908,12 +1908,12 @@ def test_a_vote_is_in_english_or_greek(c):
     reaction(c, m, named, reader_id="second", counted=0, language="el")
     assert [row[0] for row in c.execute("SELECT language FROM reaction ORDER BY id")] == ["en", "el"]
     with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
-        reaction(c, m, named, reader_id="third", counted=0, language="fr")
+        reaction(c, m, named, reader_id="third", counted=0, language="greek")
 
 
 def translation(connection, **changed):
-    values = {"kind": "duel", "piece_id": 1, "translator": "T", "state": "public", "made_by": "timer",
-              "started_at": NOW, "finished_at": LATER, "changed_at": LATER}
+    values = {"kind": "duel", "piece_id": 1, "language": "el", "translator": "T", "state": "public",
+              "made_by": "timer", "started_at": NOW, "finished_at": LATER, "changed_at": LATER}
     return insert(connection, "translation", **(values | changed))
 
 
@@ -1931,12 +1931,65 @@ def test_a_piece_has_one_public_and_one_unfinished_translation(c):
     translation(c, piece_id=2)
     translation(c, kind="interview")
     translation(c, **making)
+    translation(c, language="fr")  # each language has its own
+    translation(c, language="fr", **making)
     for again in ({}, making):
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed: translation.kind"):
             translation(c, **again)
     for changed in ({"finished_at": None}, {"state": "making"}):  # finished is the same as not being made
         with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
             translation(c, piece_id=3, **changed)
+
+
+def translation_failure(connection, **changed):
+    values = {"kind": "duel", "piece_id": 1, "language": "el", "translator": "T", "at": NOW, "reason": "timeout",
+              "refusal": 0, "made_by": "timer"}
+    return insert(connection, "translation_failure", **(values | changed))
+
+
+def rows_of_every_table_with_a_language(connection):
+    """A function for each, taking the code: it stores one row that is wrong in nothing else."""
+    named = entry(connection, matchup(connection, edition(connection)), 0, "a", "f")
+    made = portrait(connection)
+    number = iter(range(1000))
+    return {
+        "reaction": lambda code: reaction(
+            connection, connection.execute("SELECT matchup_id FROM entry WHERE id = ?", (named,)).fetchone()[0],
+            named, reader_id=f"reader {next(number)}", counted=0, language=code),
+        "painting": lambda code: painting(connection, portrait_id=made, editor_id=f"e{next(number)}", language=code),
+        "painting_failure": lambda code: insert(
+            connection, "painting_failure", kind="face", language=code, editor_id="a", day="2026-12-24", at=NOW,
+            reason="timeout"),
+        "translation": lambda code: translation(connection, piece_id=next(number), language=code),
+        "translation_failure": lambda code: translation_failure(connection, language=code),
+    }
+
+
+@pytest.mark.parametrize("upgraded", [False, True])
+def test_a_language_is_named_by_its_code(tmp_path, upgraded):
+    path = tmp_path / "a.db"
+    if upgraded:
+        version_6_file(path)
+    with closing(open_db(path, upgrade=upgraded)) as connection:
+        for table, store in rows_of_every_table_with_a_language(connection).items():
+            taken = ["el", "pt-br", "zh-hans", "fr"]
+            refused = ["EL", "e", "greek", "", "el-", "pt_br", "zh-hant1"]
+            # What is translated is English: a translation into it is none.
+            (refused if table.startswith("translation") else taken).append("en")
+            for code in taken:
+                store(code)
+            for code in refused:
+                with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+                    store(code)
+
+
+def test_a_translation_and_its_failure_name_their_language(c):
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL constraint failed: translation.language"):
+        insert(c, "translation", kind="duel", piece_id=1, translator="T", state="public", made_by="timer",
+               started_at=NOW, finished_at=LATER, changed_at=LATER)
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL constraint failed: translation_failure.language"):
+        insert(c, "translation_failure", kind="duel", piece_id=1, translator="T", at=NOW, reason="timeout",
+               refusal=0, made_by="timer")
 
 
 def painting(connection, **changed):
@@ -1964,7 +2017,7 @@ def test_a_face_is_whole_and_an_answer_painting_has_its_entry(c):
     # One thing wrong at a time: the three columns, then the five rules of the table.
     wrong = [
         face | {"kind": "other", "small": None, "middle": None, "near": None, "near_place": None},
-        face | {"language": "fr"},
+        face | {"language": "greek"},
         face | {"near_place": 9},
         face | {"entry_id": named},
         answer | {"entry_id": None},

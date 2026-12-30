@@ -15,6 +15,12 @@ _LOCK_PAUSE_S = 0.05
 
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
+# A language is stored by its code: "el", "pt-br", "zh-hans". GLOB tells capitals apart.
+_LANGUAGE_CODE = (
+    "(language GLOB '[a-z][a-z]' OR language GLOB '[a-z][a-z]-[a-z][a-z]'"
+    " OR language GLOB '[a-z][a-z]-[a-z][a-z][a-z][a-z]')"
+)
+
 # One transaction with the version inside it: a killed run leaves a whole schema or none.
 _SCHEMA = f"""
 BEGIN IMMEDIATE;
@@ -122,7 +128,7 @@ CREATE TABLE IF NOT EXISTS reaction (
     counted INTEGER NOT NULL CHECK (counted IN (0, 1)),
     entry_order TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'el')),
+    language TEXT NOT NULL DEFAULT 'en' CHECK {_LANGUAGE_CODE},
     CHECK ((kind = 'vote') = (entry_id IS NOT NULL)),
     CHECK ((reader_id IS NULL) = (range_digest IS NULL)),
     FOREIGN KEY (matchup_id, entry_id) REFERENCES entry (matchup_id, id)
@@ -246,6 +252,7 @@ CREATE TABLE IF NOT EXISTS translation (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
     piece_id INTEGER NOT NULL,            -- matchup, interview, or the first portrait with these words
+    language TEXT NOT NULL CHECK ({_LANGUAGE_CODE} AND language != 'en'),
     translator TEXT NOT NULL,             -- the display name
     state TEXT NOT NULL CHECK (state IN ('making', 'public', 'replaced', 'withdrawn')),
     made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command')),
@@ -254,8 +261,8 @@ CREATE TABLE IF NOT EXISTS translation (
     changed_at TEXT NOT NULL,             -- when the state last changed
     CHECK ((state = 'making') = (finished_at IS NULL))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS translation_one_public ON translation (kind, piece_id) WHERE state = 'public';
-CREATE UNIQUE INDEX IF NOT EXISTS translation_one_making ON translation (kind, piece_id) WHERE state = 'making';
+CREATE UNIQUE INDEX IF NOT EXISTS translation_one_public ON translation (kind, piece_id, language) WHERE state = 'public';
+CREATE UNIQUE INDEX IF NOT EXISTS translation_one_making ON translation (kind, piece_id, language) WHERE state = 'making';
 CREATE TABLE IF NOT EXISTS translation_part (
     id INTEGER PRIMARY KEY,
     translation_id INTEGER NOT NULL REFERENCES translation ON DELETE CASCADE,
@@ -272,6 +279,7 @@ CREATE TABLE IF NOT EXISTS translation_failure (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
     piece_id INTEGER NOT NULL,
+    language TEXT NOT NULL CHECK ({_LANGUAGE_CODE} AND language != 'en'),
     translator TEXT NOT NULL,
     at TEXT NOT NULL,
     reason TEXT NOT NULL,                 -- this program's own words
@@ -285,7 +293,7 @@ CREATE TABLE IF NOT EXISTS translator_rest (
 CREATE TABLE IF NOT EXISTS painting (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
-    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    language TEXT NOT NULL CHECK {_LANGUAGE_CODE},
     editor_id TEXT NOT NULL,
     portrait_id INTEGER NOT NULL REFERENCES portrait,
     entry_id INTEGER REFERENCES entry,
@@ -315,7 +323,7 @@ CREATE TABLE IF NOT EXISTS painting_source (
 CREATE TABLE IF NOT EXISTS painting_failure (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
-    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    language TEXT NOT NULL CHECK {_LANGUAGE_CODE},
     editor_id TEXT NOT NULL,
     entry_id INTEGER,
     day TEXT NOT NULL,                    -- local
@@ -502,11 +510,12 @@ FROM reaction_old AS old LEFT JOIN matchup ON matchup.id = old.matchup_id ORDER 
 # The additions for a version 6 file, one statement each, as above.
 _UPGRADE_FROM_6 = (
     "ALTER TABLE matchup ADD COLUMN prompt_text_el TEXT",
-    "ALTER TABLE reaction ADD COLUMN language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'el'))",
-    """CREATE TABLE translation (
+    f"ALTER TABLE reaction ADD COLUMN language TEXT NOT NULL DEFAULT 'en' CHECK {_LANGUAGE_CODE}",
+    f"""CREATE TABLE translation (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
     piece_id INTEGER NOT NULL,            -- matchup, interview, or the first portrait with these words
+    language TEXT NOT NULL CHECK ({_LANGUAGE_CODE} AND language != 'en'),
     translator TEXT NOT NULL,             -- the display name
     state TEXT NOT NULL CHECK (state IN ('making', 'public', 'replaced', 'withdrawn')),
     made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command')),
@@ -515,8 +524,8 @@ _UPGRADE_FROM_6 = (
     changed_at TEXT NOT NULL,             -- when the state last changed
     CHECK ((state = 'making') = (finished_at IS NULL))
 )""",
-    "CREATE UNIQUE INDEX translation_one_public ON translation (kind, piece_id) WHERE state = 'public'",
-    "CREATE UNIQUE INDEX translation_one_making ON translation (kind, piece_id) WHERE state = 'making'",
+    "CREATE UNIQUE INDEX translation_one_public ON translation (kind, piece_id, language) WHERE state = 'public'",
+    "CREATE UNIQUE INDEX translation_one_making ON translation (kind, piece_id, language) WHERE state = 'making'",
     """CREATE TABLE translation_part (
     id INTEGER PRIMARY KEY,
     translation_id INTEGER NOT NULL REFERENCES translation ON DELETE CASCADE,
@@ -529,10 +538,11 @@ _UPGRADE_FROM_6 = (
     CHECK (part BETWEEN 1 AND parts)
 )""",
     "CREATE UNIQUE INDEX translation_part_once ON translation_part (translation_id, text_id, part)",
-    """CREATE TABLE translation_failure (
+    f"""CREATE TABLE translation_failure (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
     piece_id INTEGER NOT NULL,
+    language TEXT NOT NULL CHECK ({_LANGUAGE_CODE} AND language != 'en'),
     translator TEXT NOT NULL,
     at TEXT NOT NULL,
     reason TEXT NOT NULL,                 -- this program's own words
@@ -543,10 +553,10 @@ _UPGRADE_FROM_6 = (
     translator TEXT PRIMARY KEY,
     until TEXT NOT NULL                   -- the time it named itself: not asked before
 ) WITHOUT ROWID""",
-    """CREATE TABLE painting (
+    f"""CREATE TABLE painting (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
-    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    language TEXT NOT NULL CHECK {_LANGUAGE_CODE},
     editor_id TEXT NOT NULL,
     portrait_id INTEGER NOT NULL REFERENCES portrait,
     entry_id INTEGER REFERENCES entry,
@@ -573,10 +583,10 @@ _UPGRADE_FROM_6 = (
     source_id INTEGER NOT NULL,
     PRIMARY KEY (painting_id, kind, source_id)
 ) WITHOUT ROWID""",
-    """CREATE TABLE painting_failure (
+    f"""CREATE TABLE painting_failure (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
-    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    language TEXT NOT NULL CHECK {_LANGUAGE_CODE},
     editor_id TEXT NOT NULL,
     entry_id INTEGER,
     day TEXT NOT NULL,                    -- local
