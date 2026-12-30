@@ -34,6 +34,7 @@ No page says who runs the site or what it keeps.
 ## What the reader sees
 
 - Beside vote and skip, not ticked: "Remember this browser, so the site can count how many readers come back. You can vote without this."
+  Below it a link to the privacy page, "What is kept, and for how long" (the footer's link on every page reads "Privacy").
   Voting works the same with and without it. Whoever has ticked it sees instead that they are counted, with a link to the privacy page.
   A form without the tick, from another tab, does not withdraw an earlier yes; a second tick keeps the first number and its 180 days.
   A tick counts whenever the site accepts the form, also when the vote itself was given before or does not count because of the network; not when the form is refused or the duel has closed. Days are UTC days, as in the rest of the site.

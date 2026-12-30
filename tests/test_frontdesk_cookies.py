@@ -431,7 +431,7 @@ BOX = '<input type="checkbox" name="count" value="yes">'
 ASK = ("Remember this browser, so the site can count how many readers come back."
        " You can vote without this.")
 COUNTED = "This browser is counted among the readers who come back."
-PRIVACY = '<a href="/privacy">Privacy</a>'
+PRIVACY = '<a href="/privacy">What is kept, and for how long</a>'
 
 
 def send(client, matchup, *, tick="yes", choice="1", token=None, **kwargs):
@@ -465,6 +465,7 @@ def test_the_box_is_not_ticked(app, db):
     below = form_text[form_text.index('value="skip"'):]
     assert re.search(rf"<label>\s*{re.escape(BOX)}\s*<span>{re.escape(ASK)}</span>\s*</label>", below)
     assert PRIVACY in below and "checked" not in text and COUNTED not in text
+    assert text.count(">Privacy</a>") == 1  # the footer's: two links of the same words would look like a mistake
     assert text.count('type="checkbox"') == 1
 
 
