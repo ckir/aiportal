@@ -64,8 +64,8 @@ def _make_detail_in_one_place(place_col: int, place_row: int, side: int = 512) -
     for y in range(0, side, 16):
         v = 95 + int(50 * y / side)
         draw.rectangle((0, y, side, y + 16), fill=(v, v, v))
-    left = (504, 704, 904)[place_col]
-    top = (280, 480, 680)[place_row]
+    left = (604, 704, 804)[place_col]
+    top = (200, 250, 300)[place_row]
     cx = (left + 120 if place_col == 0 else left + 520 if place_col == 2 else left + 320) * side // SIZE
     cy = (top + 120 if place_row == 0 else top + 520 if place_row == 2 else top + 320) * side // SIZE
     half = 48 * side // 512
@@ -213,11 +213,12 @@ def test_a_face_has_its_sizes_and_an_answer_only_one(
     assert english_answer.strokes == english_painting.strokes
 
 
-def test_the_close_detail_is_the_finest_place():
-    pic = _make_detail_in_one_place(place_col=2, place_row=2)
+@pytest.mark.parametrize(("col", "row", "place"), [(0, 0, 0), (2, 2, 8)])
+def test_the_close_detail_is_the_finest_place(col: int, row: int, place: int):
+    pic = _make_detail_in_one_place(place_col=col, place_row=row)
     painted = paint(pic, _ENGLISH, seed=23, answer=False)
     assert painted is not None
-    assert painted.near_place == 8
+    assert painted.near_place == place
 
 
 def test_the_place_is_chosen_by_the_length_inside():
@@ -230,16 +231,24 @@ def test_the_place_is_chosen_by_the_length_inside():
     # Strokes outside all nine places -> middle place 4.
     assert near_place([mk(5.0, (10, 10, 100, 10))]) == 4
 
-    # Crossing stroke counted in each place by its inside length; place 0 has an extra fine stroke.
-    assert near_place([mk(20.0, (604, 300, 1444, 300)), mk(5.0, (520, 300, 620, 300))]) == 0
+    # All nine places overlap. A corner place alone holds what lies left of 704 or right of 1344 and, at once,
+    # above 250 or below 890.
+    top_left = mk(10.0, (610, 225, 690, 225))
+    top_right = mk(10.0, (1360, 225, 1440, 225))
+    bot_left = mk(10.0, (610, 915, 690, 915))
+    bot_right = mk(10.0, (1360, 915, 1440, 915))
+    assert [near_place([s]) for s in (top_left, top_right, bot_left, bot_right)] == [0, 2, 6, 8]
 
-    # Two equal places (place 0 and place 8, with places 1..7 empty) -> first in reading order (0).
-    s_top_left = mk(10.0, (510, 290, 610, 290))
-    s_bot_right = mk(10.0, (1400, 1300, 1500, 1300))
-    assert near_place([s_bot_right, s_top_left]) == 0
+    # Two equal places (0 and 8) -> first in reading order (0).
+    assert near_place([bot_right, top_left]) == 0
 
-    # Empty places are passed over even when the only populated place is 8.
-    assert near_place([s_bot_right]) == 8
+    # A crossing stroke is counted in each place by its inside length; the finer stroke beside it decides.
+    crossing = mk(20.0, (604, 225, 1444, 225))
+    assert near_place([crossing, mk(5.0, (610, 225, 690, 225))]) == 0
+    assert near_place([crossing, mk(5.0, (1360, 225, 1440, 225))]) == 2
+    # Coarse strokes left and right leave the middle place the finest: they lie outside it.
+    left, right = mk(20.0, (610, 225, 690, 225)), mk(20.0, (1360, 225, 1440, 225))
+    assert near_place([left, right, mk(5.0, (900, 225, 1000, 225))]) == 1
 
 
 def test_too_few_words_give_no_painting(sample_picture: bytes, english_painting: Painted):

@@ -20,8 +20,8 @@ SIZE = 2048  # the side of the square in which strokes are measured
 _MIN_WORDS = 40
 _FIELD_SIDE = SIZE // 4  # 512
 _STEP = 5.0
-_PLACE_X = (504, 704, 904)
-_PLACE_Y = (280, 480, 680)
+_PLACE_X = (604, 704, 804)
+_PLACE_Y = (200, 250, 300)
 _PLACE_SIDE = 640
 _FONT_PATH = Path(__file__).resolve().parent / "fonts" / "stroke.ttf"
 
