@@ -88,7 +88,7 @@ def jar(client):
 def html_pages(db, matchup):
     interview = add_interview(db)
     return ["/", "/arena", f"/matchup/{matchup}", "/interviews", f"/interviews/{interview}", "/questions/q01",
-            "/models", "/models/alpha-1", "/about"]
+            "/models", "/models/alpha-1", "/about", "/privacy"]
 
 
 def test_reading_sets_no_cookie(app, db):

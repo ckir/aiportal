@@ -69,7 +69,8 @@ def shared_server(tmp_path_factory):
 
 
 @pytest.mark.parametrize("path", ["/", "/arena", "/matchup/1", "/interviews", "/interviews/1", "/questions/q01",
-                                  "/models", "/models/alpha-1", "/about", "/feed.xml", "/static/site.css"])
+                                  "/models", "/models/alpha-1", "/about", "/privacy", "/feed.xml",
+                                  "/static/site.css"])
 def test_every_page_is_served(shared_server, path):
     answer = shared_server.client.get(path)
     assert answer.status_code == 200

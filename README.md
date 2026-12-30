@@ -149,6 +149,9 @@ would send `http://localhost:31420` as the page's origin, which differs from `si
 are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that
 `db-upgrade` has not yet moved to schema version 6.
 
+The page `/privacy`, linked at the foot of every page, says in English and Greek what the site keeps and who runs it, and
+lets a counted reader stop being counted. Its text is a legal notice: change it only together with the code it describes.
+
 Who runs the site stands in `operator.toml`, in the same folder as the front desk's settings file, and the
 front desk does not start without it. `config/operator.toml` is an example, which a site whose `site_url` begins
 with `https://` refuses. The real details stand only on the server; never write them into this repository.

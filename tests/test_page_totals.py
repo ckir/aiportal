@@ -254,6 +254,7 @@ def test_only_whole_pages_are_counted(tmp_path, roster):
     assert client.post("/matchup/1/react", data=vote, headers={"Origin": "https://elsewhere"}).status_code == 403
     assert client.post("/matchup/1/react", data=vote).status_code == 303
     assert client.get("/static/site.css").status_code == 200
+    assert client.get("/privacy").status_code == 200  # no kind of the totals: the former program may read them again
     assert seen == []
 
 

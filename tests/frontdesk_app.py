@@ -1,5 +1,6 @@
 """The front desk's test settings and requests, shared by its test files. The fixtures are in conftest.py."""
 
+import html
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import asdict
@@ -71,6 +72,14 @@ def remove_database(db):
 
 def text_of(response):
     return response.get_data(as_text=True)
+
+
+def text_lines(page_text):
+    """The text of the page's own part, tags removed: one paragraph, heading, list item or button per line."""
+    main = re.search(r"<main>(.*)</main>", page_text, re.DOTALL).group(1)
+    ended = re.sub(r"</(h[1-6]|p|li|button)>", "\n", " ".join(main.split()))
+    lines = (" ".join(html.unescape(re.sub(r"<[^>]+>", "", line)).split()) for line in ended.split("\n"))
+    return "".join(f"{line}\n" for line in lines if line)
 
 
 def form(page):

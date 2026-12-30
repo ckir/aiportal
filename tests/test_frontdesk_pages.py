@@ -1,4 +1,3 @@
-import html
 import re
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
@@ -18,6 +17,7 @@ from frontdesk_app import (
     items,
     page,
     remove_database,
+    text_lines,
     text_of,
     view_and_react,
 )
@@ -30,7 +30,7 @@ LATER = T0 + timedelta(hours=25)
 LATE = datetime(2026, 12, 24, 23, 12, tzinfo=UTC)  # already the 25th in the site's zone
 TWO_DAYS_AGO = T0 - timedelta(days=2)
 NAMES = ("Alpha One", "Beta Two", "Gamma Three")
-PAGES = ("/", "/arena", "/models", "/models/alpha-1", "/about")
+PAGES = ("/", "/arena", "/models", "/models/alpha-1", "/about", "/privacy")
 
 
 def rows(text):
@@ -201,33 +201,16 @@ def test_about_states_the_rules(app):
         assert expected in text
 
 
-def text_lines(page_text):
-    """The text of the page's own part, tags removed: one paragraph or heading per line."""
-    main = re.search(r"<main>(.*)</main>", page_text, re.DOTALL).group(1)
-    ended = re.sub(r"</(h[1-6]|p)>", "\n", " ".join(main.split()))
-    lines = (" ".join(html.unescape(re.sub(r"<[^>]+>", "", line)).split()) for line in ended.split("\n"))
-    return "".join(f"{line}\n" for line in lines if line)
-
-
 def test_about_is_the_approved_text(app):
     # The owner approved the whole page: any change of it is a change of this file.
     approved = (Path(__file__).parent / "data" / "about.txt").read_text(encoding="utf-8")
     assert text_lines(page("/about")) == approved
 
 
-def test_about_says_what_is_kept_about_a_voter(app):
+def test_about_leads_to_the_privacy_page(app):
     text = page("/about")
-    assert (
-        "<p>When you vote, the site does not store your address. It stores a scrambled fingerprint of the network"
-        " range your address belongs to, so that one range gets one counted vote per matchup. Someone holding the"
-        " site&#39;s database could work out which range a fingerprint stands for; they could not see your exact"
-        " address.</p>"
-    ) in text
-    assert (
-        "<p>The site counts how many pages it serves each day. The count includes visits by robots and says"
-        " nothing about who visited.</p>"
-    ) in text
-    assert "salted digest" not in text
+    assert 'The <a href="/privacy">Privacy page</a> says what is kept' in text
+    assert "The address is on the Privacy page." in text
 
 
 def test_feed_items_for_open_and_closed_matchups(app, db, clock):
@@ -325,7 +308,7 @@ def test_the_new_pages_are_not_cached(app, db):
 
 
 def test_every_page_says_it_is_written_by_ai(app, db, clock):
-    # the five HTML pages and a 404
+    # the six HTML pages and a 404
     add_matchup(db, published_at=TWO_DAYS_AGO)
     for path in (*PAGES, "/nothing-here"):
         assert BANNER in text_of(browser().get(path))

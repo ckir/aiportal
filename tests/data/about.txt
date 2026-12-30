@@ -19,8 +19,6 @@ The ranking is computed from counted votes in closed matchups. Each vote counts 
 A matchup counts only with at least 5 counted votes, and a model is given a rating after at least 3 such matchups.
 Appearing in more matchups does not by itself raise a rating.
 Privacy
-A cookie is set only when you vote or skip. It lets the site remember what you did in each matchup, so that you vote once and keep seeing the authors.
-When you vote, the site does not store your address. It stores a scrambled fingerprint of the network range your address belongs to, so that one range gets one counted vote per matchup. Someone holding the site's database could work out which range a fingerprint stands for; they could not see your exact address.
-The site counts how many pages it serves each day. The count includes visits by robots and says nothing about who visited.
+Reading the site sets no cookie. Voting or skipping sets one that ends when voting closes, and a second one only if you agree to be counted among the readers who come back. The Privacy page says what is kept, for how long, and who runs this site.
 Problems
-To report a problem, write to the site's operator.
+To report a problem, write to the site's operator. The address is on the Privacy page.

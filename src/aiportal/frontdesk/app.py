@@ -77,9 +77,12 @@ _HEADERS = {
 _NOT_FOUND = "There is no such page."
 _UNAVAILABLE = "Voting is unavailable on your connection."
 _CLOSED = "Voting has closed."
+_FOREIGN = "This request did not come from this site."
+_TOO_MANY = "Too many requests. Please wait a minute and try again."
 _OUT_OF_DATE = "This page is out of date. Reload it and try again."
 _CANNOT_READ = "The site cannot read its records right now. Please try again later."
 _CANNOT_SAVE = "Your vote could not be saved. Please try again later."
+_CANNOT_DO = "The site could not do this right now. Please try again later."
 _WENT_WRONG = "Something went wrong on our side. Please try again later."
 _HTTP_MESSAGES = {
     404: _NOT_FOUND,
@@ -154,12 +157,14 @@ def _rate_key(address: str) -> str:
         parsed = ipaddress.ip_address(address)
     except ValueError:
         return address
-    # A mapped address is IPv4 to `range_digest`, so it shares that range's limit.
+    bits = 24
     if isinstance(parsed, ipaddress.IPv6Address):
-        parsed = parsed.ipv4_mapped
-        if parsed is None:
-            return address
-    return str(ipaddress.ip_network((parsed, 24), strict=False).network_address)
+        # A mapped address is IPv4 to `range_digest`, so it shares that range's limit.
+        if parsed.ipv4_mapped is None:
+            bits = 64  # one network has all of these: it is one key, and no whole address is kept
+        else:
+            parsed = parsed.ipv4_mapped
+    return str(ipaddress.ip_network((parsed, bits), strict=False).network_address)
 
 
 def _paragraphs(text: str) -> list[str]:
@@ -453,7 +458,11 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         # The database or the system wrote this text, not the reader.
         text = printable(error_text(error))[:_LONGEST_ERROR_TEXT]
         app.logger.error("%s: %s: %s", _asked(), type(error).__name__, text)
-        return _message(503, _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ, posted_matchup())
+        if request.endpoint == "stop_counting":
+            message = _CANNOT_DO  # no vote was sent
+        else:
+            message = _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ
+        return _message(503, message, posted_matchup())
 
     @app.errorhandler(OSError)
     def file_system_failed(error):
@@ -521,6 +530,29 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @app.get("/about")
     def about():
         return _page("about.html", config=config)
+
+    @app.get("/privacy")
+    def privacy():
+        # Not `shown_as_counted`: a reader whose consent cannot be read must not be told that there is none.
+        counted = consent(clock())
+        return _page("privacy.html", operator=operator,
+                     stop_value=None if counted is None else signer.stop_value(counted.number))
+
+    @app.post("/privacy/stop")
+    def stop_counting():
+        origin = request.headers.get("Origin")
+        if origin is not None and origin != config.site_url:
+            return _message(403, _FOREIGN)
+        # Who has no usable address may stop all the same: those share one limit.
+        if not limiter.allow(_rate_key(_address())):
+            return _message(429, _TOO_MANY)
+        stated = cookie_consent(clock())
+        if stated is None or not signer.is_stop_value(request.form.get("value"), stated.number):
+            return _message(400, _OUT_OF_DATE)
+        counting.stop(database(), stated.number)
+        response = redirect(url_for("privacy"), 303)
+        remove_cookie(response, _COUNT_COOKIE)
+        return response
 
     @app.get("/interviews")
     def interviews():
@@ -610,12 +642,12 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
 
         origin = request.headers.get("Origin")
         if origin is not None and origin != config.site_url:
-            return refuse(403, "This request did not come from this site.")
+            return refuse(403, _FOREIGN)
         address = _address()
         if not address:  # before the limiter: these requests would all share one bucket
             return refuse(403, _UNAVAILABLE)
         if not limiter.allow(_rate_key(address)):
-            return refuse(429, "Too many requests. Please wait a minute and try again.")
+            return refuse(429, _TOO_MANY)
         now = clock()
         view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, None, now)
         if view is None:
