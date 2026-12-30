@@ -35,7 +35,7 @@
 4. **A valid counting cookie whose number is not stored counts nothing** and the box is shown again: the reader stopped it, or the database was restored. Only a new tick starts a new number.
 5. **After closing, everyone is told "Voting has closed."**, also a reader who had voted. This changes `store.py:90-96` and its test `test_a_reader_who_reacted_is_told_so_after_closing_too`.
 6. **A vote stands when counting fails:** the error is logged by type, the counting cookie is not set.
-7. **The time zone comes from the newsroom's settings** (`Settings.newsroom_file`), which lie in the same checkout. No second copy.
+7. **The time zone comes from the newsroom's settings** (`Settings.newsroom_file`), which lie in the same checkout. No second copy. A fault in that file therefore stops the front desk at its start; the release ends with a fetched page and would show it.
 8. **The operator's file** is `operator.toml` in the folder of `Settings.frontdesk_file`: `/etc/aiportal/operator.toml` in public, `config/operator.toml` (the example) in development. An example value is one that contains `example` or `παράδειγμα`, in any case. It is refused when `site_url` begins with `https://`.
 9. **`/privacy` is not counted** among the page totals: the former program may have to read that file again.
 
@@ -112,9 +112,9 @@ CREATE TABLE counted_day (
 ) WITHOUT ROWID;
 ```
 
-`_UPGRADE_FROM_5`, one statement each: drop both indexes of `reaction`; `ALTER TABLE reaction RENAME TO reaction_old`; create `reaction`; copy all rows with their ids, `reader_id` and `range_digest` null where the duel's `voting_closes_at <= strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now')`; `DROP TABLE reaction_old`; create both indexes; `UPDATE matchup SET range_salt = NULL` for the same duels; create the two tables. (Renaming the old table, not the new one, keeps the stored text equal to a new file's.)
+`_UPGRADE_FROM_5`, one statement each: drop both indexes of `reaction`; `ALTER TABLE reaction RENAME TO reaction_old`; create `reaction`; copy all rows with their ids, `reader_id` and `range_digest` null where the duel's `range_salt` is null; `DROP TABLE reaction_old`; create both indexes; create the two tables. Before all of these, `UPDATE matchup SET range_salt = NULL WHERE voting_closes_at <= strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now')`: the clock is read once, and the copy follows what it decided. (Renaming the old table, not the new one, keeps the stored text equal to a new file's.)
 
-`open_db` and `open_db_frontdesk` run `PRAGMA secure_delete = ON`, so that erased text is overwritten in the file. After an erasure that changed something, and after an upgrade, `PRAGMA wal_checkpoint(TRUNCATE)` outside the transaction; a busy result is no error.
+`open_db` and `open_db_frontdesk` run `PRAGMA secure_delete = ON` right after the busy timeout, so before any upgrade, so that erased text is overwritten in the file. After an erasure that changed something, and after an upgrade, `PRAGMA wal_checkpoint(TRUNCATE)` outside the transaction; a busy result is no error.
 
 - [ ] **Step 1: Failing tests.**
   - `test_db.py`: `test_a_version_5_file_is_upgraded_and_erases_the_closed_duels`: a version 5 file with one closed and one open duel, two reactions each. After it: ids, kinds, entry ids, `counted`, `entry_order` and `created_at` of all four are the same; number, digest and salt are null for the closed and the same for the open one. `test_an_upgrade_from_5_that_cannot_finish_leaves_version_5` (block it with a table `counted_reader`). `test_an_erased_number_is_not_in_the_files_bytes`: after the upgrade and closing, neither the closed duel's number nor its digest nor its salt is found in the bytes of the database or its `-wal`. `test_a_reaction_loses_number_and_digest_together_or_not_at_all`. The existing schema comparison and the lists of versions gain version 5.
@@ -123,7 +123,7 @@ CREATE TABLE counted_day (
   - `test_frontdesk_store.py`: decision 5; `load_matchup` gives no reaction at the closing moment.
   - `test_frontdesk_matchup.py`: `test_after_closing_a_voter_is_not_shown_the_choice` (before any erasure: no "Your choice", no reaction line); `test_a_vote_after_closing_and_erasing_is_refused_as_closed`: 409 `Voting has closed.` for a form taken while open, after `erase`.
 - [ ] **Step 2:** The new tests fail; the old ones pass.
-- [ ] **Step 3: Implement.** `_newsroom_run` erases right after `_settings()`, before roster, prompts and lock, through `open_db_frontdesk`; a missing or empty file is passed over, as the firing creates it. It needs no lock: it is one short transaction. In `react`, `view.closed(now)` answers 409 before the digest is taken. `erase-expired` uses the same function.
+- [ ] **Step 3: Implement.** `_newsroom_run` erases right after `_settings()`, before roster, prompts and lock, through `open_db_frontdesk`. Only a missing file and one of 0 bytes are passed over, by `stat`, as the firing creates them; every `DatabaseError` ends the firing as today. It needs no lock: it is one short transaction. In `react`, `view.closed(now)` answers 409 before the digest is taken. `erase-expired` uses the same function.
 - [ ] **Step 4:** The whole suite passes; `grep -rn "schema version 5\|is at schema version 5\|SCHEMA_VERSION == 5" src tests README.md ops` shows only what is about an older file.
 - [ ] **Step 5: Commit** `Schema 6: numbers and scrambled addresses are erased when voting has closed`
 
@@ -167,18 +167,18 @@ Payloads: votes `{"<matchup id>": "<32 hex>"}`, count `{"n": "<32 hex>", "e": "2
 
 **Interfaces:**
 - Consumes: `Signer.vote_cookie`, `read_votes`, `read_reader`.
-- Produces: `store.open_until(db, matchup_ids: Collection[int], now) -> dict[int, datetime]`: closing times of those still open; `store.reactions_in_open(db, reader_id, now) -> list[int]`: open duels in which this number reacted; in `create_app`, `keep_votes(response, numbers: dict[int, str], now) -> None`: drops the closed duels, sets the cookie with `max_age` = whole seconds to the latest closing, and removes it when none is left.
+- Produces: `store.open_until(db, matchup_ids: Collection[int], now) -> dict[int, datetime]`: closing times of those still open; `store.reactions_in_open(db, reader_id, now) -> list[int]`: open duels in which this number reacted; in `create_app`, `keep_votes(response, numbers: dict[int, str], now) -> None`: drops the closed duels, sets the cookie with `max_age` = the seconds to the latest closing, rounded up and at least 1 (0 would delete it), and removes it when none is left.
 
 Rules:
 - The number of a vote: the voting cookie's for that duel, else the old cookie's, else the form's (`app.py:535`).
 - A duel's page shows the reaction of the voting cookie's number for that duel, else of the old cookie's.
 - A form's token carries the voting cookie's number for that duel, else a new one; never the old cookie's.
 - An answer to an accepted vote removes the old cookie. So does the first HTML page answered 200 to a GET (`after_request`; not pictures, the feed or files); both first move the old number into the voting cookie for every open duel in which it reacted and which the voting cookie does not hold.
-- If the database cannot be read for that, the page is served and the old cookie stays for the next time.
+- `DatabaseError`, `sqlite3.Error` and `OSError` are caught inside the hook, for Flask's error handlers do not cover it: logged by type, the page is served unchanged and the old cookie stays for the next time.
 
 - [ ] **Step 1: Failing tests** in `test_frontdesk_cookies.py`.
   - `test_reading_sets_no_cookie`: every HTML page, the feed and a portrait, without a cookie: no `Set-Cookie`.
-  - `test_a_vote_sets_one_cookie_that_ends_with_the_duel`: only `aiportal_vote`; `Max-Age` is the seconds to closing; `HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` with `cookie_secure`.
+  - `test_a_vote_sets_one_cookie_that_ends_with_the_duel`: only `aiportal_vote`; `Max-Age` is the seconds to closing, and 1 when half a second is left; `HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` with `cookie_secure`.
   - `test_two_open_duels_have_different_numbers_and_the_later_end`; `test_a_closed_duel_leaves_the_cookie_at_the_next_vote`.
   - `test_the_old_cookie_becomes_a_voting_cookie_at_the_next_page`: voted before with the old cookie; GET `/about` sets `aiportal_vote` and removes `aiportal_reader`; the duel's page shows the names; a second vote changes nothing.
   - `test_an_old_cookie_without_an_open_vote_is_only_removed`; `test_pictures_and_the_feed_leave_the_old_cookie`; `test_an_old_cookie_is_kept_when_the_database_cannot_be_read`.
@@ -234,11 +234,11 @@ address_el = "Οδός Παράδειγμα 1, 100 00"
 email = "operator@example.org"
 ```
 
-Rules: read with `read_settings`; each value a string, not blank, one printable line of at most 200 characters; `email` matches `[^@\s]+@[^@\s]+\.[^@\s]+`. A message names the file and the key, never the value; for a file that is no TOML it carries no text of the file (so not `_read_toml`'s message).
+Rules: `operator.py` reads the file itself, not through `read_settings`, whose message on broken TOML quotes the file (`newsroom_config.py:49-54`). Exactly the five keys; each value a string, not blank, one printable line of at most 200 characters; `email` matches `[^@\s]+@[^@\s]+\.[^@\s]+`. A message names the file and the key, never the value, and for a file that is no TOML or no UTF-8 nothing of its text.
 
-Release: among the checks before the stop, `sudo -u aiportal-web cat /etc/aiportal/operator.toml`; the output is parsed with `tomllib`, must hold exactly the five keys, none blank and none an example. A failure says `nothing was stopped`, names the file and the key, and never prints a value.
+Release: among the checks before the stop, `sudo -u aiportal-web cat /etc/aiportal/operator.toml`; the output must pass every rule of `load_operator(public=True)`, written again in the script, which can import nothing of the program. A failure says `nothing was stopped`, names the file and the key, and never prints a value.
 
-- [ ] **Step 1: Failing tests.** `test_frontdesk_operator.py`: a good file; each key missing, blank, of another type, with a line break; an unknown key; a missing file; broken TOML whose message does not hold the file's text; an example value refused in public and taken in development; the shipped file is wholly examples. `test_frontdesk_served.py`: the server ends with exit 3 and one line without a complete file. `test_release.py`: the exact list of commands gains the reading; unreadable, incomplete, example and broken files stop nothing, with no value in the output; the script's keys equal `fields(Operator)`.
+- [ ] **Step 1: Failing tests.** `test_frontdesk_operator.py`: a good file; each key missing, blank, of another type, with a line break; an unknown key; a missing file; broken TOML whose message does not hold the file's text; an example value refused in public and taken in development; the shipped file is wholly examples. `test_frontdesk_served.py`: the server ends with exit 3 and one line without a complete file. `test_release.py`: the exact list of commands gains the reading; unreadable, incomplete, example and broken files stop nothing, with no value in the output; `test_the_script_and_the_program_refuse_the_same_files`: one table of good and bad files, among them each bad file of `test_frontdesk_operator.py`, goes through both and gets the same answer.
 - [ ] **Step 2:** They fail. **Step 3: Implement.** `ops/public/README.md` gains "Before the first release with the privacy page": make the file with mode 0644, owner root, before the release; and the note that copies of the database kept by hand hold the old numbers, with the command that lists files in the backups folder not named `aiportal-*.db`.
 - [ ] **Step 4:** The whole suite passes. **Step 5: Commit** `The operator's details come from a file on the server`
 
@@ -254,7 +254,7 @@ Release: among the checks before the stop, `sudo -u aiportal-web cat /etc/aiport
 - Consumes: `Operator`, `consent(now)`, `Signer.stop_value`, `is_stop_value`, `counting.stop`.
 - Produces: `GET /privacy` (endpoint `privacy`), `POST /privacy/stop` (endpoint `stop_counting`).
 
-The stop form is shown, once in each language, only to a counted reader; its hidden field is `value`. Order of checks in the POST: a foreign `Origin` 403, as for a vote; the vote's limiter, by `_rate_key(address)`, all requests without a usable address sharing one key; then the cookie and the value: a missing, false or foreign one 400 `This page is out of date. Reload it and try again.` Then the number is erased, `aiportal_count` removed, and 303 to `/privacy`. No IPv4 address is needed.
+The stop form is shown, once in each language, only to a counted reader; its hidden field is `value`. Order of checks in the POST: a foreign `Origin` 403, as for a vote; the vote's limiter, by `_rate_key(address)`, all requests without a usable address sharing one key. `_rate_key` now cuts an IPv6 address to its /64 network, so that the page's words about memory are true and one network cannot pass as many; then the cookie and the value: a missing, false or foreign one 400 `This page is out of date. Reload it and try again.` Then the number is erased, `aiportal_count` removed, and 303 to `/privacy`. No IPv4 address is needed.
 
 English copy, exact (`{...}` from the operator's file):
 
@@ -272,7 +272,7 @@ English copy, exact (`{...}` from the operator's file):
 >
 > **Being counted as a returning reader.** Only if you tick the box beside the vote:
 > - A second cookie, `aiportal_count`, with another random number. It ends 180 days after you ticked the box at the latest, and later visits do not lengthen it.
-> - On the server: that number and the days on which you voted or skipped. Not what you voted, on which matchup, or from where. All of it is erased when the cookie ends.
+> - On the server: that number and the days on which you voted or skipped. Not what you voted, on which matchup, or from where. All of it is erased shortly after the cookie ends, normally within minutes.
 >
 > The legal ground is your consent (GDPR, article 6(1)(a); law 3471/2006, article 4(5)). You can take it back here at any time, and you can vote without it.
 >
@@ -300,7 +300,7 @@ Greek copy, exact, in a `<section lang="el">` under it:
 >
 > **Μέτρηση όσων επιστρέφουν.** Μόνο αν σημειώσετε το τετραγωνάκι δίπλα στην ψήφο:
 > - Ένα δεύτερο cookie, `aiportal_count`, με έναν άλλο τυχαίο αριθμό. Λήγει το αργότερο 180 ημέρες αφότου σημειώσατε το τετραγωνάκι, και οι επόμενες επισκέψεις δεν το παρατείνουν.
-> - Στον διακομιστή: αυτός ο αριθμός και οι ημέρες στις οποίες ψηφίσατε ή επιλέξατε παράλειψη. Όχι τι ψηφίσατε, σε ποια αναμέτρηση ή από πού. Όλα διαγράφονται όταν λήξει το cookie.
+> - Στον διακομιστή: αυτός ο αριθμός και οι ημέρες στις οποίες ψηφίσατε ή επιλέξατε παράλειψη. Όχι τι ψηφίσατε, σε ποια αναμέτρηση ή από πού. Όλα διαγράφονται λίγο μετά τη λήξη του cookie, συνήθως μέσα σε λίγα λεπτά.
 >
 > Νομική βάση είναι η συγκατάθεσή σας (ΓΚΠΔ, άρθρο 6 παρ. 1 α΄· ν. 3471/2006, άρθρο 4 παρ. 5). Μπορείτε να την ανακαλέσετε εδώ όποτε θέλετε, και μπορείτε να ψηφίζετε χωρίς αυτήν.
 >
@@ -314,7 +314,7 @@ Greek copy, exact, in a `<section lang="el">` under it:
 
 About, section Privacy, becomes: `Reading the site sets no cookie. Voting or skipping sets one that ends when voting closes, and a second one only if you agree to be counted among the readers who come back. The Privacy page says what is kept, for how long, and who runs this site.` ("Privacy page" is the link.) Section Problems becomes: `To report a problem, write to the site's operator. The address is on the Privacy page.`
 
-- [ ] **Step 1: Failing tests:** `test_the_page_says_this` (the text equals `tests/data/privacy.txt`, as for About); `test_every_page_leads_to_it`; `test_the_operator_s_details_are_escaped`; `test_reading_it_sets_no_cookie`; `test_only_a_counted_reader_sees_the_button`; `test_stopping_erases_the_number_its_days_and_the_cookie` (the voting cookie and today's names stay); `test_an_ipv6_reader_can_stop`; `test_a_reader_without_a_usable_address_can_stop`; `test_a_foreign_origin_cannot_stop`; `test_stopping_needs_the_value_of_this_cookie` (missing, false, another reader's); `test_the_eleventh_request_in_a_minute_is_refused`; `test_stopping_when_the_database_fails_keeps_the_cookie` (503).
+- [ ] **Step 1: Failing tests:** `test_the_page_says_this` (the text equals `tests/data/privacy.txt`, as for About); `test_every_page_leads_to_it`; `test_the_operator_s_details_are_escaped`; `test_reading_it_sets_no_cookie`; `test_only_a_counted_reader_sees_the_button`; `test_stopping_erases_the_number_its_days_and_the_cookie` (the voting cookie and today's names stay); `test_an_ipv6_reader_can_stop`; `test_a_reader_without_a_usable_address_can_stop`; `test_a_foreign_origin_cannot_stop`; `test_stopping_needs_the_value_of_this_cookie` (missing, false, another reader's); `test_the_eleventh_request_in_a_minute_is_refused`; `test_stopping_when_the_database_fails_keeps_the_cookie` (503, `The site could not do this right now. Please try again later.`, not the words about a vote); `test_ipv6_readers_of_one_network_share_a_limit`.
 - [ ] **Step 2:** They fail. **Step 3: Implement.** **Step 4:** The whole suite passes.
 - [ ] **Step 5: Commit** `A privacy page, and a way to stop being counted`
 
@@ -331,3 +331,7 @@ About, section Privacy, becomes: `Reading the site sets no cookie. Voting or ski
 - [ ] agy-capstone until green, the owner confirms; then the test audit.
 - [ ] With the owner's yes: merge, push, `/etc/aiportal/operator.toml`, release. Then live: duel 1 dated 25 December, one real vote with the owner's agreement, no number of a closed duel left after the first firing, `/privacy` 200 in public.
 - [ ] The owner decides on the hand-kept copy of the database.
+
+## Stand-downs
+
+Panel round 1 (own pass 1 finding, agy 10): all folded. Two fixes differ from the proposed ones: the upgrade reads the clock once instead of erasing a second time, and the whole newsroom file stays checked at the front desk's start (decision 7).
