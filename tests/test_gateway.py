@@ -17,6 +17,7 @@ from conftest import KEY, MSG
 
 from aiportal import gateway
 from aiportal.gateway import GatewayClient, GatewayUnreachable, RoutedVia
+from aiportal.translation_text import read
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 
@@ -615,3 +616,161 @@ def test_a_call_log_that_fails_keeps_the_picture(g, client, caplog, monkeypatch)
     assert (painting.attempt.outcome, painting.picture, painting.painted_by) == ("answered", b"picture", "@cf/x/p")
     assert len(g.requests) == 1
     assert caplog.record_tuples == [("aiportal.gateway", logging.WARNING, _DISK_FULL)]
+
+
+def test_the_request_without_a_stream_is_the_same_bytes(g, client):
+    g.answer("m", "hello", routed_via="standin/m")
+    client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5)
+    assert g.requests[-1].content == (
+        b'{"model":"m","messages":[{"role":"user","content":"private-prompt-4f1c"}],"max_tokens":16,"stream":false}'
+    )
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_temperature_is_sent_only_when_given(g, client, stream):
+    g.answer("m", "hello", routed_via="standin/m")
+    client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5, stream=stream)
+    client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5, stream=stream, temperature=0.0)
+    without, given = (json.loads(request.content) for request in g.requests)
+    assert without == {"model": "m", "messages": MSG, "max_tokens": 16, "stream": stream}
+    assert given == {**without, "temperature": 0.0}
+
+
+def _data(chunk, end="\n\n"):
+    return "data: " + json.dumps(chunk, ensure_ascii=False) + end
+
+
+def _delta(content, finish_reason=None, **more):
+    return {"choices": [{"index": 0, "delta": {"content": content, **more}, "finish_reason": finish_reason}]}
+
+
+def _streamed(g, client, *pieces, timeout_s=5):
+    """A streamed call answered with these network reads."""
+
+    class Body(httpx.SyncByteStream):
+        def __iter__(self):
+            yield from (piece if isinstance(piece, bytes) else piece.encode() for piece in pieces)
+
+    headers = {"Content-Type": "text/event-stream", "X-Routed-Via": "standin/m"}
+    g._behaviours["m"] = lambda request: httpx.Response(200, headers=headers, stream=Body())
+    return client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=timeout_s, stream=True)
+
+
+def _got(attempt):
+    return (attempt.outcome, attempt.text, attempt.finish_reason)
+
+
+def test_a_stream_is_joined_whole_though_a_letter_is_cut(g, client):
+    whole = (_data(_delta("Καλη")) + _data(_delta("μέρα ")) + _data(_delta("σας", "stop")) + "data: [DONE]\n\n").encode()
+    cut = whole.index("μ".encode()) + 1
+    attempt = _streamed(g, client, whole[:cut], whole[cut:])
+    assert _got(attempt) == ("answered", "Καλημέρα σας", "stop")
+    assert attempt.is_usable and attempt.routed_via == RoutedVia("standin", "m")
+
+
+def test_what_the_chunks_hold_is_read_and_logged(g, client, tmp_path):
+    attempt = _streamed(
+        g,
+        client,
+        _data(_delta(None, reasoning="hmm")),
+        _data(_delta(None, reasoning_content="well")),
+        _data(_delta("hi", "stop", reasoning=7)),
+        _data(_delta(None)),
+        _data({"choices": [], "usage": {"prompt_tokens": 45, "completion_tokens": 107}}),
+        _data({"usage": None}),
+    )
+    assert _got(attempt) == ("answered", "hi", "stop")
+    assert _used(attempt) == (45, 107, 7)
+    line = json.loads((tmp_path / "logs" / "calls.jsonl").read_text(encoding="utf-8"))
+    assert (line["outcome"], line["completion_tokens"], line["reasoning_chars"]) == ("answered", 107, 7)
+
+
+def test_blank_lines_comments_and_other_fields_are_passed_over(g, client):
+    attempt = _streamed(
+        g,
+        client,
+        ": ping\r\n\r\nevent: message\r\nid: 1\r\n",
+        _data(_delta("a\u2028b\u0085c"), "\r\n\r\n"),
+        "data:" + json.dumps(_delta("d", "stop")) + "\r\n",
+        "data: [DONE]\r\n",
+        "data: after the end\r\n",
+    )
+    assert _got(attempt) == ("answered", "a\u2028b\u0085cd", "stop")
+
+
+@pytest.mark.parametrize("finish_reason", ["stop", None])
+def test_a_stream_without_done(g, client, finish_reason):
+    attempt = _streamed(g, client, _data(_delta("hi", finish_reason)))
+    assert _got(attempt) == ("answered", "hi", finish_reason)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        _data({"error": {"message": f"Bearer {KEY}"}}) + "data: [DONE]\n",
+        "data: not json\n",
+        "data: [1]\n",
+        "data: " + "[" * 100_000 + "\n",
+        _data({"choices": "x"}),
+        _data({"choices": [7]}),
+        _data({"choices": [{"delta": "x"}]}),
+        _data(_delta(7)),
+    ],
+    ids=["error", "no json", "no object", "deep", "choices", "choice", "delta", "content"],
+)
+def test_a_stream_that_goes_wrong_is_an_error(g, client, rest):
+    attempt = _streamed(g, client, _data(_delta("half")), rest)
+    assert _got(attempt) == ("error", None, None)
+    assert attempt.status_code == 200 and KEY not in repr(attempt)
+
+
+@pytest.mark.parametrize(
+    "body", ["", "data: [DONE]\n", _data({"choices": []}), '{"choices": [{"message": {"content": "hi"}}]}']
+)
+def test_a_stream_without_a_choice_is_an_error(g, client, body):
+    assert _got(_streamed(g, client, body)) == ("error", None, None)
+
+
+def test_a_stream_that_says_nothing_is_an_answer_without_an_end(g, client):
+    # Seen for real: 49 seconds, status 200, no content and no finish_reason.
+    attempt = _streamed(g, client, _data(_delta(None)), _data({"choices": [{"delta": {}}]}))
+    assert _got(attempt) == ("answered", "", None)
+    assert not attempt.is_usable
+    assert read(attempt.text, attempt.finish_reason, range(1, 3))[1] == ["not_finished", "wrong_numbers"]
+
+
+def test_a_lone_surrogate_in_a_stream_is_replaced(g, client):
+    chunk = 'data: {"choices": [{"delta": {"content": "a \\ud800 b"}, "finish_reason": "stop"}]}\n'
+    assert _streamed(g, client, chunk, b"\xff\n").text == "a ? b"
+
+
+@pytest.mark.parametrize(
+    "stream, timeout_s, read_s", [(True, 170, 95), (True, 30, 30), (False, 170, 170)], ids=["long", "short", "no stream"]
+)
+def test_the_wait_for_the_next_piece(g, client, stream, timeout_s, read_s):
+    g.answer("m", "hello", routed_via="standin/m")
+    client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=timeout_s, stream=stream)
+    assert g.requests[-1].extensions["timeout"] == {
+        "connect": timeout_s, "read": read_s, "write": timeout_s, "pool": timeout_s,
+    }
+
+
+def test_the_deadline_passing_in_a_stream_is_a_timeout(g, client, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(gateway, "_monotonic", lambda: now[0])
+
+    class Late(httpx.SyncByteStream):
+        def __iter__(self):
+            yield _data(_delta("half")).encode()
+            now[0] += 100.0
+            yield _data(_delta("more", "stop")).encode()
+
+    g._behaviours["m"] = lambda request: httpx.Response(200, stream=Late())
+    attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5, stream=True)
+    assert _got(attempt) == ("timeout", None, None)
+
+
+def test_a_refused_stream_is_refused(g, client):
+    g.refuse("m", retry_after_s=600)
+    attempt = client.complete("m", MSG, purpose="t", max_tokens=16, timeout_s=5, stream=True)
+    assert (attempt.outcome, attempt.retry_at) == ("refused", NOW + timedelta(seconds=600))

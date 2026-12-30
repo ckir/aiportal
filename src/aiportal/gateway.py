@@ -22,6 +22,8 @@ _TRANSPORT_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValueError)
 _monotonic = time.monotonic
 # The real model list is about 0.4 MB.
 _MAX_BODY_BYTES = 8 * 1024 * 1024
+# The gateway gives up a silent stream after 90 seconds.
+_MAX_PIECE_WAIT_S = 95
 
 
 @dataclass(frozen=True)
@@ -181,6 +183,54 @@ def _read_completion(response: httpx.Response) -> tuple[dict, None] | None:
     return {"text": text, "finish_reason": finish_reason, **_read_token_use(response)}, None
 
 
+def _read_stream(response: httpx.Response) -> tuple[dict, None] | None:
+    """What a streamed completion's events add to the attempt; None if they are not one."""
+    pieces: list[str] = []
+    finish_reason = prompt_tokens = completion_tokens = reasoning_chars = None
+    has_choice = False
+    # Decoded whole, so that a letter cut between two network reads is one again.
+    # Not `splitlines`: a JSON string may hold one of the other breaks that it knows.
+    for line in response.content.decode("utf-8", "replace").split("\n"):
+        line = line.removesuffix("\r")
+        if not line.startswith("data:"):
+            continue
+        data = line.removeprefix("data:").removeprefix(" ")
+        if data == "[DONE]":
+            break
+        try:
+            chunk = json.loads(data)
+            if chunk.get("error") is not None:
+                return None
+            usage = chunk.get("usage")
+            if isinstance(usage, dict):
+                prompt_tokens = _int_or_none(usage.get("prompt_tokens"))
+                completion_tokens = _int_or_none(usage.get("completion_tokens"))
+            if not chunk.get("choices"):
+                continue
+            choice = chunk["choices"][0]
+            delta = choice.get("delta") or {}
+            content = delta.get("content")
+            reasoning = _text_or_none(delta.get("reasoning")) or _text_or_none(delta.get("reasoning_content"))
+            ended = choice.get("finish_reason")
+        except (ValueError, RecursionError, LookupError, TypeError, AttributeError):
+            return None
+        if not isinstance(content, str | None):
+            return None
+        has_choice = True
+        if ended is not None:
+            finish_reason = _text_or_none(ended)
+        if content is not None:
+            pieces.append(content)
+        if reasoning is not None:
+            reasoning_chars = (reasoning_chars or 0) + len(reasoning)
+    if not has_choice:
+        return None
+    # As in `_read_answer`: a lone surrogate cannot be written as UTF-8.
+    text = "".join(pieces).encode("utf-8", "replace").decode("utf-8")
+    fields = {"text": text, "finish_reason": finish_reason, "reasoning_chars": reasoning_chars}
+    return {**fields, "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens}, None
+
+
 def _read_picture(response: httpx.Response) -> tuple[dict, tuple[bytes, str | None]] | None:
     """The picture of a painter's body and who the body says painted it; None if it holds no picture."""
     try:
@@ -222,7 +272,15 @@ class GatewayClient:
     def close(self) -> None:
         self._http.close()
 
-    def _send(self, method: str, path: str, *, timeout_s: float, body: dict | None = None) -> httpx.Response:
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        timeout_s: float,
+        body: dict | None = None,
+        read_timeout_s: float | None = None,
+    ) -> httpx.Response:
         deadline = _monotonic() + timeout_s
         # The key goes on each request, so an unusable one fails inside the caller's `try`.
         request = self._http.build_request(
@@ -230,7 +288,7 @@ class GatewayClient:
             self._base_url + path,
             headers={"Authorization": f"Bearer {self._key}"},
             json=body,
-            timeout=timeout_s,
+            timeout=timeout_s if read_timeout_s is None else httpx.Timeout(timeout_s, read=read_timeout_s),
         )
         # `timeout_s` bounds each operation; the deadline bounds the whole call.
         response = self._http.send(request, stream=True)
@@ -281,9 +339,22 @@ class GatewayClient:
         purpose: str,
         max_tokens: int,
         timeout_s: float,
+        stream: bool = False,
+        temperature: float | None = None,
     ) -> Attempt:
-        body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, "stream": False}
-        attempt, _ = self._call("/v1/chat/completions", body, _read_completion, purpose=purpose, timeout_s=timeout_s)
+        """With `stream`, the answer comes in pieces: the gateway cuts any other call after a minute."""
+        body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, "stream": stream}
+        if temperature is not None:
+            body["temperature"] = temperature
+        attempt, _ = self._call(
+            "/v1/chat/completions",
+            body,
+            _read_stream if stream else _read_completion,
+            purpose=purpose,
+            timeout_s=timeout_s,
+            # A silent stream must not outlast the deadline by a whole `timeout_s`.
+            read_timeout_s=min(timeout_s, _MAX_PIECE_WAIT_S) if stream else None,
+        )
         return attempt
 
     def paint(self, painter_id: str, prompt: str, *, purpose: str, timeout_s: float) -> Painting:
@@ -301,6 +372,7 @@ class GatewayClient:
         *,
         purpose: str,
         timeout_s: float,
+        read_timeout_s: float | None = None,
     ) -> tuple[Attempt, T | None]:
         """One logged request to a model. `read` takes a 200's body apart; None from it makes the call an error."""
         attempt = from_body = None
@@ -312,7 +384,9 @@ class GatewayClient:
                 started_at = self._clock()
                 start = _monotonic()
                 try:
-                    response = self._send("POST", path, timeout_s=timeout_s, body=body)
+                    response = self._send(
+                        "POST", path, timeout_s=timeout_s, body=body, read_timeout_s=read_timeout_s
+                    )
                 # A connect timeout never reached the gateway, so it goes before the other timeouts.
                 except (httpx.ConnectError, httpx.ConnectTimeout):
                     outcome = "unreachable"
