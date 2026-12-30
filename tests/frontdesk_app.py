@@ -12,6 +12,7 @@ from aiportal.frontdesk.config import FrontDeskConfig
 SECRET = "test-secret"
 COOKIE = "aiportal_vote"
 OLD_COOKIE = "aiportal_reader"  # of the releases before the voting cookie
+COUNT_COOKIE = "aiportal_count"
 ADDRESS = "203.0.113.7"
 OUT_OF_DATE = "This page is out of date. Reload it and try again."
 UNAVAILABLE = "Voting is unavailable on your connection."

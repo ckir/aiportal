@@ -10,7 +10,7 @@ import traceback
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -27,6 +27,8 @@ from flask import (
 from werkzeug.exceptions import HTTPException
 from werkzeug.routing import IntegerConverter
 
+from aiportal import counting
+from aiportal.counting import Consent
 from aiportal.db import DatabaseError, error_text, open_db_frontdesk
 from aiportal.frontdesk import feed
 from aiportal.frontdesk.config import FrontDeskConfig
@@ -58,6 +60,7 @@ from aiportal.roster import Roster
 
 _VOTE_COOKIE = "aiportal_vote"
 _OLD_COOKIE = "aiportal_reader"  # one number for a year, of the former releases: only read and removed
+_COUNT_COOKIE = "aiportal_count"  # set only by a tick in the box beside the vote
 _MOST_DUELS = 16  # in one voting cookie: `Signer.read_votes` refuses a fuller one
 _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
 _WINDOW = timedelta(seconds=60)
@@ -331,6 +334,29 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         seconds = -((now - ends[kept[-1]]) // timedelta(seconds=1))
         set_cookie(response, _VOTE_COOKIE, signer.vote_cookie({key: numbers[key] for key in kept}), seconds)
 
+    def cookie_consent(now: datetime) -> Consent | None:
+        """What the counting cookie says, before the database is asked."""
+        return signer.read_count(request.cookies.get(_COUNT_COOKIE), now)
+
+    def consent(now: datetime) -> Consent | None:
+        """The counting cookie's consent, when its number is also stored. Only reads."""
+        stated = cookie_consent(now)
+        return stated if stated is not None and counting.is_counted(database(), stated, now) else None
+
+    def count_reader(response, ticked: bool, now: datetime) -> None:
+        """For a form the site has accepted: notes today for a counted reader, else counts one who ticked."""
+        try:
+            stated = cookie_consent(now)
+            if stated is not None and counting.act(database(), stated, now):
+                return  # a tick changes neither the number nor its end
+            if not ticked:
+                return
+            agreed = counting.agree(database(), now)
+            left = datetime.combine(agreed.end_day, time.min, UTC) - now
+            set_cookie(response, _COUNT_COOKIE, signer.count_cookie(agreed), left // timedelta(seconds=1))
+        except (DatabaseError, sqlite3.Error, OSError) as error:  # the vote is saved and stands
+            logging.getLogger("aiportal.frontdesk").warning("could not count a reader: %s", type(error).__name__)
+
     def _address() -> str:
         """The reader's address, or "" when there is no usable one."""
         if not config.client_address_header:
@@ -554,6 +580,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             date=day(view.published_at),
             columns=_columns(database(), view, entries, now, roster, _names(database())),
             token=token,
+            counted=token is not None and consent(now) is not None,
             time_left=_time_left(view, now) if open_to_reader else None,
             unavailable=_UNAVAILABLE if open_to_reader and token is None else None,
             reaction_line=_reaction_line(view),
@@ -616,6 +643,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             return refuse(409, _CLOSED)
         if outcome == "unknown":
             return refuse(404, _NOT_FOUND)
+        count_reader(response, request.form.get("count") == "yes", now)  # only now is the form accepted
         return response
 
     return app

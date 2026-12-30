@@ -1,6 +1,8 @@
-"""The reader's cookies: the voting cookie, and the change-over from the old one that lasted a year."""
+"""The reader's cookies: the voting cookie, the change-over from the old one that lasted a year, and the counting
+cookie of a reader who ticked the box beside the vote."""
 
 import logging
+import re
 import sqlite3
 from dataclasses import replace
 from datetime import timedelta
@@ -11,6 +13,7 @@ from frontdesk_app import (
     ADDRESS,
     CONFIG,
     COOKIE,
+    COUNT_COOKIE,
     NOT_SAVED,
     OLD_COOKIE,
     SECRET,
@@ -24,6 +27,7 @@ from frontdesk_app import (
 )
 from frontdesk_data import T0, add_interview, add_matchup, add_portrait, entry_ids
 
+from aiportal import counting
 from aiportal.db import DatabaseError
 from aiportal.erasure import erase
 from aiportal.frontdesk.app import create_app
@@ -408,3 +412,282 @@ def test_without_the_old_cookie_a_page_does_not_open_the_database(app, db):
     remove_database(db)
     response = reader.get("/about")
     assert response.status_code == 200 and "Set-Cookie" not in response.headers
+
+
+BOX = '<input type="checkbox" name="count" value="yes">'
+ASK = ("Remember this browser, so the site can count how many readers come back."
+       " You can vote without this.")
+COUNTED = "This browser is counted among the readers who come back."
+PRIVACY = '<a href="/privacy">Privacy</a>'
+
+
+def send(client, matchup, *, tick="yes", choice="1", token=None, **kwargs):
+    """The duel's form with the box ticked; `tick=None` sends it unticked."""
+    token = token or form(client.get(f"/matchup/{matchup}"))[0]
+    data = {"token": token, "choice": choice} | ({} if tick is None else {"count": tick})
+    return client.post(f"/matchup/{matchup}/react", data=data, **kwargs)
+
+
+def counted(db):
+    """(number, end day) of every stored reader, and (number, day) of every day."""
+    return ([tuple(row) for row in db.execute("SELECT number, end_day FROM counted_reader ORDER BY number")],
+            [tuple(row) for row in db.execute("SELECT number, day FROM counted_day ORDER BY number, day")])
+
+
+def consent_in(response, now):
+    return SIGNER.read_count(cookies_set(response)[COUNT_COOKIE][0], now)
+
+
+def with_count_cookie(consent):
+    client = browser()
+    client.set_cookie(COUNT_COOKIE, SIGNER.count_cookie(consent))
+    return client
+
+
+def test_the_box_is_not_ticked(app, db):
+    m = add_matchup(db)
+    text = text_of(browser().get(f"/matchup/{m}"))
+    # In the form, below the skip button; the label holds its box, so a press on the words ticks it.
+    form_text = text[text.index("<form"):text.index("</form>")]
+    below = form_text[form_text.index('value="skip"'):]
+    assert re.search(rf"<label>\s*{re.escape(BOX)}\s*<span>{re.escape(ASK)}</span>\s*</label>", below)
+    assert PRIVACY in below and "checked" not in text and COUNTED not in text
+    assert text.count('type="checkbox"') == 1
+
+
+@pytest.mark.parametrize("case", ["voted", "closed", "no IPv4"])
+def test_the_box_stands_only_in_the_form_of_an_open_duel(app, db, clock, case):
+    m = add_matchup(db)
+    reader = browser("2001:db8::1" if case == "no IPv4" else ADDRESS)
+    consent = counting.agree(db, clock.now)
+    reader.set_cookie(COUNT_COOKIE, SIGNER.count_cookie(consent))
+    if case == "voted":
+        assert send(reader, m).status_code == 303
+    if case == "closed":
+        clock.now = CLOSES
+    text = text_of(reader.get(f"/matchup/{m}"))
+    assert 'class="consent"' not in text and 'name="count"' not in text and COUNTED not in text
+
+
+def test_voting_without_the_tick_counts_nobody(app, db):
+    m = add_matchup(db)
+    response = send(browser(), m, tick=None)
+    assert response.status_code == 303 and cookies_set(response).keys() == {COOKIE}
+    assert counted(db) == ([], [])
+
+
+def test_the_tick_sets_a_cookie_that_ends_after_180_days(app, db, clock):
+    m = add_matchup(db)
+    clock.now = T0.replace(hour=12)
+    response = send(browser(), m)
+    assert response.status_code == 303 and cookies_set(response).keys() == {COOKIE, COUNT_COOKIE}
+    attributes = cookies_set(response)[COUNT_COOKIE][1]
+    assert attributes["Max-Age"] == str(179 * 86400 + 43200)
+    assert "HttpOnly" in attributes and attributes["SameSite"] == "Lax" and attributes["Path"] == "/"
+    assert "Secure" not in attributes
+    consent = consent_in(response, clock.now)
+    assert consent.end_day == T0.date() + timedelta(days=180)
+    assert counted(db) == ([(consent.number, "2027-06-23")], [(consent.number, "2026-12-25")])
+
+
+def test_the_counting_cookie_is_secure_when_the_settings_say_so(db, tmp_path, clock, roster):
+    m = add_matchup(db)
+    app = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, cookie_secure=True), roster=roster,
+                     secret=SECRET, clock=clock, timezone=ZoneInfo("Europe/Athens"))
+    client = app.test_client()
+    client.environ_base["REMOTE_ADDR"] = ADDRESS
+    # The test client keeps no Secure cookie over http, and the form needs none.
+    assert "Secure" in cookies_set(send(client, m))[COUNT_COOKIE][1]
+
+
+@pytest.mark.parametrize("case", ["skip", "second vote", "used network"])
+def test_the_tick_counts_with_a_skip_a_second_vote_and_a_vote_of_a_used_network(app, db, clock, case):
+    m = add_matchup(db)
+    reader = browser()
+    token, _ = form(reader.get(f"/matchup/{m}"))
+    if case == "second vote":
+        assert send(reader, m, tick=None, token=token).status_code == 303
+    if case == "used network":
+        assert send(browser(), m, tick=None).status_code == 303
+    response = send(reader, m, token=token, choice="skip" if case == "skip" else "1")
+    assert response.status_code == 303
+    consent = consent_in(response, clock.now)
+    assert counted(db) == ([(consent.number, consent.end_day.isoformat())], [(consent.number, "2026-12-25")])
+
+
+@pytest.mark.parametrize("case, status", [("origin", 403), ("address", 403), ("token", 400), ("choice", 400),
+                                          ("too many", 429), ("no duel", 404), ("no IPv4", 403), ("closed", 409),
+                                          ("closed at the save", 409), ("gone at the save", 404)])
+def test_the_tick_does_not_count_when_the_form_is_refused_or_voting_has_closed(app, db, clock, monkeypatch, case,
+                                                                              status):
+    m = add_matchup(db)
+    reader = browser()
+    token, _ = form(reader.get(f"/matchup/{m}"))
+    kwargs = {}
+    target, sent, choice = m, token, "1"
+    if case == "origin":
+        kwargs["headers"] = {"Origin": "https://elsewhere.example"}
+    if case == "address":
+        kwargs["environ_overrides"] = {"REMOTE_ADDR": ""}
+    if case == "token":
+        sent = "nonsense"
+    if case == "choice":
+        choice = "9"
+    if case == "too many":
+        for _ in range(CONFIG.reactions_per_minute):
+            send(reader, m, tick=None, token="nonsense")
+    if case == "no duel":
+        target = 999
+    if case == "no IPv4":
+        kwargs["environ_overrides"] = {"REMOTE_ADDR": "2001:db8::1"}
+    if case == "closed":
+        clock.now = CLOSES
+    if case.endswith("at the save"):
+        outcome = "closed" if case.startswith("closed") else "unknown"
+        monkeypatch.setattr("aiportal.frontdesk.app.record_reaction", lambda *args, **kw: outcome)
+    response = send(reader, target, token=sent, choice=choice, **kwargs)
+    assert response.status_code == status
+    assert COUNT_COOKIE not in response.headers.get("Set-Cookie", "") and counted(db) == ([], [])
+
+
+def test_a_form_without_the_tick_withdraws_nothing(app, db, clock):
+    first = add_matchup(db)
+    second = add_matchup(db, published_at=T0 + timedelta(days=1))
+    reader = browser()
+    consent = consent_in(send(reader, first), clock.now)
+    clock.advance(days=1)
+    response = send(reader, second, tick=None)
+    assert response.status_code == 303 and COUNT_COOKIE not in cookies_set(response)
+    assert counted(db) == ([(consent.number, consent.end_day.isoformat())],
+                           [(consent.number, "2026-12-25"), (consent.number, "2026-12-26")])
+
+
+def test_a_second_tick_keeps_the_first_number_and_end(app, db, clock):
+    first = add_matchup(db)
+    second = add_matchup(db, published_at=T0 + timedelta(days=1))
+    reader = browser()
+    consent = consent_in(send(reader, first), clock.now)
+    token, _ = form(browser().get(f"/matchup/{first}"))
+    again = send(reader, first, token=token)  # the same day, a form of another tab
+    clock.advance(days=1)
+    later = send(reader, second)
+    for response in (again, later):
+        assert response.status_code == 303 and COUNT_COOKIE not in cookies_set(response)
+    assert counted(db) == ([(consent.number, consent.end_day.isoformat())],
+                           [(consent.number, "2026-12-25"), (consent.number, "2026-12-26")])
+
+
+def test_whoever_is_counted_sees_that_and_no_box(app, db, clock):
+    first = add_matchup(db)
+    second = add_matchup(db)
+    reader = browser()
+    send(reader, first)
+    before = counted(db)
+    clock.advance(hours=1)
+    response = reader.get(f"/matchup/{second}")
+    text = text_of(response)
+    form_text = text[text.index("<form"):text.index("</form>")]
+    below = form_text[form_text.index('value="skip"'):]
+    assert COUNTED in below and PRIVACY in below
+    assert 'type="checkbox"' not in text and ASK not in text
+    assert "Set-Cookie" not in response.headers and counted(db) == before
+
+
+def test_after_the_end_the_box_is_back(app, db, clock):
+    end = T0.date() + timedelta(days=180)
+    consent = counting.agree(db, clock.now)
+    midnight = T0.replace(hour=0) + timedelta(days=180)
+    m = add_matchup(db, published_at=midnight - timedelta(hours=12))
+    reader = with_count_cookie(consent)
+    clock.now = midnight - timedelta(seconds=1)
+    assert COUNTED in text_of(reader.get(f"/matchup/{m}"))
+    clock.now = midnight
+    assert midnight.date() == end
+    text = text_of(reader.get(f"/matchup/{m}"))
+    assert BOX in text and COUNTED not in text
+
+
+def test_a_stopped_number_is_not_brought_back_by_another_tab(app, db, clock):
+    first = add_matchup(db)
+    second = add_matchup(db)
+    reader = browser()
+    consent = consent_in(send(reader, first), clock.now)
+    token, _ = form(reader.get(f"/matchup/{second}"))  # it shows the reader as counted
+    counting.stop(db, consent.number)
+    response = send(reader, second, tick=None, token=token)
+    assert response.status_code == 303 and COUNT_COOKIE not in cookies_set(response)
+    assert counted(db) == ([], [])
+
+
+@pytest.mark.parametrize("cookie", ["none", "stored", "not stored", "past its end", "forged"])
+@pytest.mark.parametrize("tick", ["yes", None])
+def test_each_counting_cookie_with_and_without_the_tick(app, db, clock, cookie, tick):
+    m = add_matchup(db)
+    old = None
+    if cookie in ("stored", "not stored"):
+        old = counting.agree(db, clock.now - timedelta(days=10))
+        if cookie == "not stored":
+            counting.stop(db, old.number)
+    if cookie == "past its end":
+        old = counting.agree(db, clock.now - timedelta(days=180))
+    reader = browser() if old is None else with_count_cookie(old)
+    if cookie == "forged":
+        reader.set_cookie(COUNT_COOKIE, "x" * 4000)
+    before = counted(db)
+
+    page = reader.get(f"/matchup/{m}")
+    assert "Set-Cookie" not in page.headers and counted(db) == before  # a page writes nothing
+    assert (COUNTED in text_of(page)) == (cookie == "stored")
+    assert (BOX in text_of(page)) == (cookie != "stored")
+
+    response = send(reader, m, tick=tick)
+    assert response.status_code == 303
+    readers, days = counted(db)
+    if cookie == "stored":
+        assert COUNT_COOKIE not in cookies_set(response) and readers == before[0]
+        assert days == [*before[1], (old.number, "2026-12-25")]
+    elif tick is None:
+        assert COUNT_COOKIE not in cookies_set(response) and (readers, days) == before
+    else:
+        new = consent_in(response, clock.now)
+        assert old is None or new.number != old.number
+        assert set(readers) - set(before[0]) == {(new.number, "2027-06-23")}
+        assert set(days) - set(before[1]) == {(new.number, "2026-12-25")}
+
+
+@pytest.mark.parametrize("name, tick", [("act", None), ("act", "yes"), ("agree", "yes")])
+@pytest.mark.parametrize("error", [DatabaseError, sqlite3.OperationalError, PermissionError])
+def test_a_vote_stands_when_counting_fails(app, db, clock, monkeypatch, caplog, name, tick, error):
+    m = add_matchup(db)
+    consent = counting.agree(db, clock.now)
+    reader = with_count_cookie(consent) if name == "act" else browser()
+    token, _ = form(reader.get(f"/matchup/{m}"))
+    before = counted(db)
+
+    def fail(*args, **kwargs):
+        raise error("private text")
+
+    monkeypatch.setattr(f"aiportal.counting.{name}", fail)
+    response = send(reader, m, tick=tick, token=token)
+    assert response.status_code == 303 and cookies_set(response).keys() == {COOKIE}
+    assert len(reactions(db)) == 1 and counted(db) == before
+    [record] = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    message = record.getMessage()
+    assert error.__name__ in message and "private text" not in message
+    assert consent.number not in message and reactions(db)[0]["reader_id"] not in message
+
+
+def test_no_counting_number_stands_in_a_reaction(app, db, clock):
+    m = add_matchup(db)
+    consent = consent_in(send(browser(), m), clock.now)
+    [row] = reactions(db)
+    assert consent.number not in [str(value) for value in dict(row).values()]
+    assert row["reader_id"] != consent.number
+
+
+@pytest.mark.parametrize("value", ["", "no", "on", "YES", "yes ", "1"])
+def test_any_other_value_of_the_field_is_no_tick(app, db, value):
+    m = add_matchup(db)
+    response = send(browser(), m, tick=value)
+    assert response.status_code == 303 and COUNT_COOKIE not in cookies_set(response)
+    assert counted(db) == ([], [])

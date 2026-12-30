@@ -28,6 +28,17 @@
   </div>
   {% if token %}
       <p><button class="skip" name="choice" value="skip">Skip and show me who wrote these</button></p>
+      <div class="consent">
+        {% if counted %}
+          <p>This browser is counted among the readers who come back.</p>
+        {% else %}
+          <label>
+            <input type="checkbox" name="count" value="yes">
+            <span>Remember this browser, so the site can count how many readers come back. You can vote without this.</span>
+          </label>
+        {% endif %}
+        <p><a href="/privacy">Privacy</a></p>
+      </div>
     </form>
   {% endif %}
   {% if time_left %}<p class="meta">Voting closes in {{ time_left }}</p>{% endif %}
