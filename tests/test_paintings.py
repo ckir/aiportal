@@ -1,13 +1,16 @@
 import json
 import logging
+import multiprocessing
 import os
 import re
 import signal
+import threading
 import time
 import zlib
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
+from itertools import repeat
 from pathlib import Path
 
 import pytest
@@ -758,10 +761,34 @@ def test_every_stroke_leads_to_its_sentence_piece_and_answer(newsroom):
 # The child process.
 
 
+def _tell(picture):
+    """Write the child's pid and priority to the path in `picture`, whole at once."""
+    told = Path(picture.decode())
+    told.with_suffix(".new").write_text(f"{os.getpid()} {os.nice(0)}")
+    told.with_suffix(".new").rename(told)
+
+
 def _sleeps(picture, sentences, *, seed, answer):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    Path(picture.decode()).write_text(f"{os.getpid()} {os.nice(0)}")
+    _tell(picture)
     time.sleep(60)
+
+
+def _holds(picture, sentences, *, seed, answer):
+    """A busy C call: no other thread of the child runs, and no handler in Python."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    _tell(picture)
+    sum(repeat(1, 10**11))
+
+
+def _finishes(picture, sentences, *, seed, answer):
+    _tell(picture)
+
+
+def _lingers(picture, sentences, *, seed, answer):
+    """Gives its result, then does not exit."""
+    _tell(picture)
+    threading.Thread(target=time.sleep, args=(60,)).start()
 
 
 def _ends(picture, sentences, *, seed, answer):
@@ -769,32 +796,127 @@ def _ends(picture, sentences, *, seed, answer):
         os._exit(3)
     if picture == b"raise":
         raise KeyError("model text")
+    if picture == b"unpicklable":
+        return threading.Lock()
+
+
+def _until(true, seconds=30):
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, "waited too long"
+        time.sleep(0.02)
+
+
+def _gone(pid):
+    """Ended: no process, or one that only waits to be reaped."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
+def _once_told(monkeypatch, told, then=lambda pid: None):
+    """The time limit counts from when the child is at work, so that a loaded machine's slow spawn is not in it."""
+    real = paintings.wait
+
+    def wait(futures, timeout):
+        _until(told.exists)
+        then(int(told.read_text().split()[0]))
+        return real(futures, timeout)
+
+    monkeypatch.setattr(paintings, "wait", wait)
 
 
 def test_a_child_that_is_too_slow_and_ignores_the_polite_signal_is_ended(tmp_path, monkeypatch):
     monkeypatch.setattr(brushwork, "paint", _sleeps)
+    monkeypatch.setattr(paintings, "_GRACE_S", 60)  # only the parent can end it in time
     told = tmp_path / "pid"
+    _once_told(monkeypatch, told)
     started = time.monotonic()
     with pytest.raises(EngineFailed) as failed:
-        run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=5)
+        run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=1)
     assert str(failed.value) == "too slow"
     assert time.monotonic() - started < 30  # not the 60 seconds the child would sleep
     pid, niceness = map(int, told.read_text().split())
     assert niceness == min(os.nice(0) + 15, 19)
-    for _ in range(100):
-        if not Path(f"/proc/{pid}").exists():
-            break
-        time.sleep(0.05)
-    assert not Path(f"/proc/{pid}").exists()
+    _until(lambda: _gone(pid), 5)
+
+
+def test_a_child_ends_by_itself_after_its_time_even_in_a_busy_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(brushwork, "paint", _holds)
+    monkeypatch.setattr(paintings, "_GRACE_S", 1)
+    told = tmp_path / "pid"
+    ended = []
+
+    def stays_away(pid):
+        """A parent that does not act on the time limit."""
+        _until(lambda: _gone(pid), 10)
+        ended.append(pid)
+
+    _once_told(monkeypatch, told, stays_away)
+    with pytest.raises(EngineFailed) as failed:
+        run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=1)
+    assert str(failed.value) == "stopped"
+    assert ended
+
+
+def test_a_child_that_does_not_exit_after_its_result_is_not_waited_for_without_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(brushwork, "paint", _lingers)
+    monkeypatch.setattr(paintings, "_GRACE_S", 1)
+    told = tmp_path / "pid"
+    _once_told(monkeypatch, told)
+    started = time.monotonic()
+    assert run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=2) is None
+    assert time.monotonic() - started < 30
+    _until(lambda: _gone(int(told.read_text().split()[0])), 5)
+
+
+def _parent(stand_in, told):
+    """A newsroom's firing as far as the engine goes, to be killed."""
+    brushwork.paint = stand_in
+    if stand_in is _finishes:  # it has the result, and has not yet ended the child
+        real = paintings.wait
+        paintings.wait = lambda futures, timeout: (real(futures, timeout), Path(f"{told}.done").touch(), time.sleep(60))
+    run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=60)
+
+
+@pytest.mark.parametrize("stand_in", [_sleeps, _finishes])
+def test_a_child_ends_with_its_killed_parent_whether_at_work_or_finished(tmp_path, stand_in):
+    told = tmp_path / "pid"
+    parent = multiprocessing.get_context("spawn").Process(target=_parent, args=(stand_in, told))
+    parent.start()
+    try:
+        _until(Path(f"{told}.done").exists if stand_in is _finishes else told.exists)
+        pid = int(told.read_text().split()[0])
+        assert not _gone(pid)
+    finally:
+        parent.kill()
+        parent.join()
+    try:
+        _until(lambda: _gone(pid), 5)
+    finally:
+        if not _gone(pid):
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_a_dead_or_raising_child_is_an_engine_failure(monkeypatch):
     monkeypatch.setattr(brushwork, "paint", _ends)
-    for picture, reason in ((b"exit", "stopped"), (b"raise", "KeyError")):
+    for picture, reason in ((b"exit", "stopped"), (b"raise", "KeyError"), (b"unpicklable", "TypeError")):
         with pytest.raises(EngineFailed) as failed:
             run_engine(picture, ["A."], seed=1, answer=False, timeout_s=30)
         assert str(failed.value) == reason
     assert run_engine(b"none", ["A."], seed=1, answer=True, timeout_s=30) is None
+
+
+def test_a_child_that_cannot_be_started_fails_this_painting_alone(newsroom, monkeypatch):
+    def refuses(process):
+        raise OSError("no more processes")
+
+    monkeypatch.setattr(multiprocessing.context.SpawnProcess, "start", refuses)
+    add_portrait(newsroom)
+    add_portrait(newsroom, OTHER)
+    assert work_paintings(newsroom) == "failed"
+    assert failures(newsroom) == [("face", "en", EDITOR, None, "OSError"), ("face", "en", OTHER, None, "OSError")]
 
 
 # What an open duel may not give away.

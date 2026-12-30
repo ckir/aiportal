@@ -10,7 +10,9 @@ import hashlib
 import json
 import multiprocessing
 import os
+import signal
 import sqlite3
+import threading
 import zlib
 from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor, wait
@@ -65,6 +67,7 @@ VISIBLE = """(
 
 _LANGUAGES = ("en", *TRANSLATED_LANGUAGES)
 _NICE = 15
+_GRACE_S = 10  # how long after its time limit the child ends by itself
 
 
 class EngineFailed(Exception):
@@ -256,32 +259,55 @@ def answer_material(
 # The child process.
 
 
+def _end_with_parent() -> None:
+    multiprocessing.parent_process().join()
+    os._exit(1)
+
+
+def _in_child(nice: int, life_s: float) -> None:
+    """Low priority, and an end that does not depend on the parent being there to give it."""
+    os.nice(nice)
+    # The signal's default action: the kernel ends the process, also in a busy call that holds off every thread.
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.setitimer(signal.ITIMER_REAL, life_s)
+    # A parent that was killed leaves a child that nothing else would end before then.
+    threading.Thread(target=_end_with_parent, daemon=True).start()
+
+
 def run_engine(
     picture: bytes, sentences: list[str], *, seed: int, answer: bool, timeout_s: float
 ) -> Painted | None:
-    """`brushwork.paint` in one child process of low priority, ended when the time is up."""
+    """`brushwork.paint` in one child process of low priority, ended when the time is up.
+
+    Whatever goes wrong here is `EngineFailed`. The child also ends with its parent, and by itself
+    `_GRACE_S` after the time limit, so that no wait for it is without end.
+    """
     others = set(multiprocessing.active_children())
-    pool = ProcessPoolExecutor(
-        1, mp_context=multiprocessing.get_context("spawn"), initializer=os.nice, initargs=(_NICE,)
-    )
-    children, done = set(), False
+    pool, children, done = None, set(), False
     try:
+        pool = ProcessPoolExecutor(
+            1,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_in_child,
+            initargs=(_NICE, timeout_s + _GRACE_S),
+        )
         future = pool.submit(brushwork.paint, picture, sentences, seed=seed, answer=answer)
         children = set(multiprocessing.active_children()) - others
         # Not `result(timeout)`: a `TimeoutError` of the engine itself is not the time being up.
         done = bool(wait([future], timeout_s).done)
         if not done:
             raise EngineFailed("too slow")
-        try:
-            return future.result()
-        except BrokenProcessPool:
-            raise EngineFailed("stopped") from None
-        except Exception as error:  # noqa: BLE001 - whatever it is, this painting alone fails
-            raise EngineFailed(type(error).__name__) from None
+        return future.result()
+    except EngineFailed:
+        raise
+    except BrokenProcessPool:
+        raise EngineFailed("stopped") from None
+    except Exception as error:  # noqa: BLE001 - whatever it is, this painting alone fails
+        raise EngineFailed(type(error).__name__) from None
     finally:
         if done:
             pool.shutdown()
-        else:
+        elif pool is not None:
             # A polite signal may be ignored.
             pool.kill_workers()
             for child in children:
