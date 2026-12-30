@@ -345,6 +345,14 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         stated = cookie_consent(now)
         return stated if stated is not None and counting.is_counted(database(), stated, now) else None
 
+    def shown_as_counted(now: datetime) -> bool:
+        """A reader whose consent cannot be read is asked again, and can still vote."""
+        try:
+            return consent(now) is not None
+        except (DatabaseError, sqlite3.Error, OSError) as error:
+            logging.getLogger("aiportal.frontdesk").warning("could not read a consent: %s", type(error).__name__)
+            return False
+
     def count_reader(response, ticked: bool, now: datetime) -> None:
         """For a form the site has accepted: notes today for a counted reader, else counts one who ticked."""
         try:
@@ -582,7 +590,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             date=day(view.published_at),
             columns=_columns(database(), view, entries, now, roster, _names(database())),
             token=token,
-            counted=token is not None and consent(now) is not None,
+            counted=token is not None and shown_as_counted(now),
             time_left=_time_left(view, now) if open_to_reader else None,
             unavailable=_UNAVAILABLE if open_to_reader and token is None else None,
             reaction_line=_reaction_line(view),
@@ -595,6 +603,10 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def react(matchup_id: int):
         def refuse(status: int, message: str):
             return _message(status, message, matchup_id)
+
+        # Enter on the box sends the form by its first button, which is this one: the page stays as it is.
+        if request.form.get("choice") == "stay":
+            return "", 204
 
         origin = request.headers.get("Origin")
         if origin is not None and origin != config.site_url:

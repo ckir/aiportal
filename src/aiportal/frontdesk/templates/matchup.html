@@ -12,6 +12,8 @@
   {% if token %}
     <form method="post" action="{{ url_for('react', matchup_id=view.id) }}">
       <input type="hidden" name="token" value="{{ token }}">
+      {# First in the form, so that Enter on the box presses this one and not a vote. #}
+      <button class="stay" name="choice" value="stay" tabindex="-1" aria-hidden="true">Stay on this page</button>
   {% endif %}
   <div class="columns">
     {% for column in columns %}

@@ -692,3 +692,76 @@ def test_any_other_value_of_the_field_is_no_tick(app, db, value):
     response = send(browser(), m, tick=value)
     assert response.status_code == 303 and COUNT_COOKIE not in cookies_set(response)
     assert counted(db) == ([], [])
+
+
+def test_enter_in_the_form_presses_a_button_that_casts_no_vote(app, db):
+    # A browser sends a form on Enter by its first submit button, also when the focus is on the checkbox.
+    m = add_matchup(db)
+    text = text_of(browser().get(f"/matchup/{m}"))
+    form_text = text[text.index("<form"):text.index("</form>")]
+    first, *others = re.findall(r"<button[^>]*>", form_text)
+    assert first == '<button class="stay" name="choice" value="stay" tabindex="-1" aria-hidden="true">'
+    assert [re.search(r'value="([^"]+)"', button).group(1) for button in others] == ["1", "2", "3", "skip"]
+    assert 'type="submit"' not in form_text and 'type="image"' not in form_text
+
+
+def test_the_stay_button_is_out_of_sight_in_a_way_a_browser_does_not_pass_over(app):
+    with browser().get("/static/site.css") as response:
+        css = text_of(response)
+    [rule] = re.findall(r"(?m)^\.stay \{([^}]*)\}", css)
+    assert "position: absolute" in rule and "clip-path: inset(50%)" in rule
+    assert "display" not in rule and "visibility" not in rule
+    assert css.count(".stay") == 1
+
+
+@pytest.mark.parametrize("tick", ["yes", None])
+@pytest.mark.parametrize("token", ["good", "nonsense"])
+def test_stay_is_answered_with_nothing_and_saves_nothing(app, db, tick, token):
+    m = add_matchup(db)
+    consent = counting.agree(db, T0)
+    reader = returning()
+    reader.set_cookie(COUNT_COOKIE, SIGNER.count_cookie(consent))
+    sent = form_before(db, m) if token == "good" else token
+    before = counted(db)
+    response = send(reader, m, tick=tick, choice="stay", token=sent)
+    assert response.status_code == 204 and response.data == b"" and "Set-Cookie" not in response.headers
+    assert reactions(db) == [] and counted(db) == before
+    assert send(reader, m, tick=tick, token=form_before(db, m)).status_code == 303
+    assert len(reactions(db)) == 1
+
+
+def test_stay_touches_neither_the_limiter_nor_the_database(app, db, clock):
+    m = add_matchup(db)
+    reader = browser()
+    token, _ = form(reader.get(f"/matchup/{m}"))
+    for _ in range(CONFIG.reactions_per_minute + 1):
+        assert send(reader, m, choice="stay", token=token).status_code == 204
+    assert send(reader, m, token=token).status_code == 303
+    clock.now = CLOSES
+    for target, kwargs in ((m, {}), (999, {}), (m, {"headers": {"Origin": "https://elsewhere.example"}}),
+                           (m, {"environ_overrides": {"REMOTE_ADDR": ""}})):
+        assert send(reader, target, choice="stay", token=token, **kwargs).status_code == 204
+    remove_database(db)
+    assert send(reader, m, choice="stay", token=token).status_code == 204
+
+
+@pytest.mark.parametrize("error", [DatabaseError, sqlite3.OperationalError, PermissionError])
+def test_a_page_whose_consent_cannot_be_read_asks_again_and_can_be_voted_on(app, db, clock, monkeypatch, caplog,
+                                                                            error):
+    m = add_matchup(db)
+    consent = counting.agree(db, clock.now)
+    reader = with_count_cookie(consent)
+
+    def fail(*args, **kwargs):
+        raise error("private text")
+
+    monkeypatch.setattr("aiportal.counting.is_counted", fail)
+    response = reader.get(f"/matchup/{m}")
+    text = text_of(response)
+    assert response.status_code == 200 and BOX in text and COUNTED not in text
+    assert "Set-Cookie" not in response.headers
+    [record] = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    message = record.getMessage()
+    assert error.__name__ in message and "private text" not in message and consent.number not in message
+    assert send(reader, m, tick=None, token=form(response)[0]).status_code == 303
+    assert len(reactions(db)) == 1
