@@ -552,6 +552,15 @@ def test_a_200_without_a_picture_is_an_error(body):
     assert (painting.attempt.outcome, painting.attempt.status_code, painting.picture) == ("error", 200, None)
 
 
+@pytest.mark.parametrize("named", [{}, {"model": None}, {"model": ""}, {"model": 7}])
+def test_paint_does_not_guess_who_painted(g, client, named):
+    body = {"data": [{"b64_json": base64.b64encode(b"picture").decode()}], **named}
+    g._behaviours["@cf/x/p"] = lambda request: httpx.Response(200, json=body)
+    painting = _paint(client)
+    assert (painting.picture, painting.attempt.outcome) == (b"picture", "answered")
+    assert not painting.painted_by
+
+
 def test_paint_tells_the_failures_apart(g, client):
     g.refuse("@cf/x/p", retry_after_s=600)
     refused = _paint(client)

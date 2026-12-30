@@ -10,6 +10,7 @@ from collections import OrderedDict
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from flask import render_template
@@ -20,6 +21,7 @@ from frontdesk_app import (
     COOKIE,
     NOT_FOUND,
     NOT_SAVED,
+    OPERATOR,
     OUT_OF_DATE,
     SECRET,
     UNAVAILABLE,
@@ -35,8 +37,10 @@ from frontdesk_app import (
 from frontdesk_data import T0, add_matchup, add_votes, entry_ids
 from test_db import stored_text_not_utf_8
 
+from aiportal.erasure import erase
 from aiportal.frontdesk.app import RateLimiter, create_app
 from aiportal.frontdesk.identity import FormToken, Signer, range_digest
+from aiportal.frontdesk.store import record_reaction
 
 
 def flip(text):
@@ -93,7 +97,7 @@ def test_a_vote_reveals_authors_to_that_reader_only(app, db):
     assert response.status_code == 303 and response.headers["Location"] == f"/matchup/{m}"
     cookie = response.headers["Set-Cookie"]
     assert cookie.startswith(f"{COOKIE}=") and "HttpOnly" in cookie and "SameSite=Lax" in cookie
-    assert "Path=/" in cookie and "Max-Age=31536000" in cookie and "Secure" not in cookie
+    assert "Path=/" in cookie and "Max-Age=82800" in cookie and "Secure" not in cookie
 
     text = text_of(reader.get(f"/matchup/{m}"))
     assert "Your vote was counted." in text and text.count("Your choice") == 1
@@ -238,6 +242,49 @@ def test_a_vote_after_closing_is_refused(app, db, clock):
     assert reactions(db) == []
 
 
+def test_after_closing_a_voter_is_not_shown_the_choice(app, db, clock):
+    m = add_matchup(db)
+    voter, skipper = browser(), browser("198.51.100.9")
+    assert view_and_react(voter, m).status_code == view_and_react(skipper, m, "skip").status_code == 303
+    assert "Your choice" in text_of(voter.get(f"/matchup/{m}"))
+    clock.now = T0 + timedelta(hours=24)
+    for reader in (voter, skipper):
+        text = text_of(reader.get(f"/matchup/{m}"))
+        assert "1 of 1 counted votes" in text and "Alpha One" in text
+        for told in ("Your choice", 'class="chosen"', "Your vote was counted.", "You skipped this matchup."):
+            assert told not in text
+    assert [row["reader_id"] is None for row in reactions(db)] == [False, False]  # nothing is erased yet
+
+
+def test_a_vote_after_closing_and_erasing_is_refused_as_closed(app, db, clock):
+    m = add_matchup(db)
+    voter, late = browser(), browser("198.51.100.9")
+    clock.now = T0 + timedelta(hours=23)
+    tokens = [form(reader.get(f"/matchup/{m}"))[0] for reader in (voter, late)]
+    assert react(voter, m, tokens[0], "1").status_code == 303
+    clock.now = T0 + timedelta(hours=24)
+    erase(db, clock.now)
+    for reader, token in zip((voter, late), tokens, strict=True):
+        assert_refused(react(reader, m, token, "1"), 409, "Voting has closed.", m)
+    assert len(reactions(db)) == 1
+    assert "1 of 1 counted votes" in text_of(voter.get(f"/matchup/{m}"))
+
+
+def test_an_erasure_between_the_clock_and_the_store_refuses_the_vote(app, db, clock, monkeypatch):
+    m = add_matchup(db)
+    reader = browser()
+    clock.now = T0 + timedelta(hours=24, microseconds=-1)
+    token, _ = form(reader.get(f"/matchup/{m}"))
+
+    def erase_first(connection, **values):
+        erase(db, T0 + timedelta(hours=24))
+        return record_reaction(connection, **values)
+
+    monkeypatch.setattr("aiportal.frontdesk.app.record_reaction", erase_first)
+    assert_refused(react(reader, m, token, "1"), 409, "Voting has closed.", m)
+    assert reactions(db) == []
+
+
 # "tampered" changes a middle character of the token, as `flip` does in tests/test_frontdesk_identity.py
 @pytest.mark.parametrize("damage", ["tampered", "expired", "other_matchup", "other_range", "missing", "choice_9", "choice_word"])
 def test_a_bad_form_is_refused(app, db, clock, damage):
@@ -315,7 +362,7 @@ def test_the_largest_id_the_database_holds_is_looked_up(app, db):
 def test_a_tampered_cookie_is_treated_as_no_cookie(app, db):
     m = add_matchup(db)
     reader = browser()
-    forged = flip(Signer(SECRET).reader_cookie("a" * 32))
+    forged = flip(Signer(SECRET).vote_cookie({m: "a" * 32}))
     reader.set_cookie(COOKIE, forged)
     response = view_and_react(reader, m)
     assert response.status_code == 303
@@ -329,9 +376,9 @@ def test_a_cookie_with_junk_appended_is_the_same_reader(app, db):
     m = add_matchup(db)
     reader = browser()
     token, _ = form(reader.get(f"/matchup/{m}"))
-    cookie = Signer(SECRET).reader_cookie("a" * 32)
+    cookie = Signer(SECRET).vote_cookie({m: "a" * 32})
     for sent in (cookie, cookie + "=="):
-        assert Signer(SECRET).read_reader(sent) == "a" * 32
+        assert Signer(SECRET).read_votes(sent) == {m: "a" * 32}
         reader.set_cookie(COOKIE, sent)
         assert react(reader, m, token, "1").status_code == 303
     [row] = reactions(db)
@@ -341,7 +388,7 @@ def test_a_cookie_with_junk_appended_is_the_same_reader(app, db):
 def test_the_cookie_is_secure_when_the_settings_say_so(db, tmp_path, clock, roster):
     m = add_matchup(db)
     app = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, cookie_secure=True), roster=roster,
-                     secret=SECRET, clock=clock)
+                     secret=SECRET, clock=clock, timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR)
     client = app.test_client()
     client.environ_base["REMOTE_ADDR"] = ADDRESS
     response = view_and_react(client, m)
@@ -368,6 +415,13 @@ def test_ipv6_readers_can_read_but_not_vote(app, db):
     token, _ = form(browser().get(f"/matchup/{m}"))
     assert_refused(react(browser("2001:db8::1"), m, token, "1"), 403, UNAVAILABLE, m)
     assert reactions(db) == []
+
+
+def test_an_ipv6_reader_at_a_closed_duel_is_told_that_voting_has_closed(app, db, clock):
+    m = add_matchup(db)
+    token, _ = form(browser().get(f"/matchup/{m}"))
+    clock.advance(hours=24)
+    assert_refused(react(browser("2001:db8::1"), m, token, "1"), 409, "Voting has closed.", m)
 
 
 def test_the_eleventh_reaction_in_a_minute_is_refused(app, db, clock):

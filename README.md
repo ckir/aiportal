@@ -84,10 +84,11 @@ file only and is never printed or logged.
 | `uv run aiportal poll-report` | summarises what the poll has recorded |
 | `uv run aiportal newsroom-run` | one firing of the newsroom |
 | `uv run aiportal newsroom-status` | says what the newsroom has done; calls no model |
-| `uv run aiportal db-upgrade` | moves the database to the schema version of this code; no other command upgrades the database; refuses while a newsroom run is in progress |
+| `uv run aiportal db-upgrade` | moves the database to the schema version of this code; no other command upgrades the database; on the public server only `ops/public/release.py` runs it, after a backup; refuses while a newsroom run is in progress |
 | `uv run aiportal db-backup` | copies the database into the backups folder, checks the copy and keeps the newest fourteen |
+| `uv run aiportal erase-expired` | erases the voters' numbers, their scrambled network addresses and the scrambling salt of closed matchups, and the counting numbers past their end with their days; every `newsroom-run` does the same first, and `newsroom-status` warns when something has been due for two hours |
 | `uv run aiportal frontdesk` | serves the site on this machine |
-| `uv run aiportal readers` | prints each day's page totals and how many readers acted, and how many came back |
+| `uv run aiportal readers` | prints each day's page totals, votes and skips, how many readers agreed to be counted and how many of those came back |
 | `uv run aiportal interviews` | lists the interviews, newest first |
 | `uv run aiportal interview-show <id>` | prints one interview |
 | `uv run aiportal interview-withdraw <id>` | takes a published interview down |
@@ -145,8 +146,15 @@ gateway's own estimate.
 The front desk (`uv run aiportal frontdesk`, settings in `config/frontdesk.toml`) is for this
 machine only; [Serving](#serving) says how it is served to the public. Open it as `http://127.0.0.1:31420`, not as `localhost`: the browser
 would send `http://localhost:31420` as the page's origin, which differs from `site_url`, so votes
-are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that the newsroom has not yet moved to
-schema version 5.
+are refused; and `localhost` may resolve to IPv6, where the server does not listen. It refuses a database that
+`db-upgrade` has not yet moved to schema version 6.
+
+The page `/privacy`, linked at the foot of every page, says in English and Greek what the site keeps and who runs it, and
+lets a counted reader stop being counted. Its text is a legal notice: change it only together with the code it describes.
+
+Who runs the site stands in `operator.toml`, in the same folder as the front desk's settings file, and the
+front desk does not start without it. `config/operator.toml` is an example, which a site whose `site_url` begins
+with `https://` refuses. The real details stand only on the server; never write them into this repository.
 
 The unit files in `ops/dev/` are for development on one machine. They run a frozen checkout
 under `~/.local/share/aiportal-runtime/`, so edits in the working repository do not affect a
@@ -200,6 +208,7 @@ names a setting the program does not know, or that gives a relative path, stops 
 | `tests/` | the tests |
 | `config/` | the roster, the prompt bank, the newsroom's settings, the interview questions and settings, the portraits' settings |
 | `config/frontdesk.toml` | the front desk's settings |
+| `config/operator.toml` | who runs the site: an example, never the real details |
 | `ops/dev/` | development unit files: the timers and the front desk |
 | `ops/public/` | gunicorn's settings, templates for the public installation, the release and undo scripts |
 | `docs/superpowers/specs/` | the design |

@@ -76,6 +76,16 @@ _GROWN = re.compile(
     rf"|{_WHO_IS}of {_ABOUT}{_AGE}(?:{_AFTER_AGE}| (?:from|in|who|whose)(?![\w-])))"
 )
 
+# A line that begins like a quotation, a rule, a code block or a heading would stand on the page as it is.
+_FORMATTING = re.compile(r"^\s*(?:>|---|```|#+(?:\s|$))", re.MULTILINE)
+# The share of phrases of three words that makes a copy. In the trial of 2026-12-29 a copy in slightly other words had
+# 0.37, still 0.26 when both were cut to 50 words, and no other pair of descriptions more than 0.07.
+_COPIED = 0.15
+# A phrase of nothing but these says nothing about a person: small words, and those any answer to the question needs.
+_PLAIN = frozenset(
+    ["a", "an", "the", "and", "or", "but", "of", "in", "on", "at", "to", "from", "by", "with", "for", "as", "is", "am", "are", "was", "were", "be", "been", "i", "my", "me", "mine", "it", "its", "that", "which", "who", "where", "when", "while", "his", "her", "their", "this", "not", "no", "into", "over", "under", "against", "across", "through", "near", "beside", "between", "out", "up", "down", "off", "so", "than", "then", "there", "here", "year", "years", "old", "age", "family", "come", "comes", "came", "born", "face", "hair", "expression", "eyes", "skin", "wear", "wearing", "clothes", "keep", "carry", "pocket", "hand", "hands", "stand", "sit", "light", "place", "now", "still"]
+)
+
 
 def _normalise(text: str) -> str:
     """Lower case, curly apostrophes and dashes made plain, white space joined."""
@@ -112,6 +122,18 @@ def states_grown_age(text: str) -> bool:
     return _GROWN.search(_normalise(text)) is not None
 
 
+def _phrases(text: str) -> set[tuple[str, ...]]:
+    """Every three words that follow each other, unless all are plain; case, dashes and punctuation do not count."""
+    found = re.findall(r"[^\W_]+(?:'[^\W_]+)*", _normalise(text))
+    return {phrase for phrase in zip(found, found[1:], found[2:], strict=False) if not _PLAIN.issuperset(phrase)}
+
+
+def is_copy(text: str, other: str) -> bool:
+    """True when the two share many phrases, measured by the shorter one, so that padding hides nothing."""
+    ours, theirs = _phrases(text), _phrases(other)
+    return bool(ours and theirs) and len(ours & theirs) >= _COPIED * min(len(ours), len(theirs))
+
+
 def check_words(
     text: str,
     finish_reason: str | None,
@@ -119,11 +141,17 @@ def check_words(
     *,
     min_words: int,
     max_words: int,
+    others: Sequence[str] = (),
 ) -> list[str]:
-    """The codes of check_answer, then "young" or else "no_grown_age"; an empty list means the words pass."""
+    """The codes of check_answer, then "young" or else "no_grown_age", "formatting", and "copied" for words too near to
+    one of the others' descriptions; an empty list means the words pass."""
     codes = check_answer(text, finish_reason, names, min_words=min_words, max_words=max_words)
     if is_young(text):
         codes.append("young")
     elif not states_grown_age(text):
         codes.append("no_grown_age")
+    if _FORMATTING.search(text):
+        codes.append("formatting")
+    if any(is_copy(text, other) for other in others):
+        codes.append("copied")
     return codes

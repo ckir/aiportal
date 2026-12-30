@@ -11,11 +11,14 @@ import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import flask
 import httpx
 import pytest
 from conftest import FROZEN_ENV, KEY
+from frontdesk_app import OPERATOR, OPERATOR_TOML
+from frontdesk_data import add_matchup, add_votes
 from test_db import (
     schema_not_utf_8,
     stored_text_not_utf_8,
@@ -618,13 +621,13 @@ def test_newsroom_run_refuses_a_database_of_another_version(newsroom_cli, tmp_pa
     path = tmp_path / "data" / "aiportal.db"
     path.parent.mkdir()
     with closing(sqlite3.connect(path)) as db:
-        db.execute("PRAGMA user_version = 6")
+        db.execute("PRAGMA user_version = 7")
 
     assert cli.main(["newsroom-run"]) == 1
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"database {path} has schema version 6; this program knows 5\n"
+    assert captured.err == f"database {path} has schema version 7; this program knows 6\n"
     assert newsroom_cli.requests == []
 
 
@@ -642,7 +645,10 @@ def test_only_db_upgrade_upgrades_an_older_database(newsroom_cli, roster, tmp_pa
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"database {path} has schema version 4; this program needs 5: run aiportal db-upgrade\n"
+    assert captured.err == (
+        f"database {path} has schema version 4; this program needs 6. On the public server only"
+        " ops/public/release.py upgrades it; elsewhere run aiportal db-upgrade\n"
+    )
     assert newsroom_cli.requests == []
     assert path.read_bytes() == before
 
@@ -653,6 +659,137 @@ def test_only_db_upgrade_upgrades_an_older_database(newsroom_cli, roster, tmp_pa
     assert newsroom_cli.requests != []
 
 
+def closed_duel(path, hours_ago=1, counting=0):
+    """A database with one duel that closed this long ago, two votes in it, and counting numbers past their end."""
+    with closing(open_db(path)) as db:
+        add_votes(db, add_matchup(db, published_at=NOW - timedelta(hours=24 + hours_ago)), {"alpha-1": 2})
+        for number in range(counting):
+            db.execute("INSERT INTO counted_reader VALUES (?, '2026-12-25')", (f"number {number}",))
+            db.execute("INSERT INTO counted_day VALUES (?, '2026-12-24')", (f"number {number}",))
+    return path
+
+
+def numbers_left(path):
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute(
+            "SELECT (SELECT count(reader_id) + count(range_digest) FROM reaction),"
+            " (SELECT count(range_salt) FROM matchup), (SELECT count(*) FROM counted_day)").fetchone()
+
+
+def fires_in_vain_but_erases(tmp_path, capsys, named):
+    path = closed_duel(tmp_path / "data" / "aiportal.db")
+    assert numbers_left(path) == (4, 1, 0)
+
+    assert cli.main(["newsroom-run"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == "" and str(named) in captured.err and "Traceback" not in captured.err
+    assert numbers_left(path) == (0, 0, 0)
+
+
+def test_a_firing_erases_first_even_without_a_key(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "_now", lambda: NOW)  # and the real `make_client`, which finds no key file
+    fires_in_vain_but_erases(tmp_path, capsys, tmp_path / "gateway.key")
+
+
+@pytest.mark.parametrize("setting", ["AIPORTAL_PROMPTS_FILE", "AIPORTAL_ROSTER_FILE"])
+def test_a_firing_erases_first_even_with_a_broken_prompts_file_or_roster(
+    newsroom_cli, monkeypatch, tmp_path, capsys, setting
+):
+    bad = tmp_path / "bad.toml"
+    bad.write_text("this is = not = toml")
+    monkeypatch.setenv(setting, str(bad))
+    fires_in_vain_but_erases(tmp_path, capsys, bad)
+    assert newsroom_cli.requests == []
+
+
+def test_a_firing_that_finds_the_lock_taken_erases_all_the_same(newsroom_cli, tmp_path, capsys):
+    path = closed_duel(tmp_path / "data" / "aiportal.db")
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert cli.main(["newsroom-run"]) == 0
+    assert capsys.readouterr().out == "another run holds the lock: nothing done\n"
+    assert numbers_left(path) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("command", ["newsroom-run", "erase-expired"])
+def test_a_firing_whose_database_cannot_be_looked_at_says_so(newsroom_cli, monkeypatch, tmp_path, capsys, command):
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    monkeypatch.setenv("AIPORTAL_DB_FILE", str(folder / "a.db"))
+    folder.chmod(0)
+    try:
+        assert cli.main([command]) == 1
+    finally:
+        folder.chmod(0o700)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"cannot use {folder / 'a.db'}: Permission denied\n"
+    assert newsroom_cli.requests == []
+
+
+def test_a_firing_builds_its_database_in_an_empty_file(newsroom_cli, roster, tmp_path, capsys):
+    full_edition(newsroom_cli, roster)
+    path = tmp_path / "data" / "aiportal.db"
+    path.parent.mkdir()
+    path.touch()
+    assert cli.main(["newsroom-run"]) == 0
+    assert capsys.readouterr().err == "" and path.stat().st_size > 0
+
+
+def test_erase_expired_says_what_it_did(newsroom_cli, tmp_path, capsys):
+    path = tmp_path / "data" / "aiportal.db"
+    assert cli.main(["erase-expired"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == f"there is no database at {path}: nothing to erase\n"
+    assert not path.parent.exists()
+
+    closed_duel(path, counting=2)
+    for said in ("1 closed matchup and 2 counting numbers", "0 closed matchups and 0 counting numbers"):
+        assert cli.main(["erase-expired"]) == 0
+        captured = capsys.readouterr()
+        assert captured.out == f"erased the numbers of {said}\n" and captured.err == ""
+        assert numbers_left(path) == (0, 0, 0)
+    assert newsroom_cli.requests == []
+
+
+@pytest.mark.parametrize("command", ["newsroom-run", "erase-expired"])
+def test_a_database_locked_for_writing_is_said_in_one_line(newsroom_cli, monkeypatch, tmp_path, capsys, command):
+    path = closed_duel(tmp_path / "data" / "aiportal.db", counting=2)
+    before = numbers_left(path)
+    opened = cli.open_db_frontdesk
+
+    def impatient(database):
+        db = opened(database)
+        db.execute("PRAGMA busy_timeout = 50")  # not the 5 seconds of a real run
+        return db
+
+    monkeypatch.setattr(cli, "open_db_frontdesk", impatient)
+    with closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        assert cli.main([command]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"cannot use database {path}: database is locked\n"
+    assert numbers_left(path) == before == (4, 1, 2)
+    assert newsroom_cli.requests == []
+
+
+def test_status_warns_of_what_is_overdue(newsroom_cli, tmp_path, capsys):
+    path = closed_duel(tmp_path / "data" / "aiportal.db", hours_ago=2, counting=2)
+    lines = status(capsys)
+    at = lines.index("WARNING: the numbers of 1 closed matchup are not erased")
+    assert lines[at + 1] == "WARNING: 2 counting numbers are past their end"
+    with closing(open_db(path)) as db:
+        db.execute("DELETE FROM counted_reader WHERE number = 'number 0'")
+    assert "WARNING: 1 counting number is past its end" in status(capsys)
+
+    assert cli.main(["erase-expired"]) == 0
+    capsys.readouterr()
+    assert not [line for line in status(capsys) if line.startswith("WARNING")]
+
+
 def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
     path = tmp_path / "old.db"
     version_1_file(path)
@@ -661,10 +798,10 @@ def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
     assert cli.main(["db-upgrade"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == f"database {path} is at schema version 5\n"
+    assert captured.out == f"database {path} is at schema version 6\n"
     assert captured.err == ""
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_db_upgrade_refuses_while_a_newsroom_run_holds_the_lock(monkeypatch, tmp_path, capsys):
@@ -752,6 +889,7 @@ def frontdesk_files(monkeypatch, tmp_path):
     """The front desk's settings and secret under tmp_path, never the owner's; returns the secret's path."""
     settings = tmp_path / "frontdesk.toml"
     settings.write_text(FRONTDESK_TOML, encoding="utf-8")
+    (tmp_path / "operator.toml").write_text(OPERATOR_TOML, encoding="utf-8")
     secret = tmp_path / "config" / "cookie.secret"
     monkeypatch.setenv("AIPORTAL_FRONTDESK_FILE", str(settings))
     monkeypatch.setenv("AIPORTAL_COOKIE_SECRET_FILE", str(secret))
@@ -810,6 +948,19 @@ def test_frontdesk_reports_a_site_url_that_is_no_origin(frontdesk_files, server,
     assert "site_url" in capsys.readouterr().err and server == []
 
 
+@pytest.mark.parametrize("content", [None, 'name = "Maro"\n'], ids=["missing", "incomplete"])
+def test_frontdesk_reports_the_operator_s_file(frontdesk_files, server, capsys, tmp_path, content):
+    open_db(load_settings().db_file).close()
+    path = tmp_path / "operator.toml"
+    path.unlink()
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    assert cli.main(["frontdesk"]) == 1
+    said = f"cannot read {path}: No such file or directory\n" if content is None else f"{path}: name_el is missing\n"
+    assert capsys.readouterr().err == said
+    assert not frontdesk_files.exists() and server == []
+
+
 def send(port, request):
     """Sends the bytes and reads until the server closes; returns the answer's start."""
     answer = b""
@@ -832,6 +983,8 @@ def test_the_server_logs_no_address(frontdesk_files, roster, tmp_path, capsys, c
         roster=roster,
         secret="test-secret",
         clock=lambda: NOW,
+        timezone=ZoneInfo("Europe/Athens"),
+        operator=OPERATOR,
     )
     server = make_server("127.0.0.1", 0, app, request_handler=SilentRequestHandler)
     thread = threading.Thread(target=server.serve_forever)
@@ -1237,7 +1390,8 @@ def test_db_backup_reports_a_missing_database(monkeypatch, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("command", [
-    "newsroom-run", "newsroom-status", "db-upgrade", "db-backup", "frontdesk", "readers", "interviews",
+    "newsroom-run", "newsroom-status", "db-upgrade", "db-backup", "erase-expired", "frontdesk", "readers",
+    "interviews",
 ])
 def test_an_error_of_sqlite_says_which_database(frontdesk_files, server, monkeypatch, tmp_path, capsys, command):
     path = tmp_path / "other.db"
@@ -1412,6 +1566,34 @@ def test_portrait_remake_and_repaint_make_a_public_portrait(portraits_cli, portr
     assert painters_asked(portraits_cli) == [DEFAULT_PAINTER, LUCID]
     assert portrait_states(portrait_db) == [(1, "replaced"), (2, "public")]
     assert {row[0] for row in portrait_db.execute("SELECT made_by FROM portrait")} == {"command"}
+
+
+def test_newsroom_run_makes_a_portrait_when_nothing_else_is_due(portraits_cli, portrait_db, roster, capsys):
+    full_edition(portraits_cli, roster)
+    assert cli.main(["newsroom-run"]) == 0
+    assert capsys.readouterr().out.endswith(" portrait=none\n")  # the edition comes first
+    for id in (CHIEF, *WRITERS):
+        answers(portraits_cli, roster, id, WORDS)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    assert capsys.readouterr().out.endswith(" portrait=made\n")
+    assert portrait_states(portrait_db) == [(1, "public")]
+    assert portrait_db.execute("SELECT made_by FROM portrait").fetchone()[0] == "timer"
+
+
+def test_the_list_of_portraits_is_of_one_moment(portraits_cli, portrait_db, monkeypatch, capsys):
+    run(capsys, "portrait-remake", PORTRAIT_MODEL)
+    before = run(capsys, "portraits")
+    load_roster = cli.load_roster
+
+    def changed_meanwhile(path):
+        portrait_db.execute("UPDATE portrait SET state = 'withdrawn'")
+        return load_roster(path)
+
+    monkeypatch.setattr(cli, "load_roster", changed_meanwhile)
+    assert run(capsys, "portraits") == before
+    assert run(capsys, "portraits") != before  # the change was a real one
 
 
 def test_the_portraits_commands_list_withdraw_and_restore(portraits_cli, portrait_db, capsys):
@@ -1618,6 +1800,19 @@ def test_painting_never_upgrades_a_database(portraits_cli, tmp_path, capsys, com
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 4
         assert raw.execute("SELECT count(*) FROM sqlite_master WHERE name = 'portrait'").fetchone()[0] == 0
+    assert portraits_cli.requests == []
+
+
+@pytest.mark.parametrize("command", ["portrait-remake", "portrait-repaint"])
+def test_painting_never_creates_a_database(portraits_cli, tmp_path, capsys, command):
+    path = tmp_path / "data" / "aiportal.db"
+    path.write_bytes(b"")
+
+    code, out, err = run(capsys, command, PORTRAIT_MODEL)
+
+    assert (code, out) == (1, "")
+    assert "has schema version 0" in err and "Traceback" not in err
+    assert path.read_bytes() == b""
     assert portraits_cli.requests == []
 
 

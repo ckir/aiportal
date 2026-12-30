@@ -7,12 +7,15 @@ import shutil
 import signal
 from collections import Counter
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import gunicorn.config
 import httpx
 import pytest
+from conftest import FROZEN_ENV
+from frontdesk_app import CONFIG, OPERATOR, OPERATOR_TOML
 from frontdesk_data import add_interview, add_matchup
 from served import (
     CONFIGURATION,
@@ -32,7 +35,9 @@ from aiportal.db import open_db, open_db_readonly
 from aiportal.frontdesk import wsgi
 from aiportal.frontdesk.identity import range_digest
 from aiportal.frontdesk.store import load_matchup
+from aiportal.newsroom_config import ConfigError
 from aiportal.page_totals import read_totals
+from aiportal.settings import load_settings
 
 HEADER = "X-Aiportal-Client-Address"
 ORIGIN = "https://kirgoussios.com"
@@ -64,7 +69,8 @@ def shared_server(tmp_path_factory):
 
 
 @pytest.mark.parametrize("path", ["/", "/arena", "/matchup/1", "/interviews", "/interviews/1", "/questions/q01",
-                                  "/models", "/models/alpha-1", "/about", "/feed.xml", "/static/site.css"])
+                                  "/models", "/models/alpha-1", "/about", "/privacy", "/feed.xml",
+                                  "/static/site.css"])
 def test_every_page_is_served(shared_server, path):
     answer = shared_server.client.get(path)
     assert answer.status_code == 200
@@ -79,7 +85,7 @@ def test_a_vote_with_the_production_origin_and_header(served, tmp_path):
     answer = served.client.post("/matchup/1/react", data={"token": token, "choice": "1"}, headers=headers)
     assert answer.status_code == 303 and "Secure" in answer.headers["Set-Cookie"]
     with closing(open_db_readonly(tmp_path / "a.db")) as db:
-        view = load_matchup(db, 1, None)
+        view = load_matchup(db, 1, None, datetime.now(UTC))
         assert [row["range_digest"] for row in db.execute("SELECT range_digest FROM reaction")] == [
             range_digest("203.0.113.7", view.range_salt, view.range_v4_bits)]
 
@@ -145,8 +151,8 @@ def build():
 def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
     make_database(tmp_path)
     (tmp_path / "failing.py").write_text(FAILING, encoding="utf-8")
-    headers = {"Cookie": f"aiportal_reader={MARK}", "User-Agent": MARK, "Referer": f"https://{MARK}/",
-               HEADER: "203.0.113.7"}
+    headers = {"Cookie": f"aiportal_vote={MARK}; aiportal_reader={MARK}", "User-Agent": MARK,
+               "Referer": f"https://{MARK}/", HEADER: "203.0.113.7"}
     query = {"q": MARK}
     form = {"token": MARK, "choice": "1"}
     with serve(tmp_path, app="failing:build()") as server:
@@ -298,7 +304,7 @@ def test_a_companion_that_cannot_be_written_is_said_in_one_line(tmp_path, monkey
     assert captured.err.count("\n") == 1 and captured.err.endswith(f"no permission to write {companion}\n")
 
 
-@pytest.mark.parametrize("wrong", ["settings", "front desk", "roster", "system"])
+@pytest.mark.parametrize("wrong", ["settings", "front desk", "roster", "newsroom", "operator", "system"])
 def test_what_cannot_be_used_is_said_in_one_line(tmp_path, monkeypatch, capsys, wrong):
     for name, value in environment(tmp_path, tmp_path / "s.sock").items():
         if name.startswith("AIPORTAL_"):
@@ -312,15 +318,61 @@ def test_what_cannot_be_used_is_said_in_one_line(tmp_path, monkeypatch, capsys, 
         monkeypatch.setattr(wsgi, "load_or_create_secret", refused)
         named = tmp_path / "cookie.secret"
     else:
-        named = tmp_path / {"settings": "settings.toml", "front desk": "frontdesk.toml", "roster": "roster.toml"}[wrong]
+        named = tmp_path / {"settings": "settings.toml", "front desk": "frontdesk.toml", "roster": "roster.toml",
+                            "newsroom": "newsroom.toml", "operator": "operator.toml"}[wrong]
         named.write_text("nonsense = 1\n", encoding="utf-8")
-        if wrong == "roster":
-            monkeypatch.setenv("AIPORTAL_ROSTER_FILE", str(named))
+        if wrong in ("roster", "newsroom"):
+            monkeypatch.setenv(f"AIPORTAL_{wrong.upper()}_FILE", str(named))
     with pytest.raises(SystemExit) as stopped:
         wsgi.build_app()
     captured = capsys.readouterr()
     assert stopped.value.code == 3 and captured.out == ""
     assert captured.err.count("\n") == 1 and str(named) in captured.err
+
+
+@pytest.mark.parametrize("content, problem", [
+    (None, "cannot read {}: No such file or directory"),
+    (OPERATOR_TOML.partition("\n")[2], "{}: name is missing"),
+    (OPERATOR_TOML.replace(OPERATOR.host, "Example Hosting"), "{}: host is still an example"),
+    (f"{OPERATOR_TOML}{MARK}", "{} is not valid TOML in UTF-8"),
+], ids=["missing", "incomplete", "example", "broken"])
+def test_the_public_site_does_not_start_without_the_operator_s_details(tmp_path, content, problem):
+    make_database(tmp_path)
+    path = tmp_path / "operator.toml"
+    with socket_folder() as sockets:
+        env = environment(tmp_path, sockets / "s.sock")
+        path.unlink()
+        if content is not None:
+            path.write_text(content, encoding="utf-8")
+        process = start(command(), env, tmp_path)
+        try:
+            assert process.wait(15) == 3
+        finally:
+            end(process)
+    output = (tmp_path / "output.log").read_text(encoding="utf-8")
+    assert [line for line in output.splitlines() if str(path) in line] == [problem.format(path)]
+    assert "Traceback" not in output and MARK not in output and "Example" not in output
+    assert OPERATOR.name not in output and OPERATOR.email not in output
+
+
+@pytest.mark.parametrize("site_url, taken", [("http://127.0.0.1:31420", True), ("https://dokimi.test", False)])
+def test_only_a_site_on_https_refuses_the_example(tmp_path, site_url, taken):
+    env = environment(tmp_path, tmp_path / "s.sock")
+    open_db(tmp_path / "a.db").close()
+    shutil.copy(Path(__file__).resolve().parents[1] / "config" / "operator.toml", tmp_path / "operator.toml")
+    config = replace(CONFIG, site_url=site_url)
+    if taken:
+        assert wsgi.make_app(load_settings(env), config).config["OPERATOR"].name == "Example Operator"
+    else:
+        with pytest.raises(ConfigError, match="name is still an example"):
+            wsgi.make_app(load_settings(env), config)
+        assert not (tmp_path / "cookie.secret").exists()
+
+
+def test_the_details_stand_beside_the_front_desk_s_settings(tmp_path):
+    env = environment(tmp_path, tmp_path / "s.sock")
+    open_db(tmp_path / "a.db").close()
+    assert wsgi.make_app(load_settings(env), CONFIG).config["OPERATOR"] == OPERATOR
 
 
 def test_a_damaged_schema_stops_the_server_in_one_line(tmp_path, monkeypatch, capsys):
@@ -345,6 +397,18 @@ def test_a_start_stopped_by_a_stored_text_does_not_quote_it(tmp_path, monkeypatc
     captured = capsys.readouterr()
     assert stopped.value.code == 3 and captured.out == ""
     assert captured.err == f"cannot use database {tmp_path / 'a.db'}: a stored text is not UTF-8\n"
+
+
+def test_the_pages_are_dated_in_the_newsroom_s_zone(tmp_path):
+    # Not the shipped zone, so that one written into the front desk would show.
+    newsroom = tmp_path / "newsroom.toml"
+    shipped = Path(FROZEN_ENV["AIPORTAL_NEWSROOM_FILE"]).read_text(encoding="utf-8")
+    newsroom.write_text(shipped.replace('"Europe/Athens"', '"Pacific/Kiritimati"'), encoding="utf-8")
+    env = environment(tmp_path, tmp_path / "s.sock") | {"AIPORTAL_NEWSROOM_FILE": str(newsroom)}
+    with closing(open_db(tmp_path / "a.db")) as db:
+        add_matchup(db, published_at=datetime(2026, 12, 24, 11, 0, tzinfo=UTC))  # the 25th at UTC+14
+    client = wsgi.make_app(load_settings(env), CONFIG).test_client()
+    assert '<time datetime="2026-12-25">2026-12-25</time>' in client.get("/arena").text
 
 
 SOURCE = """\

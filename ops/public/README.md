@@ -33,7 +33,9 @@ by plan D2 (`docs/superpowers/plans/2026-12-26-aiportal-d2-installation.md`); wh
 - **The home of the account `aiportal-web` must be `/var/lib/aiportal-web`, without a login.** Under
   `/home` the service's `ProtectHome` would hide it, and a settings file that cannot be looked at
   stops the program.
-- The two files under `/etc/aiportal` readable by `aiportal-web`.
+- The three files under `/etc/aiportal` readable by `aiportal-web`. The third is `operator.toml`, who runs the
+  site, for the privacy page. It has no template here, because this repository is public: see
+  [below](#before-the-first-release-with-the-privacy-page).
 - The owner's own `~/.config/aiportal/settings.toml` must exist whenever `/etc/aiportal/settings.toml`
   does: without it, the owner's programs read the file in `/etc`.
 - The newsroom's checkout at a commit that has the `db-backup` command, and the newsroom's unit with
@@ -73,7 +75,8 @@ python3 -I ops/public/release.py COMMIT
 ```
 
 It checks that both checkouts (the newsroom's and `/opt/aiportal`) are clean and agree on what
-`COMMIT` is. It stops the newsroom and backup timers, waits for their services to come to rest and
+`COMMIT` is, and that the front desk's account can read `/etc/aiportal/operator.toml` and would accept it. A
+message about that file names the key at fault, if it is one of the seven, and never what is written there. Then it stops the newsroom and backup timers, waits for their services to come to rest and
 stops the front desk. It takes a backup, checks the commit out in both, synchronises both
 environments, runs `db-upgrade`, and starts the front desk and the timers. It then compares the two
 commits and fetches a page. It does not install units or the Caddyfile; it warns when an installed
@@ -137,6 +140,64 @@ Once a portrait is public, the check of slow visitors (Stage E) is repeated on a
 sixteen readers take `https://kirgoussios.com/portraits/NUMBER` slowly, an ordinary page still
 answers within 5 seconds.
 
+### Before the first release with the privacy page
+
+The privacy page names who runs the site. The details stand only on the server, in
+`/etc/aiportal/operator.toml`; the front desk does not start without them, and the release stops nothing until
+the file is right. Make it before the release: the version that runs until then does not look at it. In the
+working repository, with `COMMIT` checked out:
+
+```sh
+sudo sh -c 'test -e /etc/aiportal/operator.toml || install -o root -g root -m 644 config/operator.toml /etc/aiportal/operator.toml'
+sudoedit /etc/aiportal/operator.toml
+```
+
+If the file is there already, nothing is installed over it, and the last command opens it as it is.
+
+Fill in all seven values, each on one line of at most 200 characters. The front desk refuses a value that
+still holds the word "example" or "παράδειγμα". Never write the details into `config/operator.toml`: this
+repository is public. A later change of the file needs a restart of the front desk:
+`sudo systemctl restart aiportal-frontdesk.service`.
+
+The upgrade erases the voters' numbers of closed duels from the live database only. The program's own backups
+from before it are gone after fourteen newer ones. Copies of the database kept by hand hold the old numbers
+until you delete them, in the backups folder or outside it. This lists the files with `.db` in their names in both
+data folders, and every file in the backups folder, without the program's own backups. A copy with another name or in
+another place is not listed:
+
+```sh
+find ~/.local/share/aiportal /var/lib/aiportal -type f \( -name '*.db*' -o -path '*/backups/*' \) ! -name 'aiportal-????????T??????Z.db'
+```
+
+`/var/lib/aiportal/aiportal.db` with its `-wal` and `-shm` is the live site and must stay. A copy's `-wal` and
+`-shm` go with it. The name left out is the exact form of the program's own backups. After `undo.py` the live site is
+`~/.local/share/aiportal/aiportal.db` instead, and that one must stay.
+
+### Going back to a version from before this release
+
+The program of such a version refuses the upgraded database, so the backup that the release took is restored.
+Everything written since then is lost: votes, duels, articles, interviews and portraits. The old numbers of voters come back with the backup, and a reader whose
+cookie was changed in between sees the form of an open duel again.
+
+### After restoring a backup
+
+An older backup can bring back the counting number of a reader who has since pressed "Stop counting me". After a
+restore, erase every counted reader; their days go with them. Those readers are asked again at their next vote.
+
+```sh
+python3 -c 'import sqlite3; db = sqlite3.connect("file:/var/lib/aiportal/aiportal.db?mode=rw", uri=True); db.execute("PRAGMA foreign_keys = ON"); db.execute("PRAGMA secure_delete = ON"); db.execute("DELETE FROM counted_reader"); db.commit(); db.close()'
+```
+
+On a database from before this release the command answers `no such table: counted_reader`, which is harmless.
+After `database is locked`, run it again.
+
+A restore also leaves the replaced database beside the live one. It holds what the live one held, so delete it
+once the site is right:
+
+```sh
+rm -f /var/lib/aiportal/aiportal.db.replaced /var/lib/aiportal/aiportal.db.replaced-wal /var/lib/aiportal/aiportal.db.replaced-shm /var/lib/aiportal/aiportal.db.replaced-journal
+```
+
 ## Going back
 
 To take the site back to the old arrangement, the owner runs:
@@ -149,6 +210,9 @@ python3 -I ops/public/undo.py CADDYFILE_BACKUP
 copy of the present Caddyfile serves; the account `caddy` must be able to read it. The script presumes
 that Stage C is complete. For a Stage C that stopped before its end there is a separate way back,
 `c-back.sh`, which was kept with the plan's written-out commands during the installation.
+
+Run it only when the last release ended well or was taken back: after one that stopped halfway, the
+newsroom's checkout and the database may differ in schema version, and its programs would refuse the database.
 
 It lists its steps and waits for the word `undo`. It puts the old Caddyfile back, stops and disables
 the front desk's system units, copies the current database to its old place, keeps a copy of the
@@ -163,6 +227,17 @@ units or the database in `/var/lib/aiportal`. The backup timer keeps running, on
 What stood at the old database place (the database and its companion files) and the owner's earlier
 settings file are kept under `.left-` names, and so is a copy of the cookie secret that stood at its
 original name. Stage C's own copy, `cookie.secret.before-d2`, is not touched.
+
+Nothing erases any more what is in the database left under `/var/lib/aiportal` (`aiportal.db` with its `-wal`
+and `-shm`) or in the kept files. Delete them once the site is right and
+you need no votes from them (see the paragraph after this list). `STAMP` below is the UTC time at which that file was
+kept, such as `20261230T120000Z` (they may differ), followed by `.2`, `.3` and so on if the name was taken:
+
+- `~/.local/share/aiportal/aiportal.db.left-STAMP`, and beside it the same name ending in `-wal`, `-shm` or
+  `-journal`
+- `~/.local/share/aiportal/aiportal.db.RANDOM.partial`, a copy that a run which broke off can leave
+- `~/.config/aiportal/settings.toml.left-STAMP`
+- `~/.config/aiportal/cookie.secret.left-STAMP`
 
 A run that broke off may be run again. But once the private front desk has been started again, a
 further run puts the older copy from `/var/lib/aiportal` over the live database, and votes given since

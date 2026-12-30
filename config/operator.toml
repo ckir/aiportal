@@ -1,0 +1,11 @@
+# Who runs the site, for the privacy page. This is the example: the public site refuses it.
+# The real file stands only on the server, as /etc/aiportal/operator.toml. Never write real details here:
+# this repository is public.
+name = "Example Operator"
+name_el = "Παράδειγμα Υπευθύνου"
+address = "1 Example Street, 100 00 Example Town"
+address_el = "Οδός Παράδειγμα 1, 100 00"
+email = "operator@example.org"
+# the company the server is rented from, and where it is
+host = "Example Hosting, Example Town"
+host_el = "Παράδειγμα Φιλοξενίας, Παράδειγμα"

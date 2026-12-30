@@ -1,7 +1,6 @@
-import html
 import re
 import xml.etree.ElementTree as ET
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from frontdesk_app import (
     items,
     page,
     remove_database,
+    text_lines,
     text_of,
     view_and_react,
 )
@@ -27,9 +27,10 @@ from aiportal.db import to_db, transaction
 from aiportal.frontdesk.identity import Signer
 
 LATER = T0 + timedelta(hours=25)
+LATE = datetime(2026, 12, 24, 23, 12, tzinfo=UTC)  # already the 25th in the site's zone
 TWO_DAYS_AGO = T0 - timedelta(days=2)
 NAMES = ("Alpha One", "Beta Two", "Gamma Three")
-PAGES = ("/", "/arena", "/models", "/models/alpha-1", "/about")
+PAGES = ("/", "/arena", "/models", "/models/alpha-1", "/about", "/privacy")
 
 
 def rows(text):
@@ -200,33 +201,16 @@ def test_about_states_the_rules(app):
         assert expected in text
 
 
-def text_lines(page_text):
-    """The text of the page's own part, tags removed: one paragraph or heading per line."""
-    main = re.search(r"<main>(.*)</main>", page_text, re.DOTALL).group(1)
-    ended = re.sub(r"</(h[1-6]|p)>", "\n", " ".join(main.split()))
-    lines = (" ".join(html.unescape(re.sub(r"<[^>]+>", "", line)).split()) for line in ended.split("\n"))
-    return "".join(f"{line}\n" for line in lines if line)
-
-
 def test_about_is_the_approved_text(app):
     # The owner approved the whole page: any change of it is a change of this file.
     approved = (Path(__file__).parent / "data" / "about.txt").read_text(encoding="utf-8")
     assert text_lines(page("/about")) == approved
 
 
-def test_about_says_what_is_kept_about_a_voter(app):
+def test_about_leads_to_the_privacy_page(app):
     text = page("/about")
-    assert (
-        "<p>When you vote, the site does not store your address. It stores a scrambled fingerprint of the network"
-        " range your address belongs to, so that one range gets one counted vote per matchup. Someone holding the"
-        " site&#39;s database could work out which range a fingerprint stands for; they could not see your exact"
-        " address.</p>"
-    ) in text
-    assert (
-        "<p>The site counts how many pages it serves each day. The count includes visits by robots and says"
-        " nothing about who visited.</p>"
-    ) in text
-    assert "salted digest" not in text
+    assert 'The <a href="/privacy">Privacy page</a> says what is kept' in text
+    assert "The address is on the Privacy page." in text
 
 
 def test_feed_items_for_open_and_closed_matchups(app, db, clock):
@@ -308,10 +292,10 @@ def test_model_text_is_escaped(app, db, clock):
 
 
 def test_no_get_sets_a_cookie(app, db, clock):
-    # every GET route above, with and without a reader cookie: "Set-Cookie" not in headers
+    # every GET route above, with and without a voting cookie: "Set-Cookie" not in headers
     m = add_matchup(db)
     returning = browser()
-    returning.set_cookie(COOKIE, Signer(SECRET).reader_cookie("a" * 32))
+    returning.set_cookie(COOKIE, Signer(SECRET).vote_cookie({m: "a" * 32}))
     for client in (browser(), returning):
         for path in (*PAGES, "/feed.xml", f"/matchup/{m}", "/nothing-here"):
             assert "Set-Cookie" not in client.get(path).headers
@@ -324,7 +308,7 @@ def test_the_new_pages_are_not_cached(app, db):
 
 
 def test_every_page_says_it_is_written_by_ai(app, db, clock):
-    # the five HTML pages and a 404
+    # the six HTML pages and a 404
     add_matchup(db, published_at=TWO_DAYS_AGO)
     for path in (*PAGES, "/nothing-here"):
         assert BANNER in text_of(browser().get(path))
@@ -375,3 +359,29 @@ def test_a_departed_model_is_not_linked_before_it_has_a_profile(app, db, clock):
     assert '<a href="/models/alpha-1">Alpha One</a>' in text
     clock.now = LATER
     assert '<a href="/models/old-1">old-1</a>' in page(f"/matchup/{m}", reader)
+
+
+def assert_dated_in_the_site_s_zone(path):
+    text = page(path)
+    assert '<time datetime="2026-12-25">2026-12-25</time>' in text, path
+    assert "2026-12-24" not in text, path
+
+
+def test_a_duel_published_late_in_the_evening_in_utc_is_dated_in_the_site_s_zone(app, db, clock):
+    m = add_matchup(db, published_at=LATE)
+    for path in ("/", "/arena", f"/matchup/{m}"):  # open
+        assert_dated_in_the_site_s_zone(path)
+    clock.now = LATE + timedelta(hours=25)
+    for path in ("/", "/models/alpha-1"):  # closed
+        assert_dated_in_the_site_s_zone(path)
+
+
+def test_an_interview_published_late_in_the_evening_in_utc_is_dated_in_the_site_s_zone(app, db, clock):
+    i = add_interview(db, published_at=LATE)
+    for path in ("/", "/interviews", f"/interviews/{i}", "/questions/q01", "/models/alpha-1"):
+        assert_dated_in_the_site_s_zone(path)
+
+
+def test_the_feed_keeps_its_times(app, db, clock):
+    add_matchup(db, published_at=LATE)
+    assert [item.findtext("pubDate") for item in items().values()] == ["Thu, 24 Dec 2026 23:12:00 +0000"]

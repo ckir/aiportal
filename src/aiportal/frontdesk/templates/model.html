@@ -24,7 +24,7 @@
     <h2>Interviews</h2>
     <ul class="matchups">
       {% for line in interviews %}
-        {% set date = line.published_at.date().isoformat() %}
+        {% set date = line.published_at | day %}
         <li>
           <a href="{{ url_for('interview', interview_id=line.id) }}">{{ line.group_title }}</a>
           <span class="meta"><time datetime="{{ date }}">{{ date }}</time></span>
@@ -34,7 +34,7 @@
   {% endif %}
   {% if not entries and not interviews %}<p class="notice">Nothing published under this byline yet.</p>{% endif %}
   {% for matchup_id, prompt, published_at, text in entries %}
-    {% set date = published_at.date().isoformat() %}
+    {% set date = published_at | day %}
     <article class="piece">
       <h2><a href="{{ url_for('matchup', matchup_id=matchup_id) }}">{{ prompt }}</a></h2>
       <p class="meta">Published <time datetime="{{ date }}">{{ date }}</time></p>

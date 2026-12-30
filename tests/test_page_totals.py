@@ -6,9 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import FROZEN_ENV
+from frontdesk_app import OPERATOR
 from frontdesk_data import T0, add_interview, add_matchup
 from test_frontdesk_matchup import CONFIG, SECRET, form
 
@@ -230,7 +232,8 @@ def application(tmp_path, roster, count_page):
         add_matchup(db)
         add_interview(db)
     return create_app(db_file=tmp_path / "a.db", config=CONFIG, roster=roster, secret=SECRET,
-                      clock=Clock(T0 + timedelta(hours=1)), count_page=count_page)
+                      clock=Clock(T0 + timedelta(hours=1)), timezone=ZoneInfo("Europe/Athens"),
+                      operator=OPERATOR, count_page=count_page)
 
 
 def test_only_whole_pages_are_counted(tmp_path, roster):
@@ -251,6 +254,7 @@ def test_only_whole_pages_are_counted(tmp_path, roster):
     assert client.post("/matchup/1/react", data=vote, headers={"Origin": "https://elsewhere"}).status_code == 403
     assert client.post("/matchup/1/react", data=vote).status_code == 303
     assert client.get("/static/site.css").status_code == 200
+    assert client.get("/privacy").status_code == 200  # no kind of the totals: the former program may read them again
     assert seen == []
 
 

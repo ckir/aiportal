@@ -3,11 +3,13 @@
 import re
 from datetime import timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from frontdesk_app import (
     CONFIG,
     NOT_FOUND,
+    OPERATOR,
     SECRET,
     browser,
     page,
@@ -54,6 +56,21 @@ def test_a_page_without_a_portrait_is_as_before(app, db):
     for path in ("/models/alpha-1", "/models", f"/interviews/{interview_id}"):
         text = page(path)
         assert "<img" not in text and "<figure" not in text and "Described by" not in text
+
+
+@pytest.mark.parametrize("state", ["words", "replaced", "withdrawn"])
+def test_only_a_public_portrait_is_on_a_page(app, db, state):
+    closed_matchup(db)
+    interview_id = add_interview(db)
+    add_portrait(db, state=state, words="I am sixty. Nobody may read this yet.")
+    add_portrait(db, state=state, editor_id="gone-9", display_name="Gone Nine")
+    for path in ("/models/alpha-1", "/models", f"/interviews/{interview_id}", "/"):
+        text = page(path)
+        assert "Nobody may read" not in text and "<img" not in text and "Described by" not in text
+        assert "Gone Nine" not in text
+    assert browser().get("/models/gone-9").status_code == 404
+    add_portrait(db, editor_id="gone-9", display_name="Gone Nine")
+    assert "Gone Nine" in page("/models/gone-9")  # so that the absences above mean something
 
 
 def test_the_small_picture_is_on_the_list_and_the_interview(app, db):
@@ -125,6 +142,7 @@ def test_only_a_public_portraits_pictures_are_served(app, db, which):
 def test_pictures_are_not_counted(db, tmp_path, clock, roster):
     counted = []
     client = create_app(db_file=tmp_path / "a.db", config=CONFIG, roster=roster, secret=SECRET, clock=clock,
+                        timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR,
                         count_page=counted.append).test_client()
     portrait_id = add_portrait(db)
     for end in ("", "/small"):

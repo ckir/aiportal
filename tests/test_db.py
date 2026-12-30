@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import os
 import re
 import sqlite3
@@ -596,6 +597,224 @@ PRAGMA user_version = 4;
 COMMIT;
 """
 
+# The schema as version 5 programs wrote it, kept verbatim: the upgrade is tested against it.
+_SCHEMA_V5 = """
+BEGIN IMMEDIATE;
+
+CREATE TABLE IF NOT EXISTS edition (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL UNIQUE,
+    started_at TEXT NOT NULL,
+    deadline_at TEXT NOT NULL,
+    closed_at TEXT,
+    planned_by TEXT NOT NULL,
+    calls_used INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS matchup (
+    id INTEGER PRIMARY KEY,
+    edition_id INTEGER NOT NULL REFERENCES edition,
+    kind TEXT NOT NULL CHECK (kind = 'prompt'),
+    prompt_id TEXT NOT NULL,
+    prompt_text TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'published', 'returned')),
+    published_at TEXT,
+    voting_closes_at TEXT,
+    range_salt TEXT,
+    range_v4_bits INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS matchup_edition_kind ON matchup (edition_id, kind);
+
+CREATE TABLE IF NOT EXISTS assignment (
+    id INTEGER PRIMARY KEY,
+    matchup_id INTEGER NOT NULL REFERENCES matchup,
+    slot INTEGER NOT NULL,
+    editor_id TEXT NOT NULL,
+    family TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'waiting', 'delivered', 'failed', 'cancelled')),
+    retry_at TEXT,
+    repeats INTEGER NOT NULL DEFAULT 0,
+    replaces INTEGER REFERENCES assignment
+);
+CREATE UNIQUE INDEX IF NOT EXISTS assignment_live_slot ON assignment (matchup_id, slot)
+    WHERE state NOT IN ('failed', 'cancelled');
+CREATE UNIQUE INDEX IF NOT EXISTS assignment_matchup_editor ON assignment (matchup_id, editor_id);
+
+CREATE TABLE IF NOT EXISTS attempt (
+    id INTEGER PRIMARY KEY,
+    assignment_id INTEGER REFERENCES assignment,
+    edition_id INTEGER REFERENCES edition,
+    editor_id TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    outcome TEXT,
+    status_code INTEGER,
+    finish_reason TEXT,
+    routed_via TEXT,
+    fallback_trail TEXT,
+    retry_at TEXT,
+    duration_s REAL,
+    check_codes TEXT,
+    accepted INTEGER,
+    interview_id INTEGER REFERENCES interview,
+    position INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS entry (
+    id INTEGER PRIMARY KEY,
+    matchup_id INTEGER NOT NULL REFERENCES matchup,
+    assignment_id INTEGER NOT NULL UNIQUE REFERENCES assignment,
+    editor_id TEXT NOT NULL,
+    family TEXT NOT NULL,
+    text TEXT NOT NULL,
+    routed_via TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS suggestion (
+    id INTEGER PRIMARY KEY,
+    edition_id INTEGER NOT NULL REFERENCES edition,
+    text TEXT NOT NULL,
+    suggested_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    handled_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS note (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    detail TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS note_day_kind ON note (day, kind);
+
+CREATE UNIQUE INDEX IF NOT EXISTS entry_matchup_family ON entry (matchup_id, family);
+CREATE UNIQUE INDEX IF NOT EXISTS entry_matchup_id ON entry (matchup_id, id);
+
+CREATE TABLE IF NOT EXISTS reaction (
+    id INTEGER PRIMARY KEY,
+    matchup_id INTEGER NOT NULL REFERENCES matchup,
+    reader_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('vote', 'skip')),
+    entry_id INTEGER,
+    range_digest TEXT NOT NULL,
+    counted INTEGER NOT NULL CHECK (counted IN (0, 1)),
+    entry_order TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK ((kind = 'vote') = (entry_id IS NOT NULL)),
+    FOREIGN KEY (matchup_id, entry_id) REFERENCES entry (matchup_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reaction_matchup_reader ON reaction (matchup_id, reader_id);
+CREATE UNIQUE INDEX IF NOT EXISTS reaction_counted_range ON reaction (matchup_id, range_digest) WHERE counted = 1;
+
+CREATE TABLE IF NOT EXISTS interview (
+    id INTEGER PRIMARY KEY,
+    week TEXT NOT NULL UNIQUE,            -- first day of the interview week, local, "2027-01-03"
+    group_id TEXT NOT NULL,
+    group_title TEXT NOT NULL,
+    group_title_el TEXT NOT NULL,
+    editor_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    maker TEXT NOT NULL,
+    family TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'published', 'failed')),
+    started_at TEXT NOT NULL,
+    deadline_at TEXT NOT NULL,
+    wait_until TEXT,                      -- no call before this, after a refusal
+    published_at TEXT,
+    withdrawn_at TEXT,
+    failed_reason TEXT,
+    calls_used INTEGER NOT NULL DEFAULT 0,
+    CHECK ((state = 'published') = (published_at IS NOT NULL)),
+    CHECK ((state = 'failed') = (failed_reason IS NOT NULL)),
+    CHECK (withdrawn_at IS NULL OR state = 'published')
+);
+CREATE UNIQUE INDEX IF NOT EXISTS interview_one_open ON interview (state) WHERE state = 'open';
+CREATE UNIQUE INDEX IF NOT EXISTS interview_published_once ON interview (editor_id, group_id)
+    WHERE state = 'published';
+
+CREATE TABLE IF NOT EXISTS interview_answer (
+    id INTEGER PRIMARY KEY,
+    interview_id INTEGER NOT NULL REFERENCES interview,
+    position INTEGER NOT NULL,            -- from 1
+    question_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    question_el TEXT NOT NULL,
+    asks_for_questions INTEGER NOT NULL CHECK (asks_for_questions IN (0, 1)),
+    text TEXT,                            -- null until accepted
+    routed_via TEXT,
+    accepted_at TEXT,
+    reasks INTEGER NOT NULL DEFAULT 0,
+    CHECK ((text IS NULL) = (accepted_at IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS interview_answer_position ON interview_answer (interview_id, position);
+
+CREATE TABLE IF NOT EXISTS question_suggestion (
+    id INTEGER PRIMARY KEY,
+    interview_id INTEGER NOT NULL REFERENCES interview,
+    question_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    handled_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS question_suggestion_once ON question_suggestion (interview_id, question_id);
+
+CREATE TABLE IF NOT EXISTS interview_try (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    week TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('failed', 'not_ready')),
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS interview_try_once ON interview_try (editor_id, group_id, week);
+
+CREATE TABLE IF NOT EXISTS interview_group (
+    group_id TEXT PRIMARY KEY,
+    passed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS portrait (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,           -- kept for a model that leaves the roster
+    maker TEXT NOT NULL,
+    family TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('words', 'public', 'replaced', 'withdrawn')),
+    words TEXT NOT NULL,
+    routed_via TEXT NOT NULL,             -- who wrote the words
+    words_at TEXT NOT NULL,
+    painter TEXT,                         -- the short name; null until painted
+    picture BLOB,
+    small BLOB,
+    painted_at TEXT,
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command')),
+    changed_at TEXT NOT NULL,             -- when the state last changed
+    CHECK ((state = 'words') = (painter IS NULL)),
+    CHECK ((state = 'words') = (picture IS NULL)),
+    CHECK ((state = 'words') = (small IS NULL)),
+    CHECK ((state = 'words') = (painted_at IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS portrait_one_public ON portrait (editor_id) WHERE state = 'public';
+CREATE UNIQUE INDEX IF NOT EXISTS portrait_one_words ON portrait (editor_id) WHERE state = 'words';
+
+CREATE TABLE IF NOT EXISTS portrait_failure (
+    id INTEGER PRIMARY KEY,
+    editor_id TEXT NOT NULL,
+    day TEXT NOT NULL,                    -- local, "2026-12-29"
+    at TEXT NOT NULL,
+    step TEXT NOT NULL CHECK (step IN ('words', 'picture')),
+    reason TEXT NOT NULL,                 -- this program's own words
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command'))
+);
+
+PRAGMA user_version = 5;
+COMMIT;
+"""
+
 
 @pytest.fixture
 def c(tmp_path):
@@ -678,6 +897,65 @@ def version_4_file(path):
         insert(connection, "attempt", edition_id=edition(connection), editor_id="a", purpose="chief", started_at=NOW)
 
 
+# Far from today on both sides: the upgrade asks SQLite's own clock.
+CLOSED, OPEN = "2020-01-02T10:00:00.000000Z", "2999-01-02T10:00:00.000000Z"
+
+
+def made_up(what, number, length=64):
+    """A text as random as a reader's number, a digest or a salt, the same in every run and found nowhere else."""
+    return hashlib.sha256(f"{what} {number}".encode()).hexdigest()[:length]
+
+
+def duel(connection, day, closes, salt):
+    """A published matchup with two entries; returns its id and theirs."""
+    number = insert(connection, "matchup", edition_id=edition(connection, day), kind="prompt", prompt_id="p",
+                    prompt_text="t", instructions="i", state="published", published_at=NOW, voting_closes_at=closes,
+                    range_salt=salt, range_v4_bits=24)
+    return number, entry(connection, number, 0, "a", "f"), entry(connection, number, 1, "b", "g")
+
+
+def version_5_file(path, reactions=2, secure="ON"):
+    """A version 5 file with a closed duel (1) and an open one (2), and in each this many reactions."""
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute(f"PRAGMA secure_delete = {secure}")
+        connection.executescript(_SCHEMA_V5)
+        duels = [duel(connection, "2026-12-24", CLOSED, made_up("salt", 1, 32)),
+                 duel(connection, "2026-12-25", OPEN, made_up("salt", 2, 32))]
+        with transaction(connection):
+            for number in range(reactions):
+                for matchup_id, first, second in duels:
+                    skips = number % 2
+                    reaction(connection, matchup_id, None if skips else second, kind="skip" if skips else "vote",
+                             reader_id=made_up(f"reader of {matchup_id}", number, 32),
+                             range_digest=made_up(f"range of {matchup_id}", number),
+                             counted=int(number % 3 == 0), entry_order=f"{second},{first}",
+                             created_at=f"2026-12-24T10:00:00.{number:06}Z")
+
+
+@pytest.fixture
+def sqlite_leaves_deleted_text(monkeypatch):
+    """Every new connection begins with `secure_delete` off: some builds of SQLite, not all, begin with it on."""
+    connect = sqlite3.connect
+
+    def connect_with_it_off(*arguments, **options):
+        connection = connect(*arguments, **options)
+        connection.execute("PRAGMA secure_delete = OFF")
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", connect_with_it_off)
+
+
+def stored_bytes(path):
+    """The database and its `-wal`, as somebody with the files could read them."""
+    wal = path.with_name(f"{path.name}-wal")
+    return path.read_bytes() + (wal.read_bytes() if wal.exists() else b"")
+
+
+def found_in(data, texts):
+    return [text for text in texts if text.encode() in data]
+
+
 def open_eight_at_once(path, **options):
     errors = []
 
@@ -701,7 +979,7 @@ def test_new_file_gets_schema_and_wal(tmp_path):
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 6
         names = {row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert names >= {"edition", "matchup", "assignment", "attempt", "entry", "suggestion", "note", "reaction"}
 
@@ -716,11 +994,11 @@ def test_reopening_keeps_rows(tmp_path):
 def test_unknown_schema_version_is_refused(tmp_path):
     path = tmp_path / "a.db"
     with closing(sqlite3.connect(path)) as connection:
-        connection.execute("PRAGMA user_version = 6")
+        connection.execute("PRAGMA user_version = 7")
     before = path.read_bytes()
     with pytest.raises(DatabaseError) as e:
         open_db(path)
-    assert str(e.value) == f"database {path} has schema version 6; this program knows 5"
+    assert str(e.value) == f"database {path} has schema version 7; this program knows 6"
     assert path.read_bytes() == before
 
 
@@ -801,10 +1079,10 @@ def test_readonly_open_never_creates_a_file(tmp_path):
 def test_readonly_open_refuses_a_wrong_version(tmp_path):
     path = tmp_path / "a.db"
     with closing(sqlite3.connect(path)) as connection:
-        connection.execute("PRAGMA user_version = 6")
+        connection.execute("PRAGMA user_version = 7")
     with pytest.raises(DatabaseError) as e:
         open_db_readonly(path)
-    assert str(e.value) == f"database {path} has schema version 6; this program knows 5"
+    assert str(e.value) == f"database {path} has schema version 7; this program knows 6"
 
 
 def test_readonly_connection_cannot_write(tmp_path):
@@ -840,7 +1118,7 @@ def test_a_version_1_file_is_upgraded_and_keeps_its_rows(tmp_path):
     path = tmp_path / "a.db"
     version_1_file(path)  # holds one published matchup with two entries, one open matchup
     with closing(open_db(path, upgrade=True)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         salts = connection.execute("SELECT state, range_salt, range_v4_bits FROM matchup ORDER BY id").fetchall()
         assert [tuple(row) for row in salts][1] == ("open", None, None)
         assert salts[0]["state"] == "published" and len(salts[0]["range_salt"]) == 32
@@ -862,7 +1140,7 @@ def test_a_version_2_file_is_upgraded_and_keeps_its_rows(tmp_path):
     path = tmp_path / "a.db"
     version_2_file(path)
     with closing(open_db(path, upgrade=True)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert [row["day"] for row in connection.execute("SELECT day FROM edition")] == ["2026-12-24"]
         rows = connection.execute("SELECT interview_id, position FROM attempt").fetchall()
         assert [tuple(row) for row in rows] == [(None, None)]
@@ -892,7 +1170,7 @@ def test_a_version_3_file_is_upgraded_and_its_suggestions_are_new(tmp_path):
     path = tmp_path / "a.db"
     version_3_file(path)
     with closing(open_db(path, upgrade=True)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert [tuple(row) for row in connection.execute("SELECT text, handled_at FROM suggestion")] == [("Why?", None)]
 
 
@@ -911,7 +1189,7 @@ def test_an_upgrade_from_3_that_cannot_finish_leaves_version_3(tmp_path):
 def test_a_version_4_file_is_upgraded_and_keeps_its_rows(tmp_path):
     version_4_file(tmp_path / "a.db")
     with closing(open_db(tmp_path / "a.db", upgrade=True)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert count(connection, "attempt") == 1 and count(connection, "portrait") == 0
 
 
@@ -936,11 +1214,118 @@ def test_an_upgrade_from_4_that_cannot_finish_leaves_version_4(tmp_path):
         assert raw.execute("SELECT count(*) FROM attempt").fetchone()[0] == 1
 
 
+def test_a_version_5_file_is_upgraded_and_erases_the_closed_duels(tmp_path):
+    path = tmp_path / "a.db"
+    version_5_file(path)
+    kept = "SELECT id, matchup_id, kind, entry_id, counted, entry_order, created_at FROM reaction ORDER BY id"
+    numbers = "SELECT reader_id, range_digest FROM reaction WHERE matchup_id = ? ORDER BY id"
+    with closing(sqlite3.connect(path)) as raw:
+        before, open_before = raw.execute(kept).fetchall(), raw.execute(numbers, (2,)).fetchall()
+    assert len(before) == 4 and len(set(open_before)) == 2
+
+    with closing(open_db(path, upgrade=True)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert [tuple(row) for row in connection.execute(kept)] == before
+        assert [tuple(row) for row in connection.execute(numbers, (1,))] == [(None, None)] * 2
+        assert [tuple(row) for row in connection.execute(numbers, (2,))] == open_before
+        salts = connection.execute("SELECT range_salt, range_v4_bits, voting_closes_at FROM matchup ORDER BY id")
+        assert [tuple(row) for row in salts] == [(None, 24, CLOSED), (made_up("salt", 2, 32), 24, OPEN)]
+        assert count(connection, "counted_reader") == count(connection, "counted_day") == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_an_upgrade_from_5_that_cannot_finish_leaves_version_5(tmp_path):
+    path = tmp_path / "a.db"
+    version_5_file(path)
+
+    def everything(raw):
+        return (raw.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall(),
+                raw.execute("SELECT * FROM matchup").fetchall(), raw.execute("SELECT * FROM reaction").fetchall())
+
+    with closing(sqlite3.connect(path, isolation_level=None)) as raw:
+        # Made by the step's last statements: the erasing and the rebuilding before it have to be taken back.
+        raw.execute("CREATE TABLE counted_reader (id INTEGER PRIMARY KEY)")
+        before = everything(raw)
+    with pytest.raises(
+        DatabaseError, match="cannot be moved to schema version 6: table counted_reader already exists"
+    ):
+        open_db(path, upgrade=True)
+    with closing(sqlite3.connect(path)) as raw:
+        assert everything(raw) == before
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == 5
+
+
+@pytest.mark.parametrize("at", range(len(db_module._UPGRADE_FROM_5) + 1))
+def test_an_upgrade_from_5_that_fails_at_any_statement_changes_nothing(tmp_path, monkeypatch, at):
+    path = tmp_path / "a.db"
+    version_5_file(path)
+
+    def everything():
+        with closing(sqlite3.connect(path)) as raw:
+            return raw.execute("PRAGMA user_version").fetchone()[0], list(raw.iterdump())
+
+    before = everything()
+    statements = db_module._UPGRADE_FROM_5
+    with monkeypatch.context() as patched:
+        failing = (*statements[:at], "no such statement", *statements[at:])
+        patched.setattr(db_module, "_UPGRADES", (*db_module._UPGRADES[:-1], (6, failing)))
+        with pytest.raises(DatabaseError, match="cannot be moved to schema version 6: .*syntax error"):
+            open_db(path, upgrade=True)
+    assert before[0] == 5 and everything() == before
+
+    open_db(path, upgrade=True).close()
+    assert everything()[0] == 6
+
+
+def test_the_upgrade_from_5_rebuilds_the_indexes_inside_its_transaction(tmp_path, monkeypatch):
+    # As for `erase`: the copies that split index pages keep show in the bytes only by chance, so the statement itself.
+    path = tmp_path / "a.db"
+    version_5_file(path)
+    connect, said = sqlite3.connect, []
+
+    def traced(*arguments, **options):
+        connection = connect(*arguments, **options)
+        connection.set_trace_callback(said.append)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    open_db(path, upgrade=True).close()
+    assert said.count("REINDEX reaction") == 1
+    assert said.index("BEGIN IMMEDIATE") < said.index("REINDEX reaction") < said.index("COMMIT")
+
+
+@pytest.mark.parametrize("built", ["ON", "OFF"])
+def test_an_erased_number_is_not_in_the_files_bytes(tmp_path, sqlite_leaves_deleted_text, built):
+    path = tmp_path / "a.db"
+    version_5_file(path, reactions=400, secure=built)
+    erased = [made_up("salt", 1, 32), *(made_up("reader of 1", number, 32) for number in range(400)),
+              *(made_up("range of 1", number) for number in range(400))]
+    kept = [made_up("salt", 2, 32), *(made_up("reader of 2", number, 32) for number in range(400))]
+    assert found_in(stored_bytes(path), erased) == erased
+
+    # A second connection, so that closing the first does not empty the `-wal`: that is the upgrade's own work.
+    with closing(sqlite3.connect(path)) as other:
+        other.execute("SELECT count(*) FROM matchup").fetchall()
+        open_db(path, upgrade=True).close()
+        data = stored_bytes(path)
+
+    assert found_in(data, erased) == []
+    assert found_in(data, kept) == kept
+
+
+@pytest.mark.parametrize("opener", [open_db, open_db_frontdesk])
+def test_what_is_deleted_is_overwritten_on_every_writing_connection(tmp_path, sqlite_leaves_deleted_text, opener):
+    open_db(tmp_path / "a.db").close()
+    with closing(opener(tmp_path / "a.db")) as connection:
+        assert connection.execute("PRAGMA secure_delete").fetchone()[0] == 1
+
+
 def test_a_version_1_file_goes_through_every_version(tmp_path):
     path = tmp_path / "a.db"
     version_1_file(path)
     with closing(open_db(path, upgrade=True)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert count(connection, "reaction") == 0 and count(connection, "interview") == 0
 
 
@@ -955,11 +1340,16 @@ def test_eight_upgrades_at_once_all_succeed(tmp_path):
         version_1_file(path)
         assert open_eight_at_once(path, upgrade=True) == []
         with closing(sqlite3.connect(path)) as raw:
-            assert raw.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert raw.execute("PRAGMA user_version").fetchone()[0] == 6
+
+
+def older_refused(path, version):
+    return (f"database {path} has schema version {version}; this program needs 6. On the public server only"
+            " ops/public/release.py upgrades it; elsewhere run aiportal db-upgrade")
 
 
 @pytest.mark.parametrize("version, make", [(1, version_1_file), (2, version_2_file), (3, version_3_file),
-                                           (4, version_4_file)])
+                                           (4, version_4_file), (5, version_5_file)])
 def test_an_older_file_is_refused_and_left_as_it_was(tmp_path, version, make):
     path = tmp_path / "a.db"
     make(path)
@@ -968,9 +1358,7 @@ def test_an_older_file_is_refused_and_left_as_it_was(tmp_path, version, make):
     before = path.read_bytes()
     with pytest.raises(DatabaseError) as refused:
         open_db(path)
-    assert str(refused.value) == (
-        f"database {path} has schema version {version}; this program needs {SCHEMA_VERSION}: run aiportal db-upgrade"
-    )
+    assert str(refused.value) == older_refused(path, version)
     assert path.read_bytes() == before
 
 
@@ -1028,6 +1416,24 @@ def test_one_counted_reaction_per_range_per_matchup(c):
     assert count(c, "reaction") == 2
 
 
+@pytest.mark.parametrize("half", ["reader_id", "range_digest"])
+def test_a_reaction_loses_number_and_digest_together_or_not_at_all(c, half):
+    m = matchup(c, edition(c))
+    reaction(c, m, entry(c, m, 0, "a", "f"))
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        c.execute(f"UPDATE reaction SET {half} = NULL")
+    c.execute("UPDATE reaction SET reader_id = NULL, range_digest = NULL")
+
+
+def test_a_counted_day_needs_its_number_and_goes_with_it(c):
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        insert(c, "counted_day", number="n", day="2026-12-30")
+    insert(c, "counted_reader", number="n", end_day="2027-06-28")
+    insert(c, "counted_day", number="n", day="2026-12-30")
+    c.execute("DELETE FROM counted_reader")
+    assert count(c, "counted_day") == 0
+
+
 def test_frontdesk_open_refuses_a_missing_file(tmp_path):
     path = tmp_path / "a.db"
     with pytest.raises(DatabaseError) as e:
@@ -1044,7 +1450,8 @@ def test_frontdesk_open_refuses_version_1_and_an_empty_file(tmp_path):
         before = path.read_bytes()
         with pytest.raises(DatabaseError) as e:
             open_db_frontdesk(path)
-        assert str(e.value) == f"database {path} has schema version {version}; this program knows 5"
+        said = older_refused(path, 1) if version else f"database {path} has schema version 0; this program knows 6"
+        assert str(e.value) == said
         assert path.read_bytes() == before
 
 
@@ -1066,7 +1473,7 @@ def test_frontdesk_open_refuses_version_2(tmp_path):
     before = path.read_bytes()
     with pytest.raises(DatabaseError) as e:
         open_db_frontdesk(path)
-    assert str(e.value) == f"database {path} has schema version 2; this program knows 5"
+    assert str(e.value) == older_refused(path, 2)
     assert path.read_bytes() == before
 
 
@@ -1075,7 +1482,25 @@ def test_readonly_open_refuses_version_1(tmp_path):
     version_1_file(path)
     with pytest.raises(DatabaseError) as e:
         open_db_readonly(path)
-    assert str(e.value) == f"database {path} has schema version 1; this program knows 5"
+    assert str(e.value) == older_refused(path, 1)
+
+
+@pytest.mark.parametrize("version, make", [(1, version_1_file), (2, version_2_file), (3, version_3_file),
+                                           (4, version_4_file), (5, version_5_file)])
+def test_readonly_open_takes_an_older_file_when_asked(tmp_path, version, make):
+    path = tmp_path / "a.db"
+    make(path)
+    with closing(open_db_readonly(path, older=True)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == version
+
+
+def test_readonly_open_never_takes_a_newer_file(tmp_path):
+    path = tmp_path / "a.db"
+    open_db(path).close()
+    with closing(sqlite3.connect(path)) as raw:
+        raw.execute("PRAGMA user_version = 7")
+    with pytest.raises(DatabaseError, match="has schema version 7; this program knows 6"):
+        open_db_readonly(path, older=True)
 
 
 def schema_of(connection):
@@ -1106,8 +1531,9 @@ def test_an_upgraded_file_and_a_new_file_have_the_same_schema(tmp_path):
     version_2_file(tmp_path / "2.db")
     version_3_file(tmp_path / "3.db")
     version_4_file(tmp_path / "4.db")
+    version_5_file(tmp_path / "5.db")
     with closing(open_db(tmp_path / "new.db")) as new:
-        for name in ("1.db", "2.db", "3.db", "4.db"):
+        for name in ("1.db", "2.db", "3.db", "4.db", "5.db"):
             with closing(open_db(tmp_path / name, upgrade=True)) as upgraded:
                 assert schema_of(upgraded) == schema_of(new), name
 
@@ -1224,7 +1650,7 @@ def failing_prepare(monkeypatch, error, times):
 def test_open_tries_again_while_the_database_is_locked(tmp_path, monkeypatch, fake_time):
     tries = failing_prepare(monkeypatch, sqlite3.OperationalError("database is locked"), times=2)
     with closing(open_db(tmp_path / "a.db")) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
     assert len(tries) == 3
     assert fake_time.sleeps == [0.05, 0.05]
 
@@ -1252,7 +1678,7 @@ def test_an_upgrade_that_meets_a_lock_is_tried_again(tmp_path, monkeypatch, fake
     monkeypatch.setattr(db_module, "transaction", locked_once)
     with closing(open_db(tmp_path / "a.db", upgrade=True)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-    assert len(tries) == 2
+    assert len(tries) == 3  # the refused one, then one for each version from 4 to 6
 
 
 def test_open_gives_up_after_5_seconds_and_retries_nothing_else(tmp_path, monkeypatch, fake_time):

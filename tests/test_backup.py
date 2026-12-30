@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from frontdesk_data import add_matchup
-from test_db import stored_text_not_utf_8
+from test_db import stored_text_not_utf_8, version_4_file
 
 from aiportal import backup
 from aiportal.db import DatabaseError, open_db, open_db_readonly
@@ -22,9 +22,9 @@ def name_at(moment: datetime) -> str:
 
 
 def rows(path) -> dict[str, list[tuple]]:
-    with closing(open_db_readonly(path)) as db:
+    with closing(open_db_readonly(path, older=True)) as db:
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
-        return {table: [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in tables}
+        return {table: [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1, 2")] for table in tables}
 
 
 def names(folder) -> list[str]:
@@ -54,6 +54,18 @@ def test_a_backup_is_a_whole_database(source, folder):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert names(folder) == [path.name]
+
+
+def test_an_older_database_is_backed_up_as_it_is(tmp_path, folder):
+    # A release that stopped before the upgrade starts again with a backup, made by the new program.
+    path = tmp_path / "old.db"
+    version_4_file(path)
+    before = path.read_bytes()
+    copy = backup.run(path, folder, NOW)
+    with closing(sqlite3.connect(copy)) as raw:
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert rows(copy) == rows(path)
+    assert path.read_bytes() == before
 
 
 def test_votes_during_the_copy_do_not_hold_it_up(tmp_path, folder, monkeypatch):
@@ -165,8 +177,8 @@ def test_a_copy_of_another_version_is_refused(source, folder):
     path = backup.run(source, folder, NOW)
 
     with closing(open_db_readonly(path)) as copy:
-        assert backup._problem(copy, 5, path) is None
-        assert backup._problem(copy, 6, path) == "it has schema version 5, the database has 6"
+        assert backup._problem(copy, 6, path) is None
+        assert backup._problem(copy, 7, path) == "it has schema version 6, the database has 7"
 
 
 def test_the_copy_has_no_final_name_until_it_is_checked(source, folder, monkeypatch):

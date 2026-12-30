@@ -1,5 +1,5 @@
 """Who a reader is, as far as the front desk knows: the cookie secret, the network-range
-digest, the reader cookie and the form token."""
+digest, the cookies and the form token."""
 
 import hashlib
 import hmac
@@ -9,17 +9,21 @@ import os
 import re
 import secrets
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from itsdangerous import BadData, URLSafeSerializer
 
+from aiportal.counting import Consent
 from aiportal.db import from_db, to_db
 from aiportal.settings import SettingsError, read_gateway_key
 
-_READER_ID = re.compile(r"[0-9a-f]{32}")
+_READER_ID = re.compile(r"[0-9a-f]{32}")  # also the form of the voting and the counting numbers
+_MATCHUP_ID = re.compile(r"[1-9][0-9]{0,18}")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # `date.fromisoformat` alone takes other forms too
+_MOST_DUELS = 16  # in one voting cookie; only the duels still open are in it
 _LOG = logging.getLogger("aiportal.frontdesk")
 
 
@@ -98,9 +102,11 @@ class FormToken:
 class Signer:
     def __init__(self, secret: str) -> None:
         self._key = secret.encode()
-        # Two salts, so that neither kind of text is accepted as the other.
+        # A salt for each kind, so that no kind of text is accepted as another.
         self._readers = URLSafeSerializer(secret, salt="reader")
         self._forms = URLSafeSerializer(secret, salt="form")
+        self._votes = URLSafeSerializer(secret, salt="vote")
+        self._counts = URLSafeSerializer(secret, salt="count")
 
     def reader_cookie(self, reader_id: str) -> str:
         return self._readers.dumps(reader_id)
@@ -115,6 +121,61 @@ class Signer:
         if not isinstance(reader_id, str) or not _READER_ID.fullmatch(reader_id):
             return None
         return reader_id
+
+    def vote_cookie(self, numbers: Mapping[int, str]) -> str:
+        """`numbers`: the reader's number in each duel still open, by matchup id."""
+        return self._votes.dumps({str(matchup_id): number for matchup_id, number in numbers.items()})
+
+    def read_votes(self, cookie: str | None) -> dict[int, str]:
+        """Empty for anything that is no voting cookie of this site."""
+        if cookie is None:
+            return {}
+        try:
+            payload = self._votes.loads(cookie)
+        except (BadData, UnicodeError):
+            return {}
+        if type(payload) is not dict or len(payload) > _MOST_DUELS:
+            return {}
+        if not all(
+            _MATCHUP_ID.fullmatch(matchup_id) and type(number) is str and _READER_ID.fullmatch(number)
+            for matchup_id, number in payload.items()
+        ):
+            return {}
+        return {int(matchup_id): number for matchup_id, number in payload.items()}
+
+    def count_cookie(self, consent: Consent) -> str:
+        return self._counts.dumps({"n": consent.number, "e": consent.end_day.isoformat()})
+
+    def read_count(self, cookie: str | None, now: datetime) -> Consent | None:
+        """None also from the end day on, which the cookie itself states."""
+        if cookie is None:
+            return None
+        try:
+            payload = self._counts.loads(cookie)
+        except (BadData, UnicodeError):
+            return None
+        if type(payload) is not dict or payload.keys() != {"n", "e"}:
+            return None
+        number, end = payload["n"], payload["e"]
+        if type(number) is not str or not _READER_ID.fullmatch(number):
+            return None
+        if type(end) is not str or not _DAY.fullmatch(end):
+            return None
+        try:
+            end_day = date.fromisoformat(end)
+        except ValueError:
+            return None
+        if date.fromisoformat(to_db(now)[:10]) >= end_day:  # the UTC day
+            return None
+        return Consent(number, end_day)
+
+    def stop_value(self, number: str) -> str:
+        """What the form that stops the counting of `number` must carry."""
+        return hmac.new(self._key, f"stop:{number}".encode(), "sha256").hexdigest()
+
+    def is_stop_value(self, value: str | None, number: str) -> bool:
+        # `compare_digest` refuses text that is not ASCII with an error.
+        return value is not None and value.isascii() and hmac.compare_digest(value, self.stop_value(number))
 
     def _tag(self, matchup_id: int, reader: str, issued_text: str, entry_id: int) -> str:
         message = f"order:{matchup_id}:{reader}:{issued_text}:{entry_id}".encode()

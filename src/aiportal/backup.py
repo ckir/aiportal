@@ -108,7 +108,8 @@ def run(db_file: Path, folder: Path, now: datetime, keep: int = 14) -> Path:
     """Copies the database into `folder` and returns the copy's path; only the newest `keep` stay."""
     if now.utcoffset() is None:
         raise ValueError("a time without an offset cannot name a backup")
-    with closing(open_db_readonly(db_file)) as source:
+    # A copy needs no table by name. A release that stopped before the upgrade starts again with one.
+    with closing(open_db_readonly(db_file, older=True)) as source:
         version = source.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             raise BackupError(f"database {db_file} has schema version 0; there is nothing to back up")

@@ -1,9 +1,10 @@
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
-from frontdesk_app import APPS, CONFIG, SECRET, Clock
+from frontdesk_app import APPS, CONFIG, OPERATOR, SECRET, Clock
 
 from aiportal.db import open_db
 from aiportal.frontdesk.app import create_app
@@ -88,6 +89,8 @@ def app(db, tmp_path, clock, roster, monkeypatch):
         roster=Roster(roster.editors + added),
         secret=SECRET,
         clock=clock,
+        timezone=ZoneInfo("Europe/Athens"),
+        operator=OPERATOR,
         shuffle=list.reverse,
     )
     monkeypatch.setitem(APPS, "app", application)

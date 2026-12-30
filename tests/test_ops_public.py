@@ -3,12 +3,18 @@
 import os
 import re
 import runpy
+import shlex
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
+from frontdesk_data import T0, add_matchup, add_votes
 
+from aiportal import counting
 from aiportal.frontdesk.config import load_frontdesk_config
+from aiportal.frontdesk.operator import OPERATOR_FILE
 from aiportal.settings import load_settings
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +59,13 @@ def test_the_front_desks_settings_file_names_its_four_places():
     assert settings.data_dir == Path("/var/lib/aiportal")
     assert settings.frontdesk_file == Path("/etc/aiportal/frontdesk.toml")
     assert settings.cookie_secret_file == Path("/var/lib/aiportal-web/cookie.secret")
+
+
+def test_the_release_checks_the_operators_file_that_the_front_desk_reads():
+    release = runpy.run_path(str(_PUBLIC / "release.py"))
+    settings = load_settings({"AIPORTAL_SETTINGS_FILE": str(_PUBLIC / "settings-web.toml")})
+
+    assert release["PLACES"].operator == settings.frontdesk_file.parent / OPERATOR_FILE
 
 
 def test_the_owners_settings_file_names_the_database_only():
@@ -370,3 +383,44 @@ def test_the_newsrooms_unit_holds_exactly_the_expected_lines():
         "WorkingDirectory=%h/.local/share/aiportal-runtime/newsroom",
         "ExecStart=%h/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal newsroom-run",
     ]
+
+
+def _readme_commands() -> list[str]:
+    """The lines of the README's shell blocks."""
+    text = (_PUBLIC / "README.md").read_text(encoding="utf-8")
+    return [line for block in re.findall(r"```sh\n(.*?)```", text, re.DOTALL) for line in block.splitlines()]
+
+
+def test_the_readme_never_installs_over_an_operator_s_file():
+    [line] = [line for line in _readme_commands() if "install " in line and "operator.toml" in line]
+    assert shlex.split(line) == [
+        "sudo", "sh", "-c", ("test -e /etc/aiportal/operator.toml || install -o root -g root -m 644"
+                             " config/operator.toml /etc/aiportal/operator.toml")]
+
+
+def test_the_readme_s_command_after_a_restore_erases_every_counted_reader(db, tmp_path):
+    matchup = add_matchup(db)
+    add_votes(db, matchup, {"alpha-1": 2})
+    counting.agree(db, T0)
+    [line] = [line for line in _readme_commands() if "counted_reader" in line]
+    arguments = shlex.split(line.replace("/var/lib/aiportal/aiportal.db", str(tmp_path / "a.db")))
+    assert arguments[:2] == ["python3", "-c"]
+
+    subprocess.run([sys.executable, *arguments[1:]], check=True)
+
+    counts = [db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+              for table in ("counted_reader", "counted_day", "reaction")]
+    assert counts == [0, 0, 2]
+
+
+def test_the_command_after_a_restore_makes_no_database(tmp_path):
+    [line] = [line for line in _readme_commands() if "counted_reader" in line]
+    arguments = shlex.split(line.replace("/var/lib/aiportal/aiportal.db", str(tmp_path / "none.db")))
+    assert subprocess.run([sys.executable, *arguments[1:]], capture_output=True, check=False).returncode != 0
+    assert not (tmp_path / "none.db").exists()
+
+
+def test_the_readme_deletes_the_replaced_database_and_its_companions():
+    [line] = [line for line in _readme_commands() if line.startswith("rm ")]
+    names = {f"/var/lib/aiportal/aiportal.db.replaced{end}" for end in ("", "-wal", "-shm", "-journal")}
+    assert set(shlex.split(line)[2:]) == names

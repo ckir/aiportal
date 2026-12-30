@@ -10,8 +10,9 @@ import traceback
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from flask import (
     Flask,
@@ -26,6 +27,8 @@ from flask import (
 from werkzeug.exceptions import HTTPException
 from werkzeug.routing import IntegerConverter
 
+from aiportal import counting
+from aiportal.counting import Consent
 from aiportal.db import DatabaseError, error_text, open_db_frontdesk
 from aiportal.frontdesk import feed
 from aiportal.frontdesk.config import FrontDeskConfig
@@ -38,6 +41,7 @@ from aiportal.frontdesk.interview_store import (
     load_interview,
     stored_names,
 )
+from aiportal.frontdesk.operator import Operator
 from aiportal.frontdesk.portrait_store import picture, public_portraits
 from aiportal.frontdesk.rating import Standing, standings
 from aiportal.frontdesk.server import printable
@@ -48,13 +52,17 @@ from aiportal.frontdesk.store import (
     closed_entries_of,
     list_matchups,
     load_matchup,
+    open_until,
+    reactions_in_open,
     record_reaction,
 )
 from aiportal.page_totals import KINDS
 from aiportal.roster import Roster
 
-_COOKIE = "aiportal_reader"
-_COOKIE_SECONDS = 365 * 24 * 60 * 60
+_VOTE_COOKIE = "aiportal_vote"
+_OLD_COOKIE = "aiportal_reader"  # one number for a year, of the former releases: only read and removed
+_COUNT_COOKIE = "aiportal_count"  # set only by a tick in the box beside the vote
+_MOST_DUELS = 16  # in one voting cookie: `Signer.read_votes` refuses a fuller one
 _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
 _WINDOW = timedelta(seconds=60)
 _RECENT_RESULTS = 10
@@ -68,9 +76,15 @@ _HEADERS = {
 }
 _NOT_FOUND = "There is no such page."
 _UNAVAILABLE = "Voting is unavailable on your connection."
+_CLOSED = "Voting has closed."
+_FOREIGN = "This request did not come from this site."
+_TOO_MANY = "Too many requests. Please wait a minute and try again."
 _OUT_OF_DATE = "This page is out of date. Reload it and try again."
+# Reloading the refused stop form would only send it again.
+_STOP_OUT_OF_DATE = "This page is out of date. Open the Privacy page again."
 _CANNOT_READ = "The site cannot read its records right now. Please try again later."
 _CANNOT_SAVE = "Your vote could not be saved. Please try again later."
+_CANNOT_DO = "The site could not do this right now. Please try again later."
 _WENT_WRONG = "Something went wrong on our side. Please try again later."
 _HTTP_MESSAGES = {
     404: _NOT_FOUND,
@@ -99,16 +113,35 @@ class RateLimiter:
         # Ordered, because the first key of a plain dict is found by stepping over all those removed before it.
         self._calls: OrderedDict[str, deque[datetime]] = OrderedDict()
         self._lock = threading.Lock()
+        self._last = datetime.min.replace(tzinfo=UTC)  # the last time read from the clock
+
+    def _now(self) -> datetime:
+        """The clock's time; the lock is held. After a step back the order of the keys and of their calls says
+        nothing, so all are dropped and the limit starts afresh."""
+        now = self._clock()
+        if now < self._last:
+            self._calls.clear()
+        self._last = now
+        return now
+
+    def _forget(self, horizon: datetime) -> None:
+        """Every key whose newest call is older than `horizon`; the lock is held."""
+        while self._calls:
+            oldest = next(iter(self._calls))
+            if self._calls[oldest][-1] >= horizon:
+                break
+            del self._calls[oldest]
+
+    def forget(self) -> None:
+        """Run at every request: a key is an address, and is not kept past its window."""
+        with self._lock:
+            self._forget(self._now() - _WINDOW)
 
     def allow(self, key: str) -> bool:
         with self._lock:
-            now = self._clock()
+            now = self._now()
             horizon = now - _WINDOW
-            while self._calls:
-                oldest = next(iter(self._calls))
-                if self._calls[oldest][-1] >= horizon:
-                    break
-                del self._calls[oldest]
+            self._forget(horizon)
             calls = self._calls.get(key, deque())
             while calls and calls[0] < horizon:
                 calls.popleft()
@@ -145,12 +178,14 @@ def _rate_key(address: str) -> str:
         parsed = ipaddress.ip_address(address)
     except ValueError:
         return address
-    # A mapped address is IPv4 to `range_digest`, so it shares that range's limit.
+    bits = 24
     if isinstance(parsed, ipaddress.IPv6Address):
-        parsed = parsed.ipv4_mapped
-        if parsed is None:
-            return address
-    return str(ipaddress.ip_network((parsed, 24), strict=False).network_address)
+        # A mapped address is IPv4 to `range_digest`, so it shares that range's limit.
+        if parsed.ipv4_mapped is None:
+            bits = 64  # one network has all of these: it is one key, and no whole address is kept
+        else:
+            parsed = parsed.ipv4_mapped
+    return str(ipaddress.ip_network((parsed, bits), strict=False).network_address)
 
 
 def _paragraphs(text: str) -> list[str]:
@@ -234,8 +269,8 @@ def _page(template: str, **values):
     return render_template(template, **values), {"Cache-Control": "no-store"}
 
 
-def _message(status: int, message: str, matchup_id: int | None = None):
-    page = render_template("message.html", message=message, matchup_id=matchup_id)
+def _message(status: int, message: str, matchup_id: int | None = None, *, to_privacy: bool = False):
+    page = render_template("message.html", message=message, matchup_id=matchup_id, to_privacy=to_privacy)
     return page, status, {"Cache-Control": "no-store"}
 
 
@@ -271,7 +306,7 @@ _NO_TRACEBACK = _NoTraceback()
 
 
 def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
-               clock: Callable[[], datetime],
+               clock: Callable[[], datetime], timezone: ZoneInfo, operator: Operator,
                shuffle: Callable[[list[int]], None] = random.shuffle,
                count_page: Callable[[str], None] | None = None) -> Flask:
     app = Flask(__name__)
@@ -279,7 +314,14 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     app.jinja_env.finalize = _without_controls
     app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
+    app.config["OPERATOR"] = operator
     app.add_template_filter(_paragraphs, "paragraphs")
+
+    def day(moment: datetime) -> str:
+        """The day of publication, as the site's zone has it."""
+        return moment.astimezone(timezone).date().isoformat()
+
+    app.add_template_filter(day, "day")
     signer = Signer(secret)
     limiter = RateLimiter(config.reactions_per_minute, clock)
 
@@ -288,6 +330,68 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if "db" not in g:
             g.db = open_db_frontdesk(db_file)
         return g.db
+
+    def cookie_votes() -> dict[int, str]:
+        return signer.read_votes(request.cookies.get(_VOTE_COOKIE))
+
+    def old_number() -> str | None:
+        return signer.read_reader(request.cookies.get(_OLD_COOKIE))
+
+    def old_votes(now: datetime) -> dict[int, str]:
+        """The old cookie's number, for each open duel in which it reacted."""
+        number = old_number()
+        return {} if number is None else dict.fromkeys(reactions_in_open(database(), number, now), number)
+
+    def set_cookie(response, name: str, value: str, max_age: int) -> None:
+        response.set_cookie(name, value, max_age=max_age, path="/", secure=config.cookie_secure, httponly=True,
+                            samesite="Lax")
+
+    def remove_cookie(response, name: str) -> None:
+        """Nothing for a browser that did not send it."""
+        if name in request.cookies:
+            response.delete_cookie(name, path="/", secure=config.cookie_secure, httponly=True, samesite="Lax")
+
+    def keep_votes(response, numbers: dict[int, str], now: datetime) -> None:
+        """Puts the numbers of the duels still open into the voting cookie, which ends with the last of them."""
+        ends = open_until(database(), numbers, now)
+        if not ends:
+            remove_cookie(response, _VOTE_COOKIE)
+            return
+        kept = sorted(ends, key=lambda matchup_id: (ends[matchup_id], matchup_id))[-_MOST_DUELS:]
+        # Rounded up, so at least 1 for an open duel: 0 would remove the cookie.
+        seconds = -((now - ends[kept[-1]]) // timedelta(seconds=1))
+        set_cookie(response, _VOTE_COOKIE, signer.vote_cookie({key: numbers[key] for key in kept}), seconds)
+
+    def cookie_consent(now: datetime) -> Consent | None:
+        """What the counting cookie says, before the database is asked."""
+        return signer.read_count(request.cookies.get(_COUNT_COOKIE), now)
+
+    def consent(now: datetime) -> Consent | None:
+        """The counting cookie's consent, when its number is also stored. Only reads."""
+        stated = cookie_consent(now)
+        return stated if stated is not None and counting.is_counted(database(), stated, now) else None
+
+    def shown_as_counted(now: datetime) -> bool:
+        """A reader whose consent cannot be read is asked again, and can still vote."""
+        try:
+            return consent(now) is not None
+        except (DatabaseError, sqlite3.Error, OSError) as error:
+            logging.getLogger("aiportal.frontdesk").warning("could not read a consent: %s", type(error).__name__)
+            return False
+
+    def count_reader(response, ticked: bool, now: datetime) -> None:
+        """For a form the site has accepted: notes today for a counted reader, else counts one who ticked."""
+        try:
+            stated = cookie_consent(now)
+            if stated is not None and counting.act(database(), stated, now):
+                return  # a tick changes neither the number nor its end
+            if not ticked:
+                return
+            agreed = counting.agree(database(), now)
+            left = datetime.combine(agreed.end_day, time.min, UTC) - now
+            set_cookie(response, _COUNT_COOKIE, signer.count_cookie(agreed), left // timedelta(seconds=1))
+        except (DatabaseError, sqlite3.Error, OSError) as error:  # the vote is saved and stands
+            logging.getLogger("aiportal.frontdesk").warning("could not count a reader: %s", type(error).__name__)
 
     def _address() -> str:
         """The reader's address, or "" when there is no usable one."""
@@ -308,6 +412,10 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def close_database(error: BaseException | None) -> None:
         if "db" in g:
             g.pop("db").close()
+
+    @app.before_request  # the first of them: a request refused by a later one drops the old keys too
+    def forget_addresses() -> None:
+        limiter.forget()
 
     @app.before_request
     def require_length() -> None:
@@ -333,6 +441,25 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
                     logging.getLogger("aiportal.frontdesk").warning("could not count a page: %s", type(error).__name__)
         return response
 
+    @app.after_request
+    def change_old_cookie(response):
+        # HTML only: a browser asks for pictures and the feed by itself.
+        if (_OLD_COOKIE not in request.cookies or request.method != "GET" or response.status_code != 200
+                or response.mimetype != "text/html"):
+            return response
+        try:
+            now = clock()
+            votes = cookie_votes()
+            moved = old_votes(now)
+            if moved.keys() - votes.keys():
+                keep_votes(response, moved | votes, now)
+        except (DatabaseError, sqlite3.Error, OSError) as error:  # no error handler covers this function
+            # The page is made. The old cookie stays, for the next page to try again.
+            logging.getLogger("aiportal.frontdesk").warning("could not change a cookie: %s", type(error).__name__)
+            return response
+        remove_cookie(response, _OLD_COOKIE)
+        return response
+
     def posted_matchup() -> int | None:
         """The matchup a refused vote links back to."""
         return (request.view_args or {}).get("matchup_id") if request.method == "POST" else None
@@ -356,7 +483,11 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         # The database or the system wrote this text, not the reader.
         text = printable(error_text(error))[:_LONGEST_ERROR_TEXT]
         app.logger.error("%s: %s: %s", _asked(), type(error).__name__, text)
-        return _message(503, _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ, posted_matchup())
+        if request.endpoint == "stop_counting":
+            message = _CANNOT_DO  # no vote was sent
+        else:
+            message = _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ
+        return _message(503, message, posted_matchup())
 
     @app.errorhandler(OSError)
     def file_system_failed(error):
@@ -425,6 +556,34 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def about():
         return _page("about.html", config=config)
 
+    @app.get("/privacy")
+    def privacy():
+        # Not `shown_as_counted`: a reader whose consent cannot be read must not be told that there is none.
+        counted, unknown = None, False
+        try:
+            counted = consent(clock())
+        except (DatabaseError, sqlite3.Error, OSError) as error:  # the notice is read all the same
+            logging.getLogger("aiportal.frontdesk").warning("could not read a consent: %s", type(error).__name__)
+            unknown = True
+        return _page("privacy.html", operator=operator, unknown=unknown,
+                     stop_value=None if counted is None else signer.stop_value(counted.number))
+
+    @app.post("/privacy/stop")
+    def stop_counting():
+        origin = request.headers.get("Origin")
+        if origin is not None and origin != config.site_url:
+            return _message(403, _FOREIGN)
+        # Who has no usable address may stop all the same: those share one limit.
+        if not limiter.allow(_rate_key(_address())):
+            return _message(429, _TOO_MANY)
+        stated = cookie_consent(clock())
+        if stated is None or not signer.is_stop_value(request.form.get("value"), stated.number):
+            return _message(400, _STOP_OUT_OF_DATE, to_privacy=True)
+        counting.stop(database(), stated.number)
+        response = redirect(url_for("privacy"), 303)
+        remove_cookie(response, _COUNT_COOKIE)
+        return response
+
     @app.get("/interviews")
     def interviews():
         return _page("interviews.html", lines=list_interviews(database()))
@@ -474,8 +633,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if matchup_id > _LARGEST_ID:
             abort(404)
         now = clock()
-        reader = signer.read_reader(request.cookies.get(_COOKIE))
-        view = load_matchup(database(), matchup_id, reader)
+        number = cookie_votes().get(matchup_id)
+        view = load_matchup(database(), matchup_id, number or old_number(), now)
         if view is None:
             abort(404)
         entries = _in_order(view, now, shuffle)
@@ -485,13 +644,15 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             digest = range_digest(_address(), view.range_salt, view.range_v4_bits)
             if digest is not None:
                 order = tuple(entry.id for entry in entries)
-                token = signer.form_token(FormToken(view.id, order, digest, reader or new_reader_id()), now)
+                # Never the old cookie's number: a new vote gets one of its own.
+                token = signer.form_token(FormToken(view.id, order, digest, number or new_reader_id()), now)
         page = render_template(
             "matchup.html",
             view=view,
-            date=view.published_at.date().isoformat(),
+            date=day(view.published_at),
             columns=_columns(database(), view, entries, now, roster, _names(database())),
             token=token,
+            counted=token is not None and shown_as_counted(now),
             time_left=_time_left(view, now) if open_to_reader else None,
             unavailable=_UNAVAILABLE if open_to_reader and token is None else None,
             reaction_line=_reaction_line(view),
@@ -505,21 +666,27 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         def refuse(status: int, message: str):
             return _message(status, message, matchup_id)
 
+        # Enter on the box sends the form by its first button, which is this one: the page stays as it is.
+        if request.form.get("choice") == "stay":
+            return "", 204
+
         origin = request.headers.get("Origin")
         if origin is not None and origin != config.site_url:
-            return refuse(403, "This request did not come from this site.")
+            return refuse(403, _FOREIGN)
         address = _address()
         if not address:  # before the limiter: these requests would all share one bucket
             return refuse(403, _UNAVAILABLE)
         if not limiter.allow(_rate_key(address)):
-            return refuse(429, "Too many requests. Please wait a minute and try again.")
-        view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, None)
+            return refuse(429, _TOO_MANY)
+        now = clock()
+        view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, None, now)
         if view is None:
             return refuse(404, _NOT_FOUND)
+        if view.closed(now):  # before the digest: an erased duel has no salt
+            return refuse(409, _CLOSED)
         digest = range_digest(address, view.range_salt, view.range_v4_bits)
         if digest is None:
             return refuse(403, _UNAVAILABLE)
-        now = clock()
         max_age = timedelta(hours=config.form_token_hours)
         entry_ids = [entry.id for entry in view.entries]
         token = signer.read_form_token(request.form.get("token"), now, max_age, entry_ids)
@@ -531,7 +698,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         choice = request.form.get("choice")
         if choice not in choices:
             return refuse(400, _OUT_OF_DATE)
-        reader = signer.read_reader(request.cookies.get(_COOKIE)) or token.reader
+        votes = cookie_votes()
+        reader = votes.get(view.id) or old_number() or token.reader
+        # The answer is made before the vote is saved: were its cookies to fail after that, the reader would be told
+        # that nothing was saved, and could vote again under another number.
+        response = redirect(url_for("matchup", matchup_id=view.id), 303)
+        keep_votes(response, old_votes(now) | votes | {view.id: reader}, now)
+        remove_cookie(response, _OLD_COOKIE)
         outcome = record_reaction(
             database(),
             matchup_id=view.id,
@@ -543,19 +716,10 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             now=now,
         )
         if outcome == "closed":
-            return refuse(409, "Voting has closed.")
+            return refuse(409, _CLOSED)
         if outcome == "unknown":
             return refuse(404, _NOT_FOUND)
-        response = redirect(url_for("matchup", matchup_id=view.id), 303)
-        response.set_cookie(
-            _COOKIE,
-            signer.reader_cookie(reader),
-            max_age=_COOKIE_SECONDS,
-            path="/",
-            secure=config.cookie_secure,
-            httponly=True,
-            samesite="Lax",
-        )
+        count_reader(response, request.form.get("count") == "yes", now)  # only now is the form accepted
         return response
 
     return app

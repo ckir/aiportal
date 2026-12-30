@@ -1,16 +1,21 @@
 """The front desk's test settings and requests, shared by its test files. The fixtures are in conftest.py."""
 
+import html
 import re
 import xml.etree.ElementTree as ET
+from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
 
 from frontdesk_data import T0
 
 from aiportal.frontdesk.config import FrontDeskConfig
+from aiportal.frontdesk.operator import Operator
 
 SECRET = "test-secret"
-COOKIE = "aiportal_reader"
+COOKIE = "aiportal_vote"
+OLD_COOKIE = "aiportal_reader"  # of the releases before the voting cookie
+COUNT_COOKIE = "aiportal_count"
 ADDRESS = "203.0.113.7"
 OUT_OF_DATE = "This page is out of date. Reload it and try again."
 UNAVAILABLE = "Voting is unavailable on your connection."
@@ -29,6 +34,17 @@ CONFIG = FrontDeskConfig(
     cookie_secure=False,
     client_address_header="",
 )
+# Invented, as all details in these tests: the operator's own stand in no test.
+OPERATOR = Operator(
+    name="Maro Dokimaki",
+    name_el="Μάρω Δοκιμάκη",
+    address="1 Dokimi Road, 100 00 Dokimi",
+    address_el="Οδός Δοκιμής 1, 100 00 Δοκιμή",
+    email="maro@dokimi.test",
+    host="Dokimi Hosting, Dokimi",
+    host_el="Φιλοξενία Δοκιμή, Δοκιμή",
+)
+OPERATOR_TOML = "".join(f'{key} = "{value}"\n' for key, value in asdict(OPERATOR).items())
 SITE = "http://127.0.0.1:31420"
 APPS = {}  # the current test's application, for `browser`
 
@@ -56,6 +72,14 @@ def remove_database(db):
 
 def text_of(response):
     return response.get_data(as_text=True)
+
+
+def text_lines(page_text):
+    """The text of the page's own part, tags removed: one paragraph, heading, list item or button per line."""
+    main = re.search(r"<main>(.*)</main>", page_text, re.DOTALL).group(1)
+    ended = re.sub(r"</(h[1-6]|p|li|button)>", "\n", " ".join(main.split()))
+    lines = (" ".join(html.unescape(re.sub(r"<[^>]+>", "", line)).split()) for line in ended.split("\n"))
+    return "".join(f"{line}\n" for line in lines if line)
 
 
 def form(page):

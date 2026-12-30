@@ -6,12 +6,15 @@ Standard library only, so that it needs no environment of its own.
 
 import http.client
 import os
+import re
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import tomllib
+import unicodedata
 import urllib.error
 import urllib.request
 from contextlib import suppress
@@ -33,6 +36,14 @@ _VERSIONS = ('import pathlib, sqlite3, sys; [print(sqlite3.connect(pathlib.Path(
 _RUN_SECONDS = 10 * 60
 # the newsroom's longest firing is 70 minutes
 _REST_SECONDS = 75 * 60
+# The rules for the operator's file, as in src/aiportal/frontdesk/operator.py, which this script cannot import;
+# test_the_script_and_the_program_refuse_the_same_files holds the two together.
+_OPERATOR_KEYS = ("name", "name_el", "address", "address_el", "email", "host", "host_el")
+_LONGEST = 200
+# No "?", "#", "%" or "&": the address stands in a `mailto:` link, which they would change. No "," or ";":
+# either makes two recipients of it.
+_EMAIL = re.compile(r"[^@\s?#%&,;]+@[^@\s?#%&,;]+\.[^@\s?#%&,;]+")
+_EXAMPLES = ("example", "παραδειγμα")
 
 
 class StepFailed(Exception):
@@ -50,11 +61,12 @@ class Places:
     units: Path
     page: str
     reports: Path
+    operator: Path
 
 
 PLACES = Places(newsroom=Path("~/.local/share/aiportal-runtime/newsroom"), frontdesk=Path("/opt/aiportal"),
                 units=Path("/etc/systemd/system"), page="https://kirgoussios.com/about",
-                reports=Path("~/.local/state/aiportal"))
+                reports=Path("~/.local/state/aiportal"), operator=Path("/etc/aiportal/operator.toml"))
 
 
 def stop_on_hangup() -> None:
@@ -94,20 +106,63 @@ def report(message: str, folder: Path, name: str) -> None:
             print(line, file=sys.stderr, flush=True)
 
 
-def run(arguments: list[str]) -> str:
-    """The command's standard output, stripped. No shell reads the arguments."""
+def run(arguments: list[str], *, raw: bool = False) -> str | bytes:
+    """The command's standard output, stripped; with `raw` its bytes as they are. No shell reads the arguments.
+
+    An error holds what the command said on standard error, never its output."""
     command = shlex.join(arguments)
     try:
-        done = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                              check=False, timeout=_RUN_SECONDS)
+        done = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, check=False,
+                              timeout=_RUN_SECONDS, **({} if raw else {"text": True, "errors": "replace"}))
     except subprocess.TimeoutExpired as error:
+        error.output = error.stderr = None  # what was written so far would go on with the chained error
         # `sudo`'s own child, or a child of the command, can outlive the one that was killed.
         raise StepFailed(f"{command} did not end within 10 minutes; it may still be running") from error
     except OSError as error:
         raise StepFailed(f"{command} exited with 127: {error}") from error  # as a shell would number it
     if done.returncode != 0:
-        raise StepFailed(f"{command} exited with {done.returncode}: {done.stderr.strip()[-500:]}")
-    return done.stdout.strip()
+        said = done.stderr.decode("utf-8", errors="replace") if raw else done.stderr
+        raise StepFailed(f"{command} exited with {done.returncode}: {said.strip()[-500:]}")
+    return done.stdout if raw else done.stdout.strip()
+
+
+def _is_example(value: str) -> bool:
+    """Whatever the case and the accents, which Greek capitals often leave out."""
+    letters = unicodedata.normalize("NFKD", value).casefold()
+    plain = "".join(letter for letter in letters if not unicodedata.combining(letter))
+    return any(example in plain for example in _EXAMPLES)
+
+
+def check_operator(content: bytes, path: Path) -> None:
+    """Refuse a file of the operator's details on which the public front desk would not start.
+
+    The message names the file and the key, never a value or other text of the file."""
+    # Raised after the `try`: inside `except` the new error would keep the old one, which quotes the file.
+    values = None
+    with suppress(ValueError, RecursionError):  # bad TOML, bad UTF-8, and lists in lists without end
+        values = tomllib.loads(content.decode("utf-8"))
+    if values is None:
+        raise StepFailed(f"{path} is not valid TOML in UTF-8")
+
+    for key in _OPERATOR_KEYS:
+        if key not in values:
+            raise StepFailed(f"{path}: {key} is missing")
+    for key in values:
+        if key not in _OPERATOR_KEYS:
+            # Never named: it may be a detail that stands where a key belongs.
+            raise StepFailed(f"{path}: a key that is not one of the seven")
+    for key in _OPERATOR_KEYS:
+        value = values[key]
+        if not isinstance(value, str) or not value.strip():
+            raise StepFailed(f"{path}: {key} must be a text that is not blank")
+        if not value.isprintable():
+            raise StepFailed(f"{path}: {key} must be one line of printable characters")
+        if len(value) > _LONGEST:
+            raise StepFailed(f"{path}: {key} must be at most {_LONGEST} characters")
+        if key == "email" and not _EMAIL.fullmatch(value):
+            raise StepFailed(f"{path}: {key} must be an e-mail address")
+        if _is_example(value):
+            raise StepFailed(f"{path}: {key} is still an example")
 
 
 def wait_until_at_rest(unit: str, run, sleep) -> None:
@@ -216,6 +271,10 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         if full != other:
             raise StepFailed(f"{commit} is not the same commit in both checkouts: {full} and {other}; give its id")
         former = [run(["git", "-C", path, "rev-parse", "HEAD"]) for path in checkouts]
+        print("checking the operator's details", flush=True)
+        # As the front desk's account, which must be able to read it.
+        # The bytes as they are: decoded and stripped, a file the front desk refuses could pass.
+        check_operator(run(["sudo", "-u", "aiportal-web", "cat", str(places.operator)], raw=True), places.operator)
     except (StepFailed, OSError) as error:  # OSError: progress that cannot be printed
         raise StepFailed(f"{error}\nnothing was stopped") from error
     except KeyboardInterrupt:
@@ -282,12 +341,11 @@ def release(commit: str, places: Places, run, sleep, fetch) -> None:
         backup = backup or None  # an empty path names nothing
         lines = [f"failed: {doing}", "interrupted" if stopped_by_hand else str(error), timers,
                  f"former commits: newsroom {former[0]}, front desk {former[1]}"]
-        # A second try of a release finds the commit checked out already: the way back would not leave it.
-        stood = [name for name, commit in zip(("newsroom", "front desk"), former) if commit == full]
-        if stood:
-            which = "both checkouts" if len(stood) == 2 else stood[0]
-            lines.append(f"note: {which} stood at the released commit before this run; if an earlier try failed, its "
-                         "report names the former commit")
+        # After a second failure the former commit may be the one that failed first, and the backup one of the
+        # upgraded database, which the last good commit refuses. Said always: the script cannot tell.
+        lines.append("note: if a release before this one failed too and was not taken back, go back by the report of "
+                     "the first that failed: it names the commit that last worked, and its backup is from before the "
+                     "upgrade")
         if backup:
             lines.append(f"backup: {backup}")
         message = "\n".join([*lines, *_way_back(checkouts, former, backup)])
@@ -307,7 +365,8 @@ def main(argv: list[str]) -> int:
     # The front desk's account must be able to read /opt/aiportal, whatever shell this was started from.
     os.umask(0o022)
     places = Places(newsroom=PLACES.newsroom.expanduser(), frontdesk=PLACES.frontdesk.expanduser(),
-                    units=PLACES.units, page=PLACES.page, reports=PLACES.reports.expanduser())
+                    units=PLACES.units, page=PLACES.page, reports=PLACES.reports.expanduser(),
+                    operator=PLACES.operator)
     stop_on_hangup()
     try:
         release(argv[0], places, run, time.sleep, fetch)

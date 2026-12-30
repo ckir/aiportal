@@ -7,11 +7,12 @@ import os
 import re
 import zlib
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from itsdangerous import URLSafeSerializer
 
+from aiportal.counting import Consent
 from aiportal.db import to_db
 from aiportal.frontdesk.identity import (
     FormToken,
@@ -264,3 +265,144 @@ def test_the_secret_s_folder_is_made_private_and_one_that_is_there_keeps_its_mod
         os.umask(previous)
     assert (tmp_path / "made").stat().st_mode & 0o777 == 0o700
     assert there.stat().st_mode & 0o777 == 0o755
+
+
+VOTES = {7: "a" * 32, 9223372036854775807: "0123456789abcdef" * 2}
+CONSENT = Consent("c" * 32, date(2027, 6, 28))
+COUNT_PAYLOAD = {"n": "c" * 32, "e": "2027-06-28"}
+
+
+def signed(payload, salt):
+    return URLSafeSerializer("secret-one", salt=salt).dumps(payload)
+
+
+def test_the_vote_cookie_round_trip_and_its_payload():
+    signer = Signer("secret-one")
+    cookie = signer.vote_cookie(VOTES)
+    assert signer.read_votes(cookie) == VOTES
+    assert URLSafeSerializer("secret-one", salt="vote").loads(cookie) == {str(key): VOTES[key] for key in VOTES}
+    sixteen = {matchup: "a" * 32 for matchup in range(1, 17)}
+    assert signer.read_votes(signer.vote_cookie(sixteen)) == sixteen
+    assert signer.read_votes(signer.vote_cookie({})) == {}
+
+
+def test_the_count_cookie_round_trip_and_its_payload():
+    signer = Signer("secret-one")
+    cookie = signer.count_cookie(CONSENT)
+    assert signer.read_count(cookie, NOW) == CONSENT
+    assert URLSafeSerializer("secret-one", salt="count").loads(cookie) == COUNT_PAYLOAD
+
+
+def test_the_count_cookie_at_its_last_moment_and_at_its_end():
+    signer = Signer("secret-one")
+    cookie = signer.count_cookie(CONSENT)
+    last = datetime(2027, 6, 27, 23, 59, 59, 999999, tzinfo=UTC)
+    assert signer.read_count(cookie, last) == CONSENT
+    assert signer.read_count(cookie, last + timedelta(microseconds=1)) is None
+    assert signer.read_count(cookie, last + timedelta(days=30)) is None
+    athens = datetime(2027, 6, 28, 1, 0, tzinfo=timezone(timedelta(hours=3)))  # still the 27th in UTC
+    assert signer.read_count(cookie, athens) == CONSENT
+
+
+@pytest.mark.parametrize("cookie", [None, "", "garbage", "\udc80", "κείμενο", "x" * 100_000, "." * 100_000])
+def test_what_no_server_signed_is_no_cookie_of_either_kind(cookie):
+    signer = Signer("secret-one")
+    assert signer.read_votes(cookie) == {}
+    assert signer.read_count(cookie, NOW) is None
+
+
+def test_no_cookie_passes_as_another_kind():
+    signer = Signer("secret-one")
+    votes, count = signer.vote_cookie(VOTES), signer.count_cookie(CONSENT)
+    old, token = signer.reader_cookie("a" * 32), signer.form_token(TOKEN, NOW)
+    for other in (count, old, token, flip(votes), votes[:-1], votes[: len(votes) // 2],
+                  Signer("secret-two").vote_cookie(VOTES)):
+        assert signer.read_votes(other) == {}
+    for other in (votes, old, token, flip(count), count[:-1], count[: len(count) // 2],
+                  Signer("secret-two").count_cookie(CONSENT)):
+        assert signer.read_count(other, NOW) is None
+    for other in (votes, count):
+        assert signer.read_reader(other) is None
+        assert signer.read_form_token(other, NOW, timedelta(hours=12), ENTRIES) is None
+    # The right shape under another kind's salt: only the salt tells them apart.
+    for salt in ("reader", "form", "count"):
+        assert signer.read_votes(signed({"7": "a" * 32}, salt)) == {}
+    for salt in ("reader", "form", "vote"):
+        assert signer.read_count(signed(COUNT_PAYLOAD, salt), NOW) is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        7,
+        "text",
+        [],
+        [["7", "a" * 32]],
+        {"": "a" * 32},
+        {"0": "a" * 32},
+        {"07": "a" * 32},
+        {"-7": "a" * 32},
+        {"+7": "a" * 32},
+        {" 7": "a" * 32},
+        {"7\n": "a" * 32},
+        {"seven": "a" * 32},
+        {"\u0667": "a" * 32},  # a digit, but not one of 0-9
+        {"1\u0667": "a" * 32},
+        {"1" * 20: "a" * 32},
+        {"7": "a" * 31},
+        {"7": "a" * 33},
+        {"7": "A" * 32},
+        {"7": "a" * 32 + "\n"},
+        {"7": 7},
+        {"7": None},
+        {"7": ["a" * 32]},
+        {"7": "a" * 32, "8": "b"},  # one bad entry voids the cookie
+        {str(matchup): "a" * 32 for matchup in range(1, 18)},
+    ],
+)
+def test_a_signed_payload_of_another_shape_is_no_vote_cookie(payload):
+    assert Signer("secret-one").read_votes(signed(payload, "vote")) == {}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        7,
+        "text",
+        [],
+        ["n", "e"],
+        {"n": "c" * 32},
+        {"e": "2027-06-28"},
+        {**COUNT_PAYLOAD, "x": 1},
+        {**COUNT_PAYLOAD, "n": "c" * 31},
+        {**COUNT_PAYLOAD, "n": "C" * 32},
+        {**COUNT_PAYLOAD, "n": "c" * 32 + "\n"},
+        {**COUNT_PAYLOAD, "n": 7},
+        {**COUNT_PAYLOAD, "n": None},
+        {**COUNT_PAYLOAD, "e": 20270628},
+        {**COUNT_PAYLOAD, "e": None},
+        {**COUNT_PAYLOAD, "e": "20270628"},
+        {**COUNT_PAYLOAD, "e": "2027-W26-1"},
+        {**COUNT_PAYLOAD, "e": "2027-6-28"},
+        {**COUNT_PAYLOAD, "e": "2027-02-30"},
+        {**COUNT_PAYLOAD, "e": "2027-06-28\n"},
+        {**COUNT_PAYLOAD, "e": "2027-06-28T00:00:00Z"},
+        {**COUNT_PAYLOAD, "e": "\u0662027-06-28"},
+    ],
+)
+def test_a_signed_payload_of_another_shape_is_no_count_cookie(payload):
+    assert Signer("secret-one").read_count(signed(payload, "count"), NOW) is None
+
+
+def test_the_stop_value_and_its_refusals():
+    signer = Signer("secret-one")
+    number = "c" * 32
+    value = signer.stop_value(number)
+    assert value == hmac.new(b"secret-one", f"stop:{number}".encode(), "sha256").hexdigest()
+    assert signer.is_stop_value(value, number) is True
+    wrong = [None, "", value[:-1], value + "0", value.upper(), flip(value), signer.stop_value("d" * 32),
+             Signer("secret-two").stop_value(number), "κ" * 64, "\udc80", "x" * 100_000]
+    for other in wrong:
+        assert signer.is_stop_value(other, number) is False

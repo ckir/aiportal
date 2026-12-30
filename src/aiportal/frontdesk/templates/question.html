@@ -5,7 +5,7 @@
   <h1>{{ newest.question }}</h1>
   <p class="greek" lang="el">{{ newest.question_el }}</p>
   {% for answer, reworded in answers %}
-    {% set date = answer.line.published_at.date().isoformat() %}
+    {% set date = answer.line.published_at | day %}
     <article class="piece">
       <h2><a href="{{ url_for('interview', interview_id=answer.line.id) }}">{{ answer.line.display_name }}</a></h2>
       <p class="meta">{{ answer.line.group_title }} · <time datetime="{{ date }}">{{ date }}</time></p>
