@@ -11,7 +11,7 @@ from frontdesk_data import add_matchup
 from test_db import stored_text_not_utf_8, version_4_file
 
 from aiportal import backup
-from aiportal.db import DatabaseError, open_db, open_db_readonly
+from aiportal.db import SCHEMA_VERSION, DatabaseError, open_db, open_db_readonly
 from aiportal.frontdesk.store import record_reaction
 
 NOW = datetime(2026, 12, 25, 18, 30, tzinfo=UTC)
@@ -177,8 +177,9 @@ def test_a_copy_of_another_version_is_refused(source, folder):
     path = backup.run(source, folder, NOW)
 
     with closing(open_db_readonly(path)) as copy:
-        assert backup._problem(copy, 6, path) is None
-        assert backup._problem(copy, 7, path) == "it has schema version 6, the database has 7"
+        assert backup._problem(copy, SCHEMA_VERSION, path) is None
+        assert backup._problem(copy, SCHEMA_VERSION + 1, path) == (
+            f"it has schema version {SCHEMA_VERSION}, the database has {SCHEMA_VERSION + 1}")
 
 
 def test_the_copy_has_no_final_name_until_it_is_checked(source, folder, monkeypatch):

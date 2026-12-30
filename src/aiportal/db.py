@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _LOCK_WAIT_S = 5.0
 _LOCK_PAUSE_S = 0.05
@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS matchup (
     published_at TEXT,
     voting_closes_at TEXT,
     range_salt TEXT,
-    range_v4_bits INTEGER
+    range_v4_bits INTEGER,
+    prompt_text_el TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS matchup_edition_kind ON matchup (edition_id, kind);
 
@@ -121,6 +122,7 @@ CREATE TABLE IF NOT EXISTS reaction (
     counted INTEGER NOT NULL CHECK (counted IN (0, 1)),
     entry_order TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'el')),
     CHECK ((kind = 'vote') = (entry_id IS NOT NULL)),
     CHECK ((reader_id IS NULL) = (range_digest IS NULL)),
     FOREIGN KEY (matchup_id, entry_id) REFERENCES entry (matchup_id, id)
@@ -239,6 +241,87 @@ CREATE TABLE IF NOT EXISTS counted_day (
     day TEXT NOT NULL,                    -- UTC
     PRIMARY KEY (number, day)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS translation (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
+    piece_id INTEGER NOT NULL,            -- matchup, interview, or the first portrait with these words
+    translator TEXT NOT NULL,             -- the display name
+    state TEXT NOT NULL CHECK (state IN ('making', 'public', 'replaced', 'withdrawn')),
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command')),
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    changed_at TEXT NOT NULL,             -- when the state last changed
+    CHECK ((state = 'making') = (finished_at IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS translation_one_public ON translation (kind, piece_id) WHERE state = 'public';
+CREATE UNIQUE INDEX IF NOT EXISTS translation_one_making ON translation (kind, piece_id) WHERE state = 'making';
+CREATE TABLE IF NOT EXISTS translation_part (
+    id INTEGER PRIMARY KEY,
+    translation_id INTEGER NOT NULL REFERENCES translation ON DELETE CASCADE,
+    text_id INTEGER NOT NULL,             -- entry, interview_answer, or the piece's portrait
+    part INTEGER NOT NULL,                -- from 1
+    parts INTEGER NOT NULL,
+    pairs TEXT NOT NULL,                  -- JSON: [[paragraph, original sentence, Greek line], ...]
+    routed_via TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK (part BETWEEN 1 AND parts)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS translation_part_once ON translation_part (translation_id, text_id, part);
+CREATE TABLE IF NOT EXISTS translation_failure (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
+    piece_id INTEGER NOT NULL,
+    translator TEXT NOT NULL,
+    at TEXT NOT NULL,
+    reason TEXT NOT NULL,                 -- this program's own words
+    refusal INTEGER NOT NULL CHECK (refusal IN (0, 1)),   -- too many calls: not counted as a failure
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command'))
+);
+CREATE TABLE IF NOT EXISTS translator_rest (
+    translator TEXT PRIMARY KEY,
+    until TEXT NOT NULL                   -- the time it named itself: not asked before
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS painting (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
+    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    editor_id TEXT NOT NULL,
+    portrait_id INTEGER NOT NULL REFERENCES portrait,
+    entry_id INTEGER REFERENCES entry,
+    way INTEGER NOT NULL,                 -- the engine's version
+    made_from TEXT NOT NULL,              -- digest of all it was made from
+    small BLOB,                           -- 240 pixels
+    middle BLOB,                          -- 640
+    large BLOB NOT NULL,                  -- 1120, an answer painting 720
+    near BLOB,
+    near_place INTEGER CHECK (near_place BETWEEN 0 AND 8),
+    strokes TEXT NOT NULL,                -- JSON
+    painted_at TEXT NOT NULL,
+    CHECK ((kind = 'answer') = (entry_id IS NOT NULL)),
+    CHECK ((kind = 'face') = (small IS NOT NULL)),
+    CHECK ((small IS NULL) = (middle IS NULL)),
+    CHECK ((small IS NULL) = (near IS NULL)),
+    CHECK ((small IS NULL) = (near_place IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS painting_one_face ON painting (editor_id, language) WHERE kind = 'face';
+CREATE UNIQUE INDEX IF NOT EXISTS painting_one_answer ON painting (entry_id, language) WHERE kind = 'answer';
+CREATE TABLE IF NOT EXISTS painting_source (
+    painting_id INTEGER NOT NULL REFERENCES painting ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('entry', 'interview', 'translation')),
+    source_id INTEGER NOT NULL,
+    PRIMARY KEY (painting_id, kind, source_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS painting_failure (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
+    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    editor_id TEXT NOT NULL,
+    entry_id INTEGER,
+    day TEXT NOT NULL,                    -- local
+    at TEXT NOT NULL,
+    reason TEXT NOT NULL
+);
 
 PRAGMA user_version = {SCHEMA_VERSION};
 COMMIT;
@@ -416,6 +499,92 @@ FROM reaction_old AS old LEFT JOIN matchup ON matchup.id = old.matchup_id ORDER 
 ) WITHOUT ROWID""",
 )
 
+# The additions for a version 6 file, one statement each, as above.
+_UPGRADE_FROM_6 = (
+    "ALTER TABLE matchup ADD COLUMN prompt_text_el TEXT",
+    "ALTER TABLE reaction ADD COLUMN language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'el'))",
+    """CREATE TABLE translation (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
+    piece_id INTEGER NOT NULL,            -- matchup, interview, or the first portrait with these words
+    translator TEXT NOT NULL,             -- the display name
+    state TEXT NOT NULL CHECK (state IN ('making', 'public', 'replaced', 'withdrawn')),
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command')),
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    changed_at TEXT NOT NULL,             -- when the state last changed
+    CHECK ((state = 'making') = (finished_at IS NULL))
+)""",
+    "CREATE UNIQUE INDEX translation_one_public ON translation (kind, piece_id) WHERE state = 'public'",
+    "CREATE UNIQUE INDEX translation_one_making ON translation (kind, piece_id) WHERE state = 'making'",
+    """CREATE TABLE translation_part (
+    id INTEGER PRIMARY KEY,
+    translation_id INTEGER NOT NULL REFERENCES translation ON DELETE CASCADE,
+    text_id INTEGER NOT NULL,             -- entry, interview_answer, or the piece's portrait
+    part INTEGER NOT NULL,                -- from 1
+    parts INTEGER NOT NULL,
+    pairs TEXT NOT NULL,                  -- JSON: [[paragraph, original sentence, Greek line], ...]
+    routed_via TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    CHECK (part BETWEEN 1 AND parts)
+)""",
+    "CREATE UNIQUE INDEX translation_part_once ON translation_part (translation_id, text_id, part)",
+    """CREATE TABLE translation_failure (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('duel', 'interview', 'portrait')),
+    piece_id INTEGER NOT NULL,
+    translator TEXT NOT NULL,
+    at TEXT NOT NULL,
+    reason TEXT NOT NULL,                 -- this program's own words
+    refusal INTEGER NOT NULL CHECK (refusal IN (0, 1)),   -- too many calls: not counted as a failure
+    made_by TEXT NOT NULL CHECK (made_by IN ('timer', 'command'))
+)""",
+    """CREATE TABLE translator_rest (
+    translator TEXT PRIMARY KEY,
+    until TEXT NOT NULL                   -- the time it named itself: not asked before
+) WITHOUT ROWID""",
+    """CREATE TABLE painting (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
+    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    editor_id TEXT NOT NULL,
+    portrait_id INTEGER NOT NULL REFERENCES portrait,
+    entry_id INTEGER REFERENCES entry,
+    way INTEGER NOT NULL,                 -- the engine's version
+    made_from TEXT NOT NULL,              -- digest of all it was made from
+    small BLOB,                           -- 240 pixels
+    middle BLOB,                          -- 640
+    large BLOB NOT NULL,                  -- 1120, an answer painting 720
+    near BLOB,
+    near_place INTEGER CHECK (near_place BETWEEN 0 AND 8),
+    strokes TEXT NOT NULL,                -- JSON
+    painted_at TEXT NOT NULL,
+    CHECK ((kind = 'answer') = (entry_id IS NOT NULL)),
+    CHECK ((kind = 'face') = (small IS NOT NULL)),
+    CHECK ((small IS NULL) = (middle IS NULL)),
+    CHECK ((small IS NULL) = (near IS NULL)),
+    CHECK ((small IS NULL) = (near_place IS NULL))
+)""",
+    "CREATE UNIQUE INDEX painting_one_face ON painting (editor_id, language) WHERE kind = 'face'",
+    "CREATE UNIQUE INDEX painting_one_answer ON painting (entry_id, language) WHERE kind = 'answer'",
+    """CREATE TABLE painting_source (
+    painting_id INTEGER NOT NULL REFERENCES painting ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('entry', 'interview', 'translation')),
+    source_id INTEGER NOT NULL,
+    PRIMARY KEY (painting_id, kind, source_id)
+) WITHOUT ROWID""",
+    """CREATE TABLE painting_failure (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('face', 'answer')),
+    language TEXT NOT NULL CHECK (language IN ('en', 'el')),
+    editor_id TEXT NOT NULL,
+    entry_id INTEGER,
+    day TEXT NOT NULL,                    -- local
+    at TEXT NOT NULL,
+    reason TEXT NOT NULL
+)""",
+)
+
 # Each step with the version it makes, oldest first.
 _UPGRADES = (
     (2, _UPGRADE_FROM_1),
@@ -423,6 +592,7 @@ _UPGRADES = (
     (4, _UPGRADE_FROM_3),
     (5, _UPGRADE_FROM_4),
     (6, _UPGRADE_FROM_5),
+    (7, _UPGRADE_FROM_6),
 )
 
 

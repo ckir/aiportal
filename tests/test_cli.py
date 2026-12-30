@@ -30,7 +30,7 @@ from test_portraits import PICTURE
 from werkzeug.serving import make_server
 
 from aiportal import cli, pictures
-from aiportal.db import open_db, to_db
+from aiportal.db import SCHEMA_VERSION, open_db, to_db
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import load_frontdesk_config
 from aiportal.frontdesk.server import SilentRequestHandler
@@ -621,13 +621,13 @@ def test_newsroom_run_refuses_a_database_of_another_version(newsroom_cli, tmp_pa
     path = tmp_path / "data" / "aiportal.db"
     path.parent.mkdir()
     with closing(sqlite3.connect(path)) as db:
-        db.execute("PRAGMA user_version = 7")
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
 
     assert cli.main(["newsroom-run"]) == 1
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err == f"database {path} has schema version 7; this program knows 6\n"
+    assert captured.err == f"database {path} has schema version {SCHEMA_VERSION + 1}; this program knows {SCHEMA_VERSION}\n"
     assert newsroom_cli.requests == []
 
 
@@ -646,7 +646,7 @@ def test_only_db_upgrade_upgrades_an_older_database(newsroom_cli, roster, tmp_pa
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (
-        f"database {path} has schema version 4; this program needs 6. On the public server only"
+        f"database {path} has schema version 4; this program needs {SCHEMA_VERSION}. On the public server only"
         " ops/public/release.py upgrades it; elsewhere run aiportal db-upgrade\n"
     )
     assert newsroom_cli.requests == []
@@ -798,10 +798,10 @@ def test_db_upgrade_moves_a_version_1_file(monkeypatch, tmp_path, capsys):
     assert cli.main(["db-upgrade"]) == 0
 
     captured = capsys.readouterr()
-    assert captured.out == f"database {path} is at schema version 6\n"
+    assert captured.out == f"database {path} is at schema version {SCHEMA_VERSION}\n"
     assert captured.err == ""
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_db_upgrade_refuses_while_a_newsroom_run_holds_the_lock(monkeypatch, tmp_path, capsys):
