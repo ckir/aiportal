@@ -61,6 +61,10 @@ In a file on the server, outside the repository, which is public; an example fil
 The owner installs the file before the release, at a fixed place beside the front desk's settings. No settings file gets a new line: the former program refuses lines it does not know,
 and could then not be started again. The release checks, before it stops anything, that it is complete and that the front desk's account can read it. **Open:** the owner's spelling, postal address and e-mail address.
 
+## Also in this release: the publication dates
+
+The pages show the day of publication in UTC. Duel 1 came out on 25 December 2026 at 01:12 in Athens and is dated 24 December. Every page shows the day in the site's own time zone, the one the newsroom works by. What is stored does not change, and the feed, whose times state their zone, stays as it is. The owner approved this on 2026-12-30.
+
 ## Acceptance
 
 | Line | Checked by |
@@ -73,6 +77,7 @@ and could then not be started again. The release checks, before it stops anythin
 | After closing, no number, scrambled address or salt is left in the database; votes and results are the same | tests, and once live |
 | No stored row ties a counting number to a duel, a choice or a time of day | tests |
 | "Stop counting me" leaves no row and no counting cookie; the names of today's duel stay visible | tests, and Claude in Chrome |
+| A duel and an interview published at 23:12 UTC on the 24th are dated the 25th on every page that dates them | tests, and duel 1 once live |
 | The repository holds no operator's details | a search before the push |
 | The pages say what the site does | the owner reads them |
 
