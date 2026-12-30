@@ -96,7 +96,7 @@ def test_a_vote_reveals_authors_to_that_reader_only(app, db):
     assert response.status_code == 303 and response.headers["Location"] == f"/matchup/{m}"
     cookie = response.headers["Set-Cookie"]
     assert cookie.startswith(f"{COOKIE}=") and "HttpOnly" in cookie and "SameSite=Lax" in cookie
-    assert "Path=/" in cookie and "Max-Age=31536000" in cookie and "Secure" not in cookie
+    assert "Path=/" in cookie and "Max-Age=82800" in cookie and "Secure" not in cookie
 
     text = text_of(reader.get(f"/matchup/{m}"))
     assert "Your vote was counted." in text and text.count("Your choice") == 1
@@ -361,7 +361,7 @@ def test_the_largest_id_the_database_holds_is_looked_up(app, db):
 def test_a_tampered_cookie_is_treated_as_no_cookie(app, db):
     m = add_matchup(db)
     reader = browser()
-    forged = flip(Signer(SECRET).reader_cookie("a" * 32))
+    forged = flip(Signer(SECRET).vote_cookie({m: "a" * 32}))
     reader.set_cookie(COOKIE, forged)
     response = view_and_react(reader, m)
     assert response.status_code == 303
@@ -375,9 +375,9 @@ def test_a_cookie_with_junk_appended_is_the_same_reader(app, db):
     m = add_matchup(db)
     reader = browser()
     token, _ = form(reader.get(f"/matchup/{m}"))
-    cookie = Signer(SECRET).reader_cookie("a" * 32)
+    cookie = Signer(SECRET).vote_cookie({m: "a" * 32})
     for sent in (cookie, cookie + "=="):
-        assert Signer(SECRET).read_reader(sent) == "a" * 32
+        assert Signer(SECRET).read_votes(sent) == {m: "a" * 32}
         reader.set_cookie(COOKIE, sent)
         assert react(reader, m, token, "1").status_code == 303
     [row] = reactions(db)

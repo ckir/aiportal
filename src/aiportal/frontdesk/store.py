@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
@@ -11,17 +12,18 @@ from aiportal.db import from_db, to_db, transaction
 
 Outcome = Literal["counted", "not_counted", "already", "closed", "unknown"]
 
+# Without its salt a duel has been erased, and with it who voted: `:now` may have been read just before that.
+_OPEN = "matchup.state = 'published' AND :now < matchup.voting_closes_at AND matchup.range_salt IS NOT NULL"
+
 # One statement, so that the closing time and the one-per-reader and one-per-range rules are
-# decided under the write lock. Without its salt a duel has been erased, and with it who voted: `:now` may have
-# been read just before that.
-_SAVE_REACTION = """
+# decided under the write lock.
+_SAVE_REACTION = f"""
 INSERT INTO reaction (matchup_id, reader_id, kind, entry_id, range_digest, counted, entry_order, created_at)
 SELECT matchup.id, :reader, :kind, :entry, :digest,
        NOT EXISTS (SELECT 1 FROM reaction WHERE matchup_id = matchup.id AND range_digest = :digest AND counted = 1),
        :order, :now
 FROM matchup
-WHERE matchup.id = :matchup AND matchup.state = 'published' AND :now < matchup.voting_closes_at
-  AND matchup.range_salt IS NOT NULL
+WHERE matchup.id = :matchup AND {_OPEN}
   AND NOT EXISTS (SELECT 1 FROM reaction WHERE matchup_id = matchup.id AND reader_id = :reader)
 """
 
@@ -116,6 +118,23 @@ def load_matchup(db: sqlite3.Connection, matchup_id: int, reader_id: str | None,
     if reader_id is None or view.closed(now):
         return view
     return replace(view, reaction=_reaction_of(db, matchup_id, reader_id))
+
+
+def open_until(db: sqlite3.Connection, matchup_ids: Collection[int], now: datetime) -> dict[int, datetime]:
+    """The closing times of those of the matchups in which voting is open."""
+    # The ids are compared here, not in the SQL: a cookie can hold one too large for SQLite.
+    rows = db.execute(f"SELECT id, voting_closes_at FROM matchup WHERE {_OPEN}", {"now": to_db(now)})
+    return {row["id"]: from_db(row["voting_closes_at"]) for row in rows if row["id"] in matchup_ids}
+
+
+def reactions_in_open(db: sqlite3.Connection, reader_id: str, now: datetime) -> list[int]:
+    """The matchups still open in which this number voted or skipped."""
+    rows = db.execute(
+        f"SELECT matchup.id FROM matchup WHERE {_OPEN} AND EXISTS"
+        " (SELECT 1 FROM reaction WHERE matchup_id = matchup.id AND reader_id = :reader) ORDER BY matchup.id",
+        {"now": to_db(now), "reader": reader_id},
+    )
+    return [row["id"] for row in rows]
 
 
 def list_matchups(db: sqlite3.Connection) -> list[MatchupView]:

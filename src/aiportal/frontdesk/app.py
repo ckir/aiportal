@@ -49,13 +49,16 @@ from aiportal.frontdesk.store import (
     closed_entries_of,
     list_matchups,
     load_matchup,
+    open_until,
+    reactions_in_open,
     record_reaction,
 )
 from aiportal.page_totals import KINDS
 from aiportal.roster import Roster
 
-_COOKIE = "aiportal_reader"
-_COOKIE_SECONDS = 365 * 24 * 60 * 60
+_VOTE_COOKIE = "aiportal_vote"
+_OLD_COOKIE = "aiportal_reader"  # one number for a year, of the former releases: only read and removed
+_MOST_DUELS = 16  # in one voting cookie: `Signer.read_votes` refuses a fuller one
 _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
 _WINDOW = timedelta(seconds=60)
 _RECENT_RESULTS = 10
@@ -297,6 +300,37 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             g.db = open_db_frontdesk(db_file)
         return g.db
 
+    def cookie_votes() -> dict[int, str]:
+        return signer.read_votes(request.cookies.get(_VOTE_COOKIE))
+
+    def old_number() -> str | None:
+        return signer.read_reader(request.cookies.get(_OLD_COOKIE))
+
+    def old_votes(now: datetime) -> dict[int, str]:
+        """The old cookie's number, for each open duel in which it reacted."""
+        number = old_number()
+        return {} if number is None else dict.fromkeys(reactions_in_open(database(), number, now), number)
+
+    def set_cookie(response, name: str, value: str, max_age: int) -> None:
+        response.set_cookie(name, value, max_age=max_age, path="/", secure=config.cookie_secure, httponly=True,
+                            samesite="Lax")
+
+    def remove_cookie(response, name: str) -> None:
+        """Nothing for a browser that did not send it."""
+        if name in request.cookies:
+            response.delete_cookie(name, path="/", secure=config.cookie_secure, httponly=True, samesite="Lax")
+
+    def keep_votes(response, numbers: dict[int, str], now: datetime) -> None:
+        """Puts the numbers of the duels still open into the voting cookie, which ends with the last of them."""
+        ends = open_until(database(), numbers, now)
+        if not ends:
+            remove_cookie(response, _VOTE_COOKIE)
+            return
+        kept = sorted(ends, key=lambda matchup_id: (ends[matchup_id], matchup_id))[-_MOST_DUELS:]
+        # Rounded up, so at least 1 for an open duel: 0 would remove the cookie.
+        seconds = -((now - ends[kept[-1]]) // timedelta(seconds=1))
+        set_cookie(response, _VOTE_COOKIE, signer.vote_cookie({key: numbers[key] for key in kept}), seconds)
+
     def _address() -> str:
         """The reader's address, or "" when there is no usable one."""
         if not config.client_address_header:
@@ -339,6 +373,25 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
                     count_page(kind)
                 except Exception as error:  # noqa: BLE001 - the page is made: counting must not lose it
                     logging.getLogger("aiportal.frontdesk").warning("could not count a page: %s", type(error).__name__)
+        return response
+
+    @app.after_request
+    def change_old_cookie(response):
+        # HTML only: a browser asks for pictures and the feed by itself.
+        if (_OLD_COOKIE not in request.cookies or request.method != "GET" or response.status_code != 200
+                or response.mimetype != "text/html"):
+            return response
+        try:
+            now = clock()
+            votes = cookie_votes()
+            moved = old_votes(now)
+            if moved.keys() - votes.keys():
+                keep_votes(response, moved | votes, now)
+        except (DatabaseError, sqlite3.Error, OSError) as error:  # no error handler covers this function
+            # The page is made. The old cookie stays, for the next page to try again.
+            logging.getLogger("aiportal.frontdesk").warning("could not change a cookie: %s", type(error).__name__)
+            return response
+        remove_cookie(response, _OLD_COOKIE)
         return response
 
     def posted_matchup() -> int | None:
@@ -482,8 +535,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if matchup_id > _LARGEST_ID:
             abort(404)
         now = clock()
-        reader = signer.read_reader(request.cookies.get(_COOKIE))
-        view = load_matchup(database(), matchup_id, reader, now)
+        number = cookie_votes().get(matchup_id)
+        view = load_matchup(database(), matchup_id, number or old_number(), now)
         if view is None:
             abort(404)
         entries = _in_order(view, now, shuffle)
@@ -493,7 +546,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             digest = range_digest(_address(), view.range_salt, view.range_v4_bits)
             if digest is not None:
                 order = tuple(entry.id for entry in entries)
-                token = signer.form_token(FormToken(view.id, order, digest, reader or new_reader_id()), now)
+                # Never the old cookie's number: a new vote gets one of its own.
+                token = signer.form_token(FormToken(view.id, order, digest, number or new_reader_id()), now)
         page = render_template(
             "matchup.html",
             view=view,
@@ -541,7 +595,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         choice = request.form.get("choice")
         if choice not in choices:
             return refuse(400, _OUT_OF_DATE)
-        reader = signer.read_reader(request.cookies.get(_COOKIE)) or token.reader
+        votes = cookie_votes()
+        reader = votes.get(view.id) or old_number() or token.reader
+        # The answer is made before the vote is saved: were its cookies to fail after that, the reader would be told
+        # that nothing was saved, and could vote again under another number.
+        response = redirect(url_for("matchup", matchup_id=view.id), 303)
+        keep_votes(response, old_votes(now) | votes | {view.id: reader}, now)
+        remove_cookie(response, _OLD_COOKIE)
         outcome = record_reaction(
             database(),
             matchup_id=view.id,
@@ -556,16 +616,6 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             return refuse(409, _CLOSED)
         if outcome == "unknown":
             return refuse(404, _NOT_FOUND)
-        response = redirect(url_for("matchup", matchup_id=view.id), 303)
-        response.set_cookie(
-            _COOKIE,
-            signer.reader_cookie(reader),
-            max_age=_COOKIE_SECONDS,
-            path="/",
-            secure=config.cookie_secure,
-            httponly=True,
-            samesite="Lax",
-        )
         return response
 
     return app

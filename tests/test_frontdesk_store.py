@@ -14,6 +14,8 @@ from aiportal.frontdesk.store import (
     closed_entries_of,
     list_matchups,
     load_matchup,
+    open_until,
+    reactions_in_open,
     record_reaction,
 )
 
@@ -141,6 +143,41 @@ def test_an_erased_matchup_is_closed_whatever_the_clock_said(db):
     erase(db, closes)
     view = load_matchup(db, m, "r1", closes - timedelta(microseconds=1))
     assert view.range_salt is None and view.closed(closes - timedelta(microseconds=1))
+
+
+def test_open_until_gives_the_closing_times_of_open_duels_only(db):
+    first = add_matchup(db)
+    second = add_matchup(db, published_at=T0 + timedelta(hours=2))  # its closing time counts, not its publication
+    unpublished, returned = add_matchup(db, state="open"), add_matchup(db, state="returned")
+    db.execute("UPDATE matchup SET voting_closes_at = ?, range_salt = 's' WHERE id IN (?, ?)",
+               (to_db(T0 + timedelta(hours=24)), unpublished, returned))
+    asked = [first, second, unpublished, returned, 99, 2**63, 10**19 - 1]
+    ends = {first: T0 + timedelta(hours=24), second: T0 + timedelta(hours=26)}
+    assert open_until(db, asked, OPEN) == ends
+    assert open_until(db, [first], OPEN) == {first: ends[first]}
+    assert open_until(db, [], OPEN) == {}
+    assert open_until(db, asked, ends[first] - timedelta(microseconds=1)) == ends
+    assert open_until(db, asked, ends[first]) == {second: ends[second]}
+
+
+def test_the_open_duels_in_which_a_number_reacted(db):
+    first, second, third = (add_matchup(db, published_at=T0 + timedelta(hours=h)) for h in range(3))
+    now = T0 + timedelta(hours=3)
+    vote(db, first, "r1", entry_ids(db, first)["alpha-1"], "range-a", now=now)
+    vote(db, second, "r1", None, "range-a", now=now, kind="skip")
+    vote(db, third, "r2", None, "range-a", now=now, kind="skip")
+    assert reactions_in_open(db, "r1", now) == [first, second]
+    assert reactions_in_open(db, "r2", now) == [third]
+    assert reactions_in_open(db, "r9", now) == []
+    assert reactions_in_open(db, "r1", T0 + timedelta(hours=24)) == [second]
+
+
+def test_an_erased_duel_is_not_open_whatever_the_clock_said(db):
+    m = add_matchup(db); closes = T0 + timedelta(hours=24)
+    vote(db, m, "r1", None, "range-a", kind="skip")
+    db.execute("UPDATE matchup SET range_salt = NULL WHERE id = ?", (m,))
+    just_before = closes - timedelta(microseconds=1)
+    assert open_until(db, [m], just_before) == {} and reactions_in_open(db, "r1", just_before) == []
 
 
 def test_a_database_error_that_is_no_integrity_error_reaches_the_caller(db):

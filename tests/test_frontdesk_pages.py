@@ -309,10 +309,10 @@ def test_model_text_is_escaped(app, db, clock):
 
 
 def test_no_get_sets_a_cookie(app, db, clock):
-    # every GET route above, with and without a reader cookie: "Set-Cookie" not in headers
+    # every GET route above, with and without a voting cookie: "Set-Cookie" not in headers
     m = add_matchup(db)
     returning = browser()
-    returning.set_cookie(COOKIE, Signer(SECRET).reader_cookie("a" * 32))
+    returning.set_cookie(COOKIE, Signer(SECRET).vote_cookie({m: "a" * 32}))
     for client in (browser(), returning):
         for path in (*PAGES, "/feed.xml", f"/matchup/{m}", "/nothing-here"):
             assert "Set-Cookie" not in client.get(path).headers

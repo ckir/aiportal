@@ -148,8 +148,8 @@ def build():
 def test_nothing_an_ordinary_request_carries_reaches_the_log(tmp_path):
     make_database(tmp_path)
     (tmp_path / "failing.py").write_text(FAILING, encoding="utf-8")
-    headers = {"Cookie": f"aiportal_reader={MARK}", "User-Agent": MARK, "Referer": f"https://{MARK}/",
-               HEADER: "203.0.113.7"}
+    headers = {"Cookie": f"aiportal_vote={MARK}; aiportal_reader={MARK}", "User-Agent": MARK,
+               "Referer": f"https://{MARK}/", HEADER: "203.0.113.7"}
     query = {"q": MARK}
     form = {"token": MARK, "choice": "1"}
     with serve(tmp_path, app="failing:build()") as server:
