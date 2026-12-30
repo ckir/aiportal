@@ -298,7 +298,7 @@ Commands: `faces-repaint [MODEL]` under the newsroom's lock, exit 1 when any fai
 
 ### Task 9: The firing, its time limits, the documents
 
-**Files:** Modify `src/aiportal/newsroom.py` (`run_once`), `src/aiportal/cli.py` (`_newsroom_run`), `ops/dev/aiportal-newsroom.service`, `ops/public/release.py`, `ops/public/undo.py` (only where it speaks of 75 minutes), `ops/public/README.md`, `README.md`, `NOTICE` (the font); Test `tests/test_newsroom.py`, `tests/test_cli.py`, `tests/test_ops_public.py`, `tests/test_release.py`, `tests/test_undo.py`.
+**Files:** Modify `src/aiportal/newsroom.py` (`run_once`), `src/aiportal/cli.py` (`_newsroom_run`), `ops/dev/aiportal-newsroom.service`, `ops/public/release.py`, `ops/public/README.md`, `README.md`, `NOTICE` (the font); Test `tests/test_newsroom.py`, `tests/test_cli.py`, `tests/test_ops_public.py`, `tests/test_release.py`, `tests/test_undo.py`.
 
 - After `work_portrait`: `quiet` is "no attempt row in this firing"; `translation = work_translations(newsroom, quiet=quiet)`; then `painting = work_paintings(newsroom)`. The result gains `"translation"` and `"painting"`. With `portal=None` both are None.
 - Each of the two stands in its own guard: an exception of it is written as the note `translation_error` or `painting_error` (the exception's class name only) and logged with its traceback; the firing goes on and ends with `last_run`. A `sqlite3.DatabaseError` is not caught.
@@ -313,9 +313,13 @@ Commands: `faces-repaint [MODEL]` under the newsroom's lock, exit 1 when any fai
 
 - [ ] Copy a daily backup into the scratchpad; settings file there; `db-upgrade`; compare votes, entries and dates before and after; time the upgrade.
 - [ ] `wording-update`; six firings with the real gateway and real translators at night's pace, with settings of the copy's own that switch the day's edition, interview and portrait off (`not_before` 23:59, both other switches false; checked by "no attempt but `translation`" after the first), so that the copy spends no writer's or painter's allowance; `translations`, `newsroom-status`, `faces-export`; look at every picture; read the Greek.
-- [ ] Serve the front desk on the copy and compare every page's bytes with those of `cb22024` on the same data: equal but for the Greek group titles and random orders.
+- [ ] Serve the front desk on the copy and compare every page's bytes with those of `cb22024` on the same data: equal but for the Greek group titles. Both sides run with the same fixed seed of the random orders, so that nothing has to be left out of the comparison; where a page cannot be seeded, its answers are compared as a sorted list and the page is named in the report.
 - [ ] Measure peak memory and time of the slowest firing; size of the database and of one backup.
-- [ ] Capstone until green, test audit, then the owner's yes to merge, push and release. Release step of its own: `wording-update` after `db-upgrade`; the frozen newsroom checkout's unit file is reloaded (`systemctl --user daemon-reload`).
+- [ ] Capstone until green, test audit, then the owner's yes to merge, push and release. The release is begun while `aiportal-newsroom.service` is inactive (`ops/public/README.md` says so: a firing can now last nearly two hours, and a password asked for once by `sudo` may have run out after the wait). `wording-update` is run by hand right after `release.py` has finished; the script itself upgrades the database and reloads the units.
+
+## Stand-downs
+
+None below the floor. Three rounds with agy on 2026-12-30: 8, 6 and 2 findings, all folded.
 
 ## Acceptance lines of the design that belong here
 
