@@ -6,6 +6,7 @@ No gateway call is made inside a transaction: each call sits between two short o
 import json
 import secrets
 import sqlite3
+import time
 from collections.abc import Callable, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from aiportal.db import from_db, to_db, transaction
 from aiportal.gateway import Attempt, GatewayClient, GatewayUnreachable
 from aiportal.interview_config import InterviewConfig
 from aiportal.newsroom_config import NewsroomConfig, Prompt
+from aiportal.portal_config import PortalConfig
 from aiportal.portrait_config import PortraitConfig
 from aiportal.roster import Editor, Roster, authorship_ok
 
@@ -47,6 +49,8 @@ class Newsroom:
     clock: Callable[[], datetime]  # aware UTC, read afresh at each step
     interview: InterviewConfig | None = None
     portraits: PortraitConfig | None = None
+    portal: PortalConfig | None = None
+    pause: Callable[[float], None] = time.sleep
 
 
 def _clean(text: str) -> str:

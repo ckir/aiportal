@@ -1,7 +1,10 @@
 """The clock, the constants and the plain helpers of the newsroom's tests."""
 
 import json
-from datetime import UTC, datetime
+import re
+from datetime import UTC, datetime, timedelta
+
+import httpx
 
 from aiportal.db import to_db, transaction
 from aiportal.newsroom import ANSWER_INSTRUCTIONS, start_edition
@@ -205,3 +208,45 @@ def add_attempt(newsroom, editor_id, accepted):
         " VALUES (?, ?, 'answer', ?, 'answered', ?)",
         (assignment_id, editor_id, to_db(START), accepted),
     )
+
+
+def numbered_lines(request):
+    """The numbered English sentences of a request to a translator."""
+    content = json.loads(request.content)["messages"][0]["content"]
+    return [(int(number), line) for number, line in re.findall(r"^\[(\d+)\] (.*)$", content, re.MULTILINE)]
+
+
+def greek(line):
+    """A Greek line that passes the checks: as many words as the English one."""
+    return " ".join(["λέξη"] * len(line.split()))
+
+
+def translated(upstream_id, line=greek, *, finish_reason="stop"):
+    """A translator's streamed answer: `line` makes each Greek line out of its English one."""
+
+    def behave(request):
+        text = "\n".join(f"[{number}] {line(english)}" for number, english in numbered_lines(request))
+        chunk = {"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": finish_reason}]}
+        body = f"data: {json.dumps(chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode()
+        headers = {"Content-Type": "text/event-stream", "X-Routed-Via": f"host/{upstream_id}"}
+        return httpx.Response(200, headers=headers, content=iter([body]))
+
+    return behave
+
+
+def refusing(clock, seconds=None):
+    """A 429 that names a time `seconds` from when it is asked, or no time."""
+
+    def behave(request):
+        retry_at_ms = None
+        if seconds is not None:
+            retry_at_ms = int((clock.now + timedelta(seconds=seconds)).timestamp() * 1000)
+        return httpx.Response(429, json={"error": {"retryAtMs": retry_at_ms}})
+
+    return behave
+
+
+def in_turn(g, model_id, *behaviours):
+    """One behaviour for each call of the model; the last one stays."""
+    left = list(behaviours)
+    g._behaviours[model_id] = lambda request: (left.pop(0) if len(left) > 1 else left[0])(request)
