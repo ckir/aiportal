@@ -1,10 +1,12 @@
-"""Matchups, votes, interviews and translations written straight into a database, for the front desk's tests."""
+"""Matchups, votes, interviews, translations and paintings written straight into a database, for the front desk's tests."""
 
 import json
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
+from aiportal.brushwork import WAY, Painted, Stroke
 from aiportal.db import from_db, to_db, transaction
+from aiportal.paintings import Line, Material, _strokes
 from aiportal.sentences import split
 from aiportal.translations import piece_of, texts_of
 
@@ -174,3 +176,87 @@ def add_translation(db, kind: str, number: int, *, translator: str = "Delta", st
                 (translation_id, text.id, json.dumps(pairs, ensure_ascii=False), at),
             )
     return translation_id
+
+
+def painted_bytes(size: str, editor_id: str, language: str = "en") -> bytes:
+    """What `add_painting` stores as a picture; an answer painting has "large" alone."""
+    return f"{size} {language} painting of {editor_id}".encode()
+
+
+def add_painting(db, *, editor_id: str, language: str = "en", entry_id: int | None = None,
+                 sources: Sequence[tuple[str, int]] = (), near_place: int = 4) -> int:
+    """One painting on the model's newest portrait, a face or, with `entry_id`, an answer painting; its id.
+    It takes the place of the one before, as a repaint does. `sources` are its rows of `painting_source`.
+
+    Its strokes, one for each sentence, are in the form that `aiportal.paintings` stores. A face's sentences are
+    those of the portrait and of the entries and interviews in `sources`, an answer painting's those of its entry;
+    in Greek only the pieces whose translation is in `sources`."""
+    face = entry_id is None
+    portrait = db.execute(
+        "SELECT id, words, picture FROM portrait WHERE editor_id = ? ORDER BY id DESC LIMIT 1", (editor_id,)
+    ).fetchone()
+    used = [number for kind, number in sources if kind == "translation"]
+    pieces, lines = [], []
+
+    def add_piece(piece, texts):
+        """`texts`: the answer's position, the text's id, the English."""
+        found = []
+        for answer, text_id, text in texts:
+            if language == "en":
+                pairs = [(sentence.text, None) for sentence in split(text)]
+            else:
+                pairs = [
+                    (line, original)
+                    for number in used
+                    for (stored,) in db.execute(
+                        "SELECT part.pairs FROM translation_part AS part JOIN translation"
+                        " ON translation.id = part.translation_id"
+                        " WHERE translation.id = ? AND translation.kind = ? AND part.text_id = ? ORDER BY part.part",
+                        (number, piece[0], text_id),
+                    )
+                    for _, original, line in json.loads(stored)
+                ]
+            found += [Line(len(pieces), answer, place, *pair) for place, pair in enumerate(pairs)]
+        if found:
+            pieces.append(piece)
+            lines.extend(found)
+
+    if face:
+        first = piece_of(db, "portrait", portrait["id"]).id
+        add_piece(("portrait", portrait["id"]), [(None, first, portrait["words"])])
+    for kind, number in sources:
+        if kind == "entry":
+            matchup_id, text = db.execute("SELECT matchup_id, text FROM entry WHERE id = ?", (number,)).fetchone()
+            add_piece(("duel", matchup_id, number), [(None, number, text)])
+        elif kind == "interview":
+            answers = db.execute(
+                "SELECT position, id, text FROM interview_answer WHERE interview_id = ? ORDER BY position", (number,)
+            ).fetchall()
+            add_piece(("interview", number), [tuple(answer) for answer in answers])
+
+    material = Material(portrait["id"], portrait["picture"], tuple(lines), tuple(pieces), tuple(sources), "")
+    strokes = tuple(
+        Stroke(18.5, 12.25, 0.5, bool(number % 2), number, line.text, (number, 10, 20, 30))
+        for number, line in enumerate(lines)
+    )
+    small, middle, large, near = (
+        painted_bytes(size, editor_id, language) for size in ("small", "middle", "large", "near")
+    )
+    kind = "face" if face else "answer"
+    with transaction(db):
+        db.execute(
+            "DELETE FROM painting WHERE kind = ? AND editor_id = ? AND entry_id IS ? AND language = ?",
+            (kind, editor_id, entry_id, language),
+        )
+        painting_id = db.execute(
+            "INSERT INTO painting (kind, language, editor_id, portrait_id, entry_id, way, made_from, small, middle,"
+            " large, near, near_place, strokes, painted_at) VALUES (?, ?, ?, ?, ?, ?, 'digest', ?, ?, ?, ?, ?, ?, ?)",
+            (kind, language, editor_id, portrait["id"], entry_id, WAY, small if face else None,
+             middle if face else None, large, near if face else None, near_place if face else None,
+             _strokes(material, Painted({}, None, None, strokes)), to_db(T0)),
+        ).lastrowid
+        db.executemany(
+            "INSERT INTO painting_source (painting_id, kind, source_id) VALUES (?, ?, ?)",
+            [(painting_id, *source) for source in sources],
+        )
+    return painting_id

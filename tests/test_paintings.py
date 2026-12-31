@@ -1,3 +1,4 @@
+import ast
 import io
 import json
 import logging
@@ -1025,16 +1026,47 @@ def test_a_child_that_cannot_be_started_fails_this_painting_alone(newsroom, monk
 # What an open duel may not give away.
 
 
+def _imported(source: str) -> set[str]:
+    """The names a module takes from the paintings and the translations; "*" for one of those modules whole."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update("*" for one in node.names if one.name.startswith(("aiportal.paintings", "aiportal.translation")))
+        elif isinstance(node, ast.ImportFrom) and node.module == "aiportal":
+            found.update("*" for one in node.names if one.name.startswith(("paintings", "translation")))
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+            ("aiportal.paintings", "aiportal.translation")
+        ):
+            found.update(one.name for one in node.names)
+    return found
+
+
 def test_no_table_or_note_of_a_failure_names_an_open_duels_author_to_the_front_desk(newsroom, g, caplog, capfd):
-    query = re.compile(r"\b(FROM|JOIN|INTO|UPDATE)\s+(painting|translat)", re.IGNORECASE)
-    imported = re.compile(r"aiportal[. ](import )?(paintings|translation)")
-    assert query.search("SELECT 1 FROM painting_failure") and query.search("join translation_part")
-    assert imported.search("from aiportal.translations import x") and imported.search("from aiportal import paintings")
+    def query(tables):
+        return re.compile(rf"\b(FROM|JOIN|INTO|UPDATE)\s+({tables})\b", re.IGNORECASE)
+
+    # `note` holds the newsroom's own notes, a stopped step's among them.
+    failure = query("painting_failure|translation_failure|translator_rest|note")
+    painting, translation = query("painting|painting_source"), query("translation|translation_part")
+    unwanted = re.compile("fail|work|make|store|remake", re.IGNORECASE)
+    assert failure.search("SELECT 1 FROM painting_failure") and failure.search("join translation_failure")
+    assert failure.search("UPDATE translator_rest") and failure.search("insert into note")
+    assert painting.search("FROM painting WHERE") and painting.search("join painting_source AS used")
+    assert translation.search("FROM translation WHERE") and translation.search("JOIN translation_part")
+    assert unwanted.search("work_paintings") and unwanted.search("EngineFailed")
+    assert _imported("from aiportal.paintings import x\nfrom aiportal.translations import y as z") == {"x", "y"}
+    assert _imported("from aiportal import db, paintings\nimport aiportal.translations") == {"*"}
     modules = list((Path(paintings.__file__).parent / "frontdesk").rglob("*.py"))
-    assert modules
+    assert {path.name for path in modules} >= {"face_store.py", "pages.py", "reading.py"}
     for path in modules:
-        source = path.read_text()
-        assert not query.search(source) and not imported.search(source), path
+        name, source = path.name, path.read_text(encoding="utf-8")
+        assert not failure.search(source), path
+        assert name == "face_store.py" or not painting.search(source), path
+        assert name in ("face_store.py", "reading.py") or not translation.search(source), path
+        names = _imported(source)
+        assert name in ("face_store.py", "pages.py", "reading.py") or not names, path
+        # A whole module would bring every name with it.
+        assert "*" not in names and not [one for one in names if unwanted.search(one)], path
     caplog.set_level(logging.DEBUG)
     add_portrait(newsroom)
     add_portrait(newsroom, OTHER)

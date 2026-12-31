@@ -249,6 +249,18 @@ el = "Μετάφραση στα ελληνικά: {translator}, επιμέλει
 en = "Translated into Greek by {names} and {last}, other AIs."
 el = "Μετάφραση στα ελληνικά: {names} και {last}, άλλα μοντέλα τεχνητής νοημοσύνης."
 
+[piece_portrait]
+en = "Its description of itself"
+el = "Η περιγραφή του εαυτού του"
+
+[piece_duel]
+en = "Duel: {title}"
+el = "Αναμέτρηση: {title}"
+
+[piece_interview]
+en = "Interview: {title}"
+el = "Συνέντευξη: {title}"
+
 [description_home]
 en = "Several AI models answer the same open question and readers pick the best answer. Everything here is written by AI models."
 el = "Αρκετά μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ανοιχτή ερώτηση και οι αναγνώστες διαλέγουν την καλύτερη. Όλα εδώ τα γράφουν τέτοια μοντέλα."

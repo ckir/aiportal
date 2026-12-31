@@ -30,7 +30,7 @@ from werkzeug.routing import IntegerConverter
 from aiportal import counting
 from aiportal.counting import Consent
 from aiportal.db import DatabaseError, error_text, open_db_frontdesk
-from aiportal.frontdesk import feed
+from aiportal.frontdesk import face_store, feed
 from aiportal.frontdesk.config import FrontDeskConfig
 from aiportal.frontdesk.feed import display_name
 from aiportal.frontdesk.identity import FormToken, Signer, new_reader_id, range_digest
@@ -42,6 +42,7 @@ from aiportal.frontdesk.interview_store import (
     stored_names,
 )
 from aiportal.frontdesk.operator import Operator
+from aiportal.frontdesk.pages import snapshot, stroke_data, without_controls
 from aiportal.frontdesk.portrait_store import picture, public_portraits
 from aiportal.frontdesk.rating import Standing, standings
 from aiportal.frontdesk.server import printable
@@ -98,8 +99,6 @@ _HTTP_MESSAGES = {
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"})
 _LONGEST_DESCRIPTION = 160  # characters
 _LONGEST_ERROR_TEXT = 300  # characters of a database's or a file's own error
-# Control characters but for tab, newline and carriage return.
-_CONTROLS = dict.fromkeys((*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0x7F, 0xA0)))
 
 
 class RateLimiter:
@@ -160,11 +159,6 @@ class RateLimiter:
 
 class _AsciiInteger(IntegerConverter):
     regex = "[0-9]+"  # Werkzeug's own also takes the digits of other scripts
-
-
-def _without_controls(value: object) -> object:
-    """Applied to everything a template prints. `translate` keeps escaped text marked as escaped."""
-    return value.translate(_CONTROLS) if isinstance(value, str) else value
 
 
 @dataclass(frozen=True)
@@ -345,7 +339,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
                count_page: Callable[[str], None] | None = None) -> Flask:
     app = Flask(__name__)
     app.url_map.converters["int"] = _AsciiInteger  # before the routes that use it
-    app.jinja_env.finalize = _without_controls
+    app.jinja_env.finalize = without_controls
     app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.config["OPERATOR"] = operator
@@ -672,6 +666,21 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             abort(404)
         return _page("interview.html", view=view, portrait=public_portraits(database()).get(view.line.editor_id))
 
+    def picture_answer(data: bytes | None):
+        if data is None:
+            abort(404)
+        # Never kept, as with the portraits: a painting must be gone at the next request.
+        return data, {"Content-Type": "image/webp", "Cache-Control": "no-store"}
+
+    def strokes_answer(stored: dict | None, editor_id: str, position: int | None = None):
+        """Inside the snapshot in which `stored` was read."""
+        sent = None if stored is None else stroke_data(
+            database(), stored, editor_id=editor_id, words=_t, address=url_for,
+            language=language_of(request.path), position=position)
+        if sent is None:
+            abort(404)
+        return sent, {"Content-Type": "application/json", "Cache-Control": "no-store"}
+
     @app.get("/portraits/<int:portrait_id>", defaults={"small": False})
     @app.get("/portraits/<int:portrait_id>/small", defaults={"small": True})
     def portrait(portrait_id: int, small: bool):
@@ -680,6 +689,40 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             abort(404)
         # Never kept: a withdrawn portrait must be gone at the next request.
         return data, {"Content-Type": "image/jpeg", "Cache-Control": "no-store"}
+
+    @app.get("/paintings/<editor_id>/<any(en, el):shown>/<any(small, middle, large, near):size>.webp")
+    def face_picture(editor_id: str, shown: str, size: str):
+        return picture_answer(face_store.face_picture(database(), editor_id, shown, size, clock()))
+
+    @page("/paintings/<editor_id>/<any(en, el):shown>/strokes.json")
+    def face_strokes(editor_id: str, shown: str):
+        with snapshot(database()):
+            stored = face_store.face_strokes(database(), editor_id, shown, clock())
+            return strokes_answer(stored, editor_id)
+
+    def own_answer(matchup_id: int, position: int, now: datetime) -> EntryView:
+        """The answer at this position in the order this reader voted in. Everyone else, and every other position
+        and duel, gets the one 404 of a duel that does not exist: no refusal may tell anything."""
+        number = cookie_votes().get(matchup_id) or old_number()
+        view = None if matchup_id > _LARGEST_ID else load_matchup(database(), matchup_id, number, now)
+        # A closed duel's view has no reaction.
+        if view is None or view.reaction is None or not 1 <= position <= len(view.reaction.order):
+            abort(404)
+        return _in_order(view, now, shuffle)[position - 1]
+
+    @app.get("/matchup/<int:matchup_id>/answers/<int:position>/<any(en, el):shown>.webp")
+    def answer_picture(matchup_id: int, position: int, shown: str):
+        now = clock()
+        entry = own_answer(matchup_id, position, now)
+        return picture_answer(face_store.answer_picture(database(), entry.id, shown, now))
+
+    @page("/matchup/<int:matchup_id>/answers/<int:position>/<any(en, el):shown>.json")
+    def answer_strokes(matchup_id: int, position: int, shown: str):
+        now = clock()
+        with snapshot(database()):
+            entry = own_answer(matchup_id, position, now)
+            stored = face_store.answer_strokes(database(), entry.id, shown, now)
+            return strokes_answer(stored, entry.editor_id, position)
 
     @page("/questions/<question_id>")
     def question(question_id: str):
