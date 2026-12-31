@@ -1,9 +1,12 @@
-"""Matchups, votes and interviews written straight into a database, for the front desk's tests."""
+"""Matchups, votes, interviews and translations written straight into a database, for the front desk's tests."""
 
-from collections.abc import Mapping, Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 from aiportal.db import from_db, to_db, transaction
+from aiportal.sentences import split
+from aiportal.translations import piece_of, texts_of
 
 T0 = datetime(2026, 12, 25, 6, 0, tzinfo=UTC)
 QUESTIONS = (("q01", "First question?", "Πρώτη ερώτηση;"), ("q02", "Second question?", "Δεύτερη ερώτηση;"))
@@ -148,3 +151,26 @@ def add_portrait(db, *, editor_id: str = "alpha-1", display_name: str = "Alpha O
             " VALUES (?, ?, ?, ?, ?, ?, 'host/up', ?, ?, ?, ?, ?, 'timer', ?)",
             (editor_id, display_name, maker, display_name.split()[0], state, words, at, *painted, at),
         ).lastrowid
+
+
+def add_translation(db, kind: str, number: int, *, translator: str = "Delta", state: str = "public",
+                    line: Callable[[str], str] = lambda text: "Ελληνικά: " + text) -> int:
+    """A finished Greek translation of every text of a piece, stored as the translations store one; its id.
+    `kind` is "duel", "interview" or "portrait" and `number` the piece's id. A "making" one is unfinished
+    by its state alone: it holds every line too."""
+    piece = piece_of(db, kind, number)
+    at = to_db(T0)
+    with transaction(db):
+        translation_id = db.execute(
+            "INSERT INTO translation (kind, piece_id, language, translator, state, made_by, started_at,"
+            " finished_at, changed_at) VALUES (?, ?, 'el', ?, ?, 'timer', ?, ?, ?)",
+            (piece.kind, piece.id, translator, state, at, None if state == "making" else at, at),
+        ).lastrowid
+        for text in texts_of(db, piece):
+            pairs = [[sentence.paragraph, sentence.text, line(sentence.text)] for sentence in split(text.text)]
+            db.execute(
+                "INSERT INTO translation_part (translation_id, text_id, part, parts, pairs, routed_via, created_at)"
+                " VALUES (?, ?, 1, 1, ?, 'host/up', ?)",
+                (translation_id, text.id, json.dumps(pairs, ensure_ascii=False), at),
+            )
+    return translation_id
