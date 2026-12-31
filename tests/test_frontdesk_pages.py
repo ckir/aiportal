@@ -632,6 +632,17 @@ def test_about_tells_of_the_paintings_the_translations_and_the_stored_language(a
         assert expected in greek
 
 
+def test_the_greek_about_says_what_a_greek_page_shows(app):
+    greek = html.unescape(page("/el/about"))
+    for expected in ("Εδώ επικεφαλίδα κάθε ερώτησης είναι το ίδιο το ελληνικό πρωτότυπο.",
+                     "Τα αγγλικά λόγια ενός πορτρέτου είναι η απάντησή του, χωρίς διορθώσεις.",
+                     "Όπου υπάρχει μετάφραση, εδώ τα διαβάζετε μεταφρασμένα, και το πρωτότυπο απέχει ένα κλικ.",
+                     "εμφανίζεται στη θέση της το πρόσωπο του συντάκτη",
+                     "Ως τότε, κάθε ανοιχτή αναμέτρηση δείχνει πόσος χρόνος απομένει"):
+        assert expected in greek
+    assert "φαίνεται κάτω από κάθε ερώτηση" not in greek
+
+
 def test_about_leads_to_the_privacy_page(app):
     text = page("/about")
     assert 'The <a href="/privacy">Privacy page</a> says what is kept' in text
