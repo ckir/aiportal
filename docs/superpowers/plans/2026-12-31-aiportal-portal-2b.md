@@ -104,7 +104,7 @@ def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name(): ...# Pillo
 | By keyboard alone, script off: Tab reaches each answer's button in the order of the cards, Enter votes, names appear | 3 |
 | Glass: its canvas is not blank and does not stand over the middle at the start; a mouse move to another stroke changes the sentence, which is in the page's text and holds the stroke's words; click goes to its element, which has the focus, on this page and, for an interview's stroke, on the interview's page; arrow keys and Enter do the same; on a Greek page the original stands under it, marked `lang="en"` | 5 |
 | Glass on a phone 360 wide: at the start it stands wholly on the painting | 5 |
-| Vote with the strokes delayed by 1.5 s: the chosen card's picture place is on the screen and its seal breaks before they arrive | 6 |
+| Vote with the strokes delayed by 10 s: at once the focus is on the result line, the chosen card's picture place on the screen and its seal breaking; after 4 s the finished picture stands there, no overlay | 6 |
 | Glass, touch: a tap places the glass and leaves the address as it is; a drag that starts on the glass, beside its handle, scrolls the page, and so does one beside the glass; a drag on the handle moves the glass and not the page; a change of height alone does not move or clear it | 5 |
 | Vote for the last card on a phone, its button pressed by Enter: one POST; the overlay is there for at least 1.2 s and two looks at it 400 ms apart both hold drawn words and differ; after at most 3.5 s names, pictures and no overlay left; the chosen card's picture is on the screen while the words fly **and after it**, with the focus on the result line | 6 |
 | Vote refused (out of date, closed): the message stands in the page, the address is still the duel's, a reload answers 200. An answer without `<main>` (502): the browser submits the form itself | 6 |
@@ -131,15 +131,17 @@ def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name(): ...# Pillo
 ```html
 <div class="heard" hidden data-label="{{ t('glass_label') }}" data-handle="{{ t('glass_handle') }}">
   <p class="hint"><span class="by-mouse">{{ t("glass_hint_mouse") }}</span><span class="by-touch">{{ t("glass_hint_touch") }}</span></p>
-  <blockquote></blockquote>
-  <p class="beneath" lang="en" hidden></p>
-  <p class="from"></p>
+  <div aria-live="polite" aria-atomic="true">
+    <blockquote></blockquote>
+    <p class="beneath" lang="en" hidden></p>
+    <p class="from"></p>
+  </div>
   <a class="open" href="">{{ t("open_sentence") }}</a>
 </div>
 ```
 
-- Duel: the form has `data-vote`; each card is `<article class="card" id="card-N">`, sealed ones with `class="card sealed"` and the seal as inline SVG `.seal` (`aria-hidden`); on every card heading and seal stand in `.card-head`, the seal first; `data-strokes` stays on the `.canvas` in the card. `<p class="notice reaction" tabindex="-1" role="status">` holds `shown.reaction_line`; the `.notice` of `message.html` has `tabindex="-1"` too. The pictures of the cards lose `loading="lazy"`: they are at most a few, and the flight needs one at once.
-- Names of what the script adds, for the tests: `.glass` (the canvas, `tabindex="0"`), `.glass-handle` (a `<button tabindex="-1">`, shown only with `(pointer: coarse)`), `.flight` (the overlay); on a card `.breaking`. Task 3 styles the unbroken seal, `.by-mouse`/`.by-touch` by `(pointer: coarse)`, and `.text span:target` (rose ground); Tasks 5 and 6 style only what is named here.
+- Duel: the form has `data-vote`; each card is `<article class="card" id="card-N">`, sealed ones with `class="card sealed"` and the seal as inline SVG `.seal` (`aria-hidden`); on every card heading and seal stand in `.card-head`, the seal first; the heading has `id="card-head-N"`, the card `aria-labelledby` and its button `aria-describedby` that id, since all buttons say the same; `data-strokes` stays on the `.canvas` in the card. `<p class="notice reaction" tabindex="-1" role="status">` holds `shown.reaction_line`; the `.notice` of `message.html` has `tabindex="-1"` too. The pictures of the cards lose `loading="lazy"`: they are at most a few, and the flight needs one at once.
+- Names of what the script adds, for the tests: `.glass` (the canvas, `tabindex="0"`, `role="application"` so that a screen reader lets the arrow keys through, named by `data-label`), `.glass-handle` (a `<button tabindex="-1">`, shown only with `(pointer: coarse)`), `.flight` (the overlay; it and the canvas over the picture are `aria-hidden`); on a card `.breaking`. Task 3 styles the unbroken seal, `.by-mouse`/`.by-touch` by `(pointer: coarse)`, and `.text span:target` (rose ground); Tasks 5 and 6 style only what is named here.
 
 **The look, decided:**
 - Colours of the demo: wall `#64190f` with a gradient from `#8a2a1b` to `#470f08`, rose `#f6cfc2`, sheet `#f7f7f5`, ink `#1f1513`, soft `#6d5a56`. Text on every ground at least 4.5 to 1: a test computes it for every colour of text the style sheet uses, half-transparent ones mixed first, against the lightest place of its ground (on the wall `#8a2a1b`). The demo's quotation, rose at 80%, has 4.43 there: it becomes full rose, 6.02.
@@ -184,7 +186,7 @@ export function strokeAt(prepared, x, y)  // of the strokes at most band / 2 awa
 
 - Starts on `.canvas[data-glass]`: fetches `data-strokes` and `stroke.woff2` when the painting is on the screen for the first time, once, not before. Until both are there and the painting's `<img>` is decoded, or if one fails (`document.fonts.load` answers an empty list for a missing file, without an error), the page stays as it is and `.heard` stays hidden.
 - The glass: a circle of 23% of the painting, between 72 and 150 pixels in radius; the painting's box cuts off what stands over its edge (`overflow: hidden`); under it the painting's `<img>` enlarged (1.55 times, 1.25 on a painting narrower than 600 pixels) as ground and as source of the colours, and the strokes drawn sharp on it, the one at its middle white with letters in `#470f08`. Where the middle covers no stroke, the last one stays. An arrow key moves it by 22 units. It starts beside the face, on the stroke of the longest sentence whose middle is more than 480 units from the painting's and where the whole glass finds room on the painting, never over the face; without such a one, on the farthest stroke where the glass finds room, else in the corner at the top left; without any stroke there is no glass and `.heard` stays hidden.
-- Beside it the whole sentence, the stroke's words set off with `<mark>`; its original where there is one; the label of its piece in the label's language; the link to `href#id`. The sentence is marked with `data-language` where that is not the page's language.
+- Beside it the whole sentence, the stroke's words set off with `<mark>`, written anew only when the stroke changes, since a screen reader reads it out; its original where there is one; the label of its piece in the label's language; the link to `href#id`. The sentence is marked with `data-language` where that is not the page's language.
 - Click, or Enter on the glass: if the piece stands on this page, the script sets `location.hash` (not `pushState`, which leaves `:target` as it was) and gives the element `tabindex="-1"` and the focus; otherwise the page of the piece is opened at `#id`, and there, as on every page, the script gives a sentence named by the address the focus, also when the address changes by back or forward (`hashchange`).
 - Touch: a tap places the glass, nothing opens. The painting has `touch-action: pan-y`; only the handle, at least 44 pixels, inside the glass at its lower edge, has `touch-action: none`.
 - Its canvas has `min(2, devicePixelRatio)` pixels to the point.
@@ -216,12 +218,12 @@ export class Pace {                               // is the flight still smooth?
   1. The page holds no revealed card (a refusal, an error): it stays as it came, the focus goes to its `.notice`.
   2. `sameCards` is false, or motion is unwanted: the page stays as it came, pictures there, no seal, nothing moves; if a card is chosen, the page jumps so that its picture is on the screen.
   3. A skip, or a vote whose chosen card has no `.canvas[data-strokes]`: each old card's seal is put into the `.card-head` in the same place and breaks, all pictures fade in.
-  4. A vote with strokes: at once, before anything more is fetched, the page moves so that the place of the chosen card's picture is on the screen, the seals break as in 3 and the other pictures fade in. When strokes and picture are there, the words rise from where they stand (each sentence's element by its id) and land as strokes of the painting, in at most 3 s.
+  4. A vote with strokes: at once, before anything more is fetched, the page moves so that the place of the chosen card's picture is on the screen, the seals break as in 3 and the other pictures fade in. Strokes and picture are waited for at most 3 s; if they are not there by then, or fail, the picture appears without a flight. When they are there, the words rise from where they stand (each sentence's element by its id) and land as strokes of the painting, in at most 3 s.
 - How a stroke lands: a canvas over the picture, at most 560 pixels wide, on which each landing stroke uncovers the finished painting along its line, 1.32 times its band wide (drawn with a pattern made of the picture, or through a mask: the builder's choice), the wide strokes first. No pixels are read back or written singly. Beside the demo's way, one owner for each pixel, no difference is seen: measured on a face of 1098 strokes, 23 and 24% of the picture uncovered after a quarter of them, 45 and 46% after half, 79% at the end by both. The gaps between the strokes come with the finished picture, which fades in over the last ones in 300 ms, within the 3 s.
 - The canvas of the flying words has `min(2, devicePixelRatio)` pixels to the point and is no larger than the part of the screen the words cross.
 - Everything after the replacement stands in one `try`; whatever goes wrong in it removes the flight and leaves the page as the server made it. Nothing is logged as an error.
-- The finished picture is the server's `<img>`; the flight is a canvas over it that is removed at the end. A change of the window's width, and `pagehide`, end the flight at once.
-- In 2 to 4 the focus goes to `.reaction` with `preventScroll`: it stands above all cards, and the reader is to stay with the face.
+- The finished picture is the server's `<img>`; the flight is a canvas over it that is removed at the end. A change of the window's width, and `pagehide`, end the flight at once, and the waiting for it just the same: listened for from the replacement on.
+- In 2 to 4 the focus goes to `.reaction` with `preventScroll` right after the replacement, not after the flight: it stands above all cards, and the reader is to stay with the face.
 - [ ] **Steps:** the tests are already written: implement until all browser tests and `site.test.mjs` pass with no mark left. Then measure and report, on this machine with the processor slowed fourfold: frames a second, longest frame, time to the last word. Commit `The words of the answer paint its author`.
 
 Tasks 5 and 6 are merged into `portal-2` after a review by Claude: every line of the script is read, and the tests are run at the merge.
@@ -303,3 +305,5 @@ Its answer of round 1, `RuntimeMaxSec`, was folded wrongly and is replaced.
 Panel round 3 (agy, 2026-12-31, 1 blocker, 2 material, 2 minor), all folded; its way for the landing strokes taken after a measurement.
 
 Panel round 4 (agy, 2026-12-31, no blocker, 4 material, 1 minor), all folded.
+
+Panel round 5 (agy, 2026-12-31, 1 blocker, 2 material, 1 minor, all for readers without eyes or mouse, and the wait before the flight), all folded.
