@@ -36,10 +36,11 @@ from frontdesk_data import (
     entry_ids,
 )
 
+from aiportal.brushwork import WAY
 from aiportal.db import open_db, open_db_frontdesk, to_db, transaction
 from aiportal.erasure import erase
+from aiportal.frontdesk import face_store, pages
 from aiportal.frontdesk import feed as rss
-from aiportal.frontdesk import pages
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.identity import Signer
 from aiportal.frontdesk.interview_store import list_interviews
@@ -147,7 +148,7 @@ def test_the_newest_open_duel_is_shown_with_its_openings_and_the_others_are_list
         "Three.", "Two lines.", " ".join(f"word{number}" for number in range(28)) + "…"]
     for _, block in found:
         assert re.findall(r'href="([^"]*)"', block) == [f"/matchup/{newest}"]
-        assert not re.search(r'\bid=|lang=|<img|counted votes', block)
+        assert not re.search(r'\bid=|lang=|<img|counted vote', block)
     assert text.count("<h1") == 1 and "/answers/" not in text and "<form" not in text
     assert "The authors stay hidden until you vote." in text
     assert f'<a href="/matchup/{newest}">Read the answers and vote</a>' in text
@@ -246,7 +247,7 @@ def heading(text):
     return found
 
 
-@pytest.mark.parametrize(("votes", "share"), [(0, "0 of 0 counted votes"), (1, "1 of 1 counted votes"),
+@pytest.mark.parametrize(("votes", "share"), [(0, "0 of 0 counted votes"), (1, "1 of 1 counted vote<"),
                                               (4, "4 of 4 counted votes"), (5, "5 of 5 counted votes")])
 def test_a_closed_duel_says_on_the_front_page_too_that_its_votes_are_too_few(app, db, votes, share):
     m = add_matchup(db, published_at=TWO_DAYS_AGO)
@@ -355,6 +356,21 @@ def test_the_large_face_and_the_small_ones(app, db):
     assert text.index("Read the answers and vote") < text.index("face-of-day") < text.index('class="faces"')
 
 
+def test_a_face_of_another_way_of_painting_has_no_close_view(app, db, clock):
+    """Its stored place of the close detail names another place in the present way."""
+    add_matchup(db)
+    add_face(db, "alpha-1", "Alpha One", near_place=0)
+    for way, there in ((WAY, True), (WAY - 1, False)):
+        db.execute("UPDATE painting SET way = ?", (way,))
+        assert face_store.faces(db, "en", clock.now)["alpha-1"].near_place == (0 if there else None)
+        for path in ("/", "/el/"):
+            block = large_face(page(path))
+            assert "/paintings/alpha-1/en/middle.webp" in block and "Alpha One" in block, path
+            for mark in ('class="near near-0"', "/paintings/alpha-1/en/near.webp"):
+                assert (mark in block) is there, (path, way, mark)
+            assert ("near" in block) is there and block.count("<img") == (2 if there else 1), (path, way)
+
+
 def test_the_large_face_changes_at_the_site_s_midnight(app, db, clock):
     add_faces(db)
 
@@ -425,12 +441,18 @@ def test_the_list_of_models_shows_the_small_painting_else_the_small_portrait(app
 @pytest.mark.parametrize("path", [
     "/", "/arena", "/models", "/models/alpha-1", "/interviews", "/interviews/1", "/questions/q01",
     "/el/models/alpha-1", "/el/interviews", "/el/interviews/1", "/el/questions/q01",
+    "/paintings/alpha-1/en/strokes.json", "/matchup/2/answers/1/en.json",
 ])
 def test_each_page_is_read_in_one_snapshot_and_nothing_is_written(app, db, monkeypatch, path):
     add_matchup(db, published_at=TWO_DAYS_AGO)
     add_matchup(db)
     add_faces(db)
     add_interview(db)
+    client = browser()
+    if path.startswith("/matchup/"):  # the second duel, open: its paintings are only for who has voted
+        for editor_id, entry in entry_ids(db, 2).items():
+            add_painting(db, editor_id=editor_id, entry_id=entry, sources=[("entry", entry)])
+        view_and_react(client, 2)
     statements, opened = [], []
 
     def traced(file):
@@ -440,7 +462,7 @@ def test_each_page_is_read_in_one_snapshot_and_nothing_is_written(app, db, monke
         return connection
 
     monkeypatch.setattr("aiportal.frontdesk.app.open_db_frontdesk", traced)
-    page(path)
+    page(path, client)
     assert len(opened) == 1 and statements[0] == "BEGIN" and statements[-1] == "ROLLBACK"
     assert statements.count("BEGIN") == statements.count("ROLLBACK") == 1
     assert len(statements) > 2 and all(one.startswith("SELECT") for one in statements[1:-1])
@@ -637,7 +659,7 @@ def test_the_greek_about_says_what_a_greek_page_shows(app):
     for expected in ("Εδώ επικεφαλίδα κάθε ερώτησης είναι το ίδιο το ελληνικό πρωτότυπο.",
                      "Τα αγγλικά λόγια ενός πορτρέτου είναι η απάντησή του, χωρίς διορθώσεις.",
                      "Όπου υπάρχει μετάφραση, εδώ τα διαβάζετε μεταφρασμένα, και το πρωτότυπο απέχει ένα κλικ.",
-                     "εμφανίζεται στη θέση της το πρόσωπο του συντάκτη",
+                     "εμφανίζεται στη θέση της το πρόσωπο του μοντέλου που την έγραψε",
                      "Ως τότε, κάθε ανοιχτή αναμέτρηση δείχνει πόσος χρόνος απομένει"):
         assert expected in greek
     assert "φαίνεται κάτω από κάθε ερώτηση" not in greek

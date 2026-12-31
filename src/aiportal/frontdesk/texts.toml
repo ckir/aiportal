@@ -122,7 +122,7 @@ en = "Your choice"
 el = "Η επιλογή σας"
 
 [share_one]
-en = "{votes} of {total} counted votes"
+en = "{votes} of {total} counted vote"
 el = "{votes} από {total} μετρημένη ψήφο"
 
 [share_many]
@@ -154,8 +154,8 @@ en = "You skipped this matchup."
 el = "Παραλείψατε αυτή την αναμέτρηση."
 
 [already_voted]
-en = "A vote from your network was already recorded for this matchup, so yours was not counted."
-el = "Υπήρχε ήδη ψήφος από το δίκτυό σας σε αυτή την αναμέτρηση, γι' αυτό η δική σας δεν μέτρησε."
+en = "A vote or a skip from your network was already recorded for this matchup, so yours was not counted."
+el = "Υπήρχε ήδη ψήφος ή παράλειψη από το δίκτυό σας σε αυτή την αναμέτρηση, γι' αυτό η δική σας δεν μέτρησε."
 
 [vote_counted]
 en = "Your vote was counted."
@@ -234,7 +234,7 @@ en = "Reliability"
 el = "Αξιοπιστία"
 
 [delivered_one]
-en = "Delivered {delivered} of {requested} requested pieces"
+en = "Delivered {delivered} of {requested} requested piece"
 el = "Παρέδωσε {delivered} από {requested} κείμενο που ζητήθηκε"
 
 [delivered_many]
@@ -278,11 +278,11 @@ en = "The words in this painting are the English ones."
 el = "Τα λόγια σε αυτή τη ζωγραφιά είναι στα αγγλικά."
 
 [not_translated]
-en = "The answers of this duel are not in Greek yet; you read them in English."
+en = "The answers of this matchup are not in Greek yet; they are shown in English."
 el = "Οι απαντήσεις αυτής της αναμέτρησης δεν έχουν μεταφραστεί ακόμη στα ελληνικά· εμφανίζονται στα αγγλικά."
 
 [text_not_translated]
-en = "This text is not in Greek yet; you read it in English."
+en = "This text is not in Greek yet; it is shown in English."
 el = "Αυτό το κείμενο δεν έχει μεταφραστεί ακόμη στα ελληνικά· εμφανίζεται στα αγγλικά."
 
 [original]
@@ -306,7 +306,7 @@ en = "Its description of itself"
 el = "Η περιγραφή του εαυτού του"
 
 [piece_duel]
-en = "Duel: {title}"
+en = "Matchup: {title}"
 el = "Αναμέτρηση: {title}"
 
 [piece_interview]
@@ -423,7 +423,7 @@ el = "Αποτελέσματα: {prompt}"
 
 [feed_invitation]
 en = "Read the answers and vote. Authors are shown after you vote or skip, or when voting closes."
-el = "Διαβάστε τις απαντήσεις και ψηφίστε. Οι συντάκτες φαίνονται αφού ψηφίσετε ή επιλέξετε παράλειψη, ή όταν κλείσει η ψηφοφορία."
+el = "Διαβάστε τις απαντήσεις και ψηφίστε. Τα ονόματα των μοντέλων φαίνονται αφού ψηφίσετε ή επιλέξετε παράλειψη, ή όταν κλείσει η ψηφοφορία."
 
 [feed_listed]
 en = "{names} and {last}"
@@ -439,7 +439,7 @@ el = "Προτιμήθηκε η απάντηση του μοντέλου {name},
 
 [feed_written_by]
 en = "Written by {names}. {outcome}"
-el = "Συντάκτες: {names}. {outcome}"
+el = "Έγραψαν: {names}. {outcome}"
 
 [feed_signed]
 en = "A signed interview: the model answers under its own name."

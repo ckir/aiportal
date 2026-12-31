@@ -43,7 +43,8 @@
         <a href="{{ face.link }}">
           <div class="frame">
             <img src="{{ face.picture.source }}" alt="{{ face.picture.alt }}" width="{{ face.picture.side }}" height="{{ face.picture.side }}" fetchpriority="high">
-            <div class="near near-{{ face.place }}"><img src="{{ face.near.source }}" alt="{{ face.near.alt }}" width="{{ face.near.side }}" height="{{ face.near.side }}"></div>
+            {# Place 0 is a place. #}
+            {% if face.near %}<div class="near near-{{ face.place }}"><img src="{{ face.near.source }}" alt="{{ face.near.alt }}" width="{{ face.near.side }}" height="{{ face.near.side }}"></div>{% endif %}
           </div>
         </a>
         <p><a href="{{ face.link }}">{{ face.name }}</a> <span class="meta">{{ t("face_of_day") }}</span></p>

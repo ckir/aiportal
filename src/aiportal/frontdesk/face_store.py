@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 
+from aiportal.brushwork import WAY
 from aiportal.db import to_db
 from aiportal.paintings import VISIBLE, visible_answer, visible_face
 
@@ -18,7 +19,7 @@ from aiportal.paintings import VISIBLE, visible_answer, visible_face
 class FaceView:
     editor_id: str
     language: str  # of the painting, which may be English on a Greek page
-    near_place: int
+    near_place: int | None  # None where it was painted another way: the number then names another place
     credits: tuple[str, ...]  # stored translators of its sources, each once, by translation id
 
 
@@ -26,7 +27,8 @@ def faces(db: sqlite3.Connection, language: str, now: datetime) -> dict[str, Fac
     """By editor id, without pictures and strokes; the English face where there is none in `language`."""
     # One statement: a face painted again between two of them would lose its credits.
     rows = db.execute(
-        "SELECT painting.editor_id, painting.language, painting.near_place, translation.translator FROM painting"
+        "SELECT painting.editor_id, painting.language, painting.near_place, painting.way, translation.translator"
+        " FROM painting"
         " LEFT JOIN painting_source AS used ON used.painting_id = painting.id AND used.kind = 'translation'"
         " LEFT JOIN translation ON translation.id = used.source_id"
         f" WHERE painting.kind = 'face' AND painting.language IN ('en', :language) AND {VISIBLE}"
@@ -40,7 +42,8 @@ def faces(db: sqlite3.Connection, language: str, now: datetime) -> dict[str, Fac
         credits = before.credits if before is not None and before.language == row["language"] else ()
         if row["translator"] is not None and row["translator"] not in credits:
             credits += (row["translator"],)
-        found[row["editor_id"]] = FaceView(row["editor_id"], row["language"], row["near_place"], credits)
+        near_place = row["near_place"] if row["way"] == WAY else None
+        found[row["editor_id"]] = FaceView(row["editor_id"], row["language"], near_place, credits)
     return found
 
 

@@ -403,11 +403,12 @@ def test_the_strokes_of_a_face_as_sent(app, db):
                  ["Yes.", None, 2, "a1-0"], ["Perhaps.", None, 2, "a1-1"], ["No.", None, 2, "a2-0"]]
     strokes = [[18.5, 12.25, 0.5, number % 2, number, sentence[0], [number, 10, 20, 30]]
                for number, sentence in enumerate(sentences)]
-    english = [["Its description of itself", "/models/alpha-1"], ["Duel: What would you change?", "/models/alpha-1"],
-               ["Interview: On its existence", f"/interviews/{interview}"]]
-    greek = [[text("piece_portrait", "el"), "/el/models/alpha-1"],
-             [text("piece_duel", "el", title="Τι θα αλλάζατε;"), "/el/models/alpha-1"],
-             [text("piece_interview", "el", title="ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ"), f"/el/interviews/{interview}"]]
+    english = [["Its description of itself", "/models/alpha-1", "en"],
+               ["Matchup: What would you change?", "/models/alpha-1", "en"],
+               ["Interview: On its existence", f"/interviews/{interview}", "en"]]
+    greek = [[text("piece_portrait", "el"), "/el/models/alpha-1", "el"],
+             [text("piece_duel", "el", title="Τι θα αλλάζατε;"), "/el/models/alpha-1", "el"],
+             [text("piece_interview", "el", title="ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ"), f"/el/interviews/{interview}", "el"]]
     for prefix, pieces in (("", english), ("/el", greek)):
         data = sent(f"{prefix}/paintings/alpha-1/en/strokes.json")
         assert data == {"strokes": strokes, "sentences": sentences, "pieces": pieces}
@@ -422,8 +423,20 @@ def test_the_strokes_of_an_answer_painting_as_sent(app, db):
     data = sent(f"/el/matchup/{matchup}/answers/{position}/el.json", reader)
     assert data["sentences"] == [["Ελληνικά: Red is first.", "Red is first.", 0, f"a{position}-0"],
                                  ["Ελληνικά: It is warm.", "It is warm.", 0, f"a{position}-1"]]
-    # Without a stored Greek prompt the English one stands.
-    assert data["pieces"] == [[text("piece_duel", "el", title="What would you change?"), f"/el/matchup/{matchup}"]]
+    # Without a stored Greek prompt the whole label is the English one, and says so.
+    assert data["pieces"] == [["Matchup: What would you change?", f"/el/matchup/{matchup}", "en"]]
+
+
+def test_a_label_without_a_greek_title_is_english_throughout(app, db):
+    made = full_face(db)
+    db.execute("UPDATE interview SET group_title_el = ''")
+    pieces = sent("/el/paintings/alpha-1/en/strokes.json")["pieces"]
+    assert [(label, language) for label, _, language in pieces] == [
+        (text("piece_portrait", "el"), "el"),
+        ("Matchup: What would you change?", "en"),
+        ("Interview: On its existence", "en"),
+    ]
+    assert pieces[2][1] == f"/el/interviews/{made['interview']}"
 
 
 def test_no_control_character_reaches_the_json(app, db):

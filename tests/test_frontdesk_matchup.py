@@ -90,7 +90,7 @@ def test_an_open_matchup_hides_authors_and_shows_no_shares(app, db):
     assert page.headers["Cache-Control"] == "no-store"
     shown = text.replace(form(page)[0], "")
     for hidden in ("Alpha One", "alpha-1", "Alpha", "Beta Two", "beta-2", "Beta",
-                   "Gamma Three", "gamma-3", "Gamma", "counted votes"):
+                   "Gamma Three", "gamma-3", "Gamma", "counted vote"):
         assert hidden not in shown
     assert text.index("third text") < text.index("second text") < text.index("first text")   # list.reverse
     assert "Editor 1" in text and "This one" in text and "Skip and show me who wrote these" in text
@@ -130,7 +130,7 @@ def test_a_vote_reveals_authors_to_that_reader_only(app, db):
     for editor_id, name in (("alpha-1", "Alpha One"), ("beta-2", "Beta Two"), ("gamma-3", "Gamma Three")):
         assert f'<a href="/models/{editor_id}">{name}</a>' in text
     assert text.index("Gamma Three") < text.index("Your choice") < text.index("Beta Two") < text.index("Alpha One")
-    assert "counted votes" not in text and 'name="token"' not in text
+    assert "counted vote" not in text and 'name="token"' not in text
 
     other = text_of(browser("198.51.100.9").get(f"/matchup/{m}"))
     for name in ("Alpha One", "Beta Two", "Gamma Three"):
@@ -152,7 +152,7 @@ def test_a_skip_reveals_authors_and_uses_the_range(app, db):
     b = browser("203.0.113.200")
     assert view_and_react(b, m).status_code == 303
     assert (
-        "A vote from your network was already recorded for this matchup, so yours was not counted."
+        "A vote or a skip from your network was already recorded for this matchup, so yours was not counted."
         in text_of(b.get(f"/matchup/{m}"))
     )
 
@@ -276,7 +276,7 @@ def test_after_closing_a_voter_is_not_shown_the_choice(app, db, clock):
     clock.now = T0 + timedelta(hours=24)
     for reader in (voter, skipper):
         text = text_of(reader.get(f"/matchup/{m}"))
-        assert "1 of 1 counted votes" in text and "Alpha One" in text
+        assert "1 of 1 counted vote<" in text and "Alpha One" in text
         for told in ("Your choice", 'class="chosen"', "Your vote was counted.", "You skipped this matchup."):
             assert told not in text
     assert [row["reader_id"] is None for row in reactions(db)] == [False, False]  # nothing is erased yet
@@ -293,7 +293,7 @@ def test_a_vote_after_closing_and_erasing_is_refused_as_closed(app, db, clock):
     for reader, token in zip((voter, late), tokens, strict=True):
         assert_refused(react(reader, m, token, "1"), 409, "Voting has closed.", m)
     assert len(reactions(db)) == 1
-    assert "1 of 1 counted votes" in text_of(voter.get(f"/matchup/{m}"))
+    assert "1 of 1 counted vote<" in text_of(voter.get(f"/matchup/{m}"))
 
 
 def test_an_erasure_between_the_clock_and_the_store_refuses_the_vote(app, db, clock, monkeypatch):

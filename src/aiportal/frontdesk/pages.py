@@ -32,7 +32,7 @@ from aiportal.frontdesk.store import (
     MatchupView,
     closed_entries_of,
 )
-from aiportal.frontdesk.texts import named, translated_by
+from aiportal.frontdesk.texts import named, text, translated_by
 from aiportal.roster import Roster
 from aiportal.translations import Piece, shown
 
@@ -270,9 +270,9 @@ class FrontDuel:
 class LargeFace:
     name: str
     link: str
-    place: int  # of the close detail
+    place: int | None  # of the close detail
     picture: Picture
-    near: Picture
+    near: Picture | None  # None with `place`
     credit: str | None
 
 
@@ -341,7 +341,8 @@ def _large_face(face: FaceView, name: str, words: Callable[..., str], address: C
     return LargeFace(name, address("profile", editor_id=face.editor_id, language=language), face.near_place,
                      Picture("face", _face_address(face, "middle", address), 640, words(_FACE_ALT, name=name)),
                      # Without a text: the same face is not announced twice.
-                     Picture("near", _face_address(face, "near", address), 720, ""),
+                     None if face.near_place is None
+                     else Picture("near", _face_address(face, "near", address), 720, ""),
                      _whose_words(face, words, language))
 
 
@@ -566,18 +567,21 @@ def question_page(db: sqlite3.Connection, question_id: str, *, language: str) ->
     ))
 
 
-def _label(db: sqlite3.Connection, kind: str, number: int, words: Callable[..., str], language: str) -> str | None:
-    """What a piece is called on a page in `language`; None when no visitor can see the piece."""
+def _label(db: sqlite3.Connection, kind: str, number: int, words: Callable[..., str],
+           language: str) -> tuple[str, str] | None:
+    """What a piece is called on a page in `language`, and the language the whole label is in: English where the
+    title is stored in no other. None when no visitor can see the piece."""
     if not shown(db, Piece(kind, number)):
         return None
     if kind == "portrait":
-        return words(_PORTRAIT_LABEL)
+        return words(_PORTRAIT_LABEL), language
     if kind == "duel":
         sql, name = "SELECT prompt_text, prompt_text_el FROM matchup WHERE id = ?", _DUEL_LABEL
     else:
         sql, name = "SELECT group_title, group_title_el FROM interview WHERE id = ?", _INTERVIEW_LABEL
     english, greek = db.execute(sql, (number,)).fetchone()
-    return words(name, title=said(english, greek, language)[0])
+    title, title_language = said(english, greek, language)
+    return text(name, title_language, title=title), title_language
 
 
 def stroke_data(db: sqlite3.Connection, stored: dict, *, editor_id: str, words: Callable[..., str],
@@ -598,7 +602,8 @@ def stroke_data(db: sqlite3.Connection, stored: dict, *, editor_id: str, words: 
         else:
             href = address("profile", editor_id=editor_id, language=language)
             mark = "w" if kind == "portrait" else f"d{number}"
-        pieces.append([without_controls(label), href])
+        words_of_label, label_language = label
+        pieces.append([without_controls(words_of_label), href, label_language])
         marks.append(mark)
     return json.dumps(
         {

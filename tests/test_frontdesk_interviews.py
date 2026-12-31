@@ -77,6 +77,7 @@ def test_withdrawing_and_restoring_shows_at_the_next_request(app, db):
     db.execute("UPDATE interview SET withdrawn_at = NULL WHERE id = ?", (interview_id,))
     assert browser().get(f"/interviews/{interview_id}").status_code == 200
 
+
 def unanswer(db, interview_id, position):
     """No interview is published so: the schema only allows it."""
     db.execute("UPDATE interview_answer SET text = NULL, accepted_at = NULL WHERE interview_id = ? AND position = ?",

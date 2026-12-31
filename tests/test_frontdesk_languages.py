@@ -204,19 +204,19 @@ def test_the_greek_feed_speaks_greek_and_leads_to_the_greek_pages(app, db):
     def at(kind, number, fragment):
         return told(found[f"{SITE}/el/{kind}/{number}#{fragment}"])
 
-    invitation = ("Διαβάστε τις απαντήσεις και ψηφίστε. Οι συντάκτες φαίνονται αφού ψηφίσετε ή επιλέξετε παράλειψη,"
-                  " ή όταν κλείσει η ψηφοφορία.")
+    invitation = ("Διαβάστε τις απαντήσεις και ψηφίστε. Τα ονόματα των μοντέλων φαίνονται αφού ψηφίσετε ή επιλέξετε"
+                  " παράλειψη, ή όταν κλείσει η ψηφοφορία.")
     assert at("matchup", opened, "open") == ("Νέα αναμέτρηση: Μια νέα ερώτηση;", invitation)
     assert at("matchup", clear, "results") == (
         "Αποτελέσματα: Μια καθαρή ερώτηση;",
-        ("Συντάκτες: Alpha One, Beta Two και Gamma Three. Προτιμήθηκε η απάντηση του μοντέλου Alpha One, με 4 από 7"
+        ("Έγραψαν: Alpha One, Beta Two και Gamma Three. Προτιμήθηκε η απάντηση του μοντέλου Alpha One, με 4 από 7"
          " μετρημένες ψήφους."))
     assert at("matchup", tie, "results") == (   # no Greek wording is stored: the English one
         "Αποτελέσματα: A tied question?",
-        "Συντάκτες: Alpha One, Beta Two και Gamma Three. Ισοψηφία ανάμεσα στα μοντέλα Alpha One και Beta Two.")
+        "Έγραψαν: Alpha One, Beta Two και Gamma Three. Ισοψηφία ανάμεσα στα μοντέλα Alpha One και Beta Two.")
     assert at("matchup", few, "results") == (
         "Αποτελέσματα: What would you change?",
-        "Συντάκτες: Alpha One και Beta Two. " + TEXTS["too_few"]["el"])
+        "Έγραψαν: Alpha One και Beta Two. " + TEXTS["too_few"]["el"])
     assert at("interviews", interview, "interview") == (
         "Συνέντευξη με το Alpha One: Για την ύπαρξή του",
         "Υπογεγραμμένη συνέντευξη: το μοντέλο απαντά με το δικό του όνομα.")
