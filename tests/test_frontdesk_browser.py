@@ -477,7 +477,6 @@ def assert_beside_the_face(glass: dict) -> None:
     assert min(math.dist(place, (glass["x"] * unit, glass["y"] * unit)) for place in places) < 12
 
 
-@waits_for(5)
 @pytest.mark.parametrize("language", ["en", "el"])
 def test_the_glass_reads_the_stroke_under_the_mouse_and_a_click_opens_it(play, language):
     greek = language == "el"
@@ -490,7 +489,6 @@ def test_the_glass_reads_the_stroke_under_the_mouse_and_a_click_opens_it(play, l
         assert visit["messages"] == []
 
 
-@waits_for(5)
 @pytest.mark.parametrize("language", ["en", "el"])
 def test_the_glass_is_led_by_arrow_keys_and_enter_opens_the_sentence(play, language):
     greek = language == "el"
@@ -499,7 +497,6 @@ def test_the_glass_is_led_by_arrow_keys_and_enter_opens_the_sentence(play, langu
         assert_hears(visit, greek=greek)
 
 
-@waits_for(5)
 def test_the_glass_on_a_phone_begins_wholly_on_the_painting(play):
     glass = play("glass-phone", path=f"/models/{PAINTED[0].id}")["start"]
     assert_beside_the_face(glass)
@@ -512,7 +509,6 @@ def place_of(glass: dict) -> tuple[float, float]:
     return pytest.approx((glass["x"], glass["y"]), abs=2)
 
 
-@waits_for(5)
 def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere_else(play):
     path = f"/models/{PAINTED[0].id}"
     seen = play("glass-touch", path=path)
@@ -537,8 +533,8 @@ def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere
 
 
 @pytest.mark.parametrize("name", [
-    pytest.param("prepare", marks=waits_for(5)),
-    pytest.param("strokeAt", marks=waits_for(5)),
+    "prepare",
+    "strokeAt",
     pytest.param("sameCards", marks=waits_for(6)),
     pytest.param("Pace", marks=waits_for(6)),
 ])

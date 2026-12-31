@@ -4,6 +4,7 @@
 // Nothing is judged here but that a page lacks what a scenario needs: {"missing": …}. {"error": …} is a
 // fault of these tools. With AIPORTAL_BROWSER_SHOTS=folder every scenario leaves pictures of its pages there.
 
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -167,6 +168,7 @@ const shots = new Map(); // how many of each name
 /** Every scenario ends with one of each page it leaves; these calls are for moments on the way. */
 async function shoot(page, name) {
   if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
   const number = (shots.get(name) ?? 0) + 1;
   shots.set(name, number);
   await page.screenshot(join(SHOTS, `${name}-${number}.png`));
@@ -322,9 +324,18 @@ async function vote(browser, { path }) {
   await page.evaluate((selector) => document.querySelector(selector).focus(), button(chosen));
   page.clear();
   await page.key("Enter");
-  const looks = await page.evaluate((number) => eyes.twoLooks(number), chosen);
+  let looks;
+  try {
+    looks = await page.evaluate((number) => eyes.twoLooks(number), chosen);
+  } catch (error) {
+    if (/context was destroyed|Cannot find (default execution )?context|navigated or closed/.test(error.message)) {
+      throw new Missing("flying words");
+    }
+    throw error;
+  }
   await shoot(page, "vote-flying");
   const seen = await outcome(page);
+  if (seen.record.sent === null) throw new Missing("flying words");
   const place = await page.evaluate((number) => eyes.chosenPlace(number), chosen);
   return { ...seen, looks, place, chosen };
 }

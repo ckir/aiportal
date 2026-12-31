@@ -17,6 +17,7 @@
   <link rel="preload" href="{{ url_for('static', filename='text-greek.woff2') }}" as="font" type="font/woff2" crossorigin>
   {% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  <script type="module" src="{{ url_for('static', filename='site.js') }}"></script>
 </head>
 {# A refusal or an error is no page of its address, so the endpoint's name would say something untrue. #}
 {% set page = "message" if error else request.endpoint %}

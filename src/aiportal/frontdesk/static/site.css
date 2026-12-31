@@ -509,6 +509,59 @@ tbody tr { border-top: 1px solid var(--line); }
 }
 
 
+/* The reading glass */
+
+.canvas[data-glass] {
+  overflow: hidden;
+  touch-action: pan-y;
+}
+.canvas[data-glass].glass-ready { cursor: none; }
+
+.glass {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px #ffffff, 0 0 0 4px #00000080, 0 1.1rem 2.5rem -0.4rem #000000cc;
+  cursor: none;
+}
+
+.canvas .glass-handle {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  touch-action: none;
+  cursor: grab;
+}
+.canvas .glass-handle::before {
+  display: block;
+  width: 1.75rem;
+  height: 0.35rem;
+  border-radius: 99rem;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--wall-deep), 0 2px 6px #00000099;
+  content: "";
+}
+
+@media (pointer: coarse) {
+  .canvas[data-glass].glass-ready, .glass { cursor: auto; }
+  .canvas .glass-handle {
+    display: grid;
+    justify-items: center;
+    align-items: end;
+    padding-bottom: 0.55rem;
+  }
+}
+
+
 /* On real paper: black on white, without the wall and what only a screen can use. */
 @media print {
   :root, .sheet, .card, .slips article {
