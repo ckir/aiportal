@@ -12,17 +12,18 @@ import re
 import struct
 from collections.abc import Sequence
 from dataclasses import dataclass
+from operator import mul
 from pathlib import Path
 
-WAY = 1  # raised whenever the same input would give another painting
+WAY = 2  # raised whenever the same input would give another painting
 SIZE = 2048  # the side of the square in which strokes are measured
+NEAR_X: tuple[int, int, int] = (644, 704, 764)
+NEAR_Y: tuple[int, int, int] = (80, 192, 304)
+NEAR_SIDE = 640
 
 _MIN_WORDS = 40
 _FIELD_SIDE = SIZE // 4  # 512
 _STEP = 5.0
-_PLACE_X = (604, 704, 804)
-_PLACE_Y = (200, 250, 300)
-_PLACE_SIDE = 640
 _FONT_PATH = Path(__file__).resolve().parent / "fonts" / "stroke.ttf"
 
 _CLAUSE_SPLIT = re.compile(r"(?<=[,;·:—–.!?])\s+")
@@ -48,72 +49,39 @@ class Painted:
     strokes: tuple[Stroke, ...]
 
 
-def near_place(strokes: Sequence[Stroke]) -> int:
-    """Choose the finest of the nine 640x640 detail places by length-weighted mean band."""
-    weights = [0.0] * 9
-    band_sums = [0.0] * 9
+def _choose_near_place(detail: array.array) -> int:
+    """Choose the close-view place (0..8) with the strongest center-weighted picture detail."""
+    n = _FIELD_SIDE
+    scale = SIZE // n
+    side = NEAR_SIDE // scale
+    half = (side - 1) / 2.0
+    weights = [1.0 - 0.8 * abs(i - half) / half for i in range(side)]
 
-    for stroke in strokes:
-        pts = stroke.points
-        n_coords = len(pts)
-        if n_coords < 4:
-            continue
-        band = stroke.band
-        for place_idx in range(9):
-            x0 = _PLACE_X[place_idx % 3]
-            y0 = _PLACE_Y[place_idx // 3]
-            x1 = x0 + _PLACE_SIDE
-            y1 = y0 + _PLACE_SIDE
-            inside = 0.0
-            for i in range(0, n_coords - 2, 2):
-                inside += _clipped_length(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], x0, y0, x1, y1)
-            if inside > 0.0:
-                weights[place_idx] += inside
-                band_sums[place_idx] += inside * band
+    scores: list[float] = []
+    for y0 in NEAR_Y:
+        fy0 = y0 // scale
+        for x0 in NEAR_X:
+            fx0 = x0 // scale
+            total = 0.0
+            for dy in range(side):
+                row = (fy0 + dy) * n + fx0
+                total += sum(map(mul, detail[row : row + side], weights)) * weights[dy]
+            scores.append(total)
 
-    best_place = 4
-    best_mean = math.inf
-    for place_idx in range(9):
-        w = weights[place_idx]
-        if w > 0.0:
-            mean = band_sums[place_idx] / w
-            if mean < best_mean:
-                best_mean = mean
-                best_place = place_idx
-    return best_place
+    best = max(scores)
+    if best <= min(scores):
+        return 4
+    return scores.index(best)
 
 
-def _clipped_length(
-    ax: float,
-    ay: float,
-    bx: float,
-    by: float,
-    x0: float,
-    y0: float,
-    x1: float,
-    y1: float,
-) -> float:
-    """Exact length of segment (ax, ay)-(bx, by) inside [x0, x1] x [y0, y1] via Liang-Barsky."""
-    dx = bx - ax
-    dy = by - ay
-    seg_len = math.hypot(dx, dy)
-    if seg_len == 0.0:
-        return 0.0
-    t0 = 0.0
-    t1 = 1.0
-    for p, q in ((-dx, ax - x0), (dx, x1 - ax), (-dy, ay - y0), (dy, y1 - ay)):
-        if p == 0.0:
-            if q < 0.0:
-                return 0.0
-        else:
-            r = q / p
-            if p < 0.0:
-                t0 = max(t0, r)
-            else:
-                t1 = min(t1, r)
-            if t0 >= t1:
-                return 0.0
-    return (t1 - t0) * seg_len
+def near_place(picture: bytes) -> int:
+    """Choose the close-view place (0..8) from the picture's own detail."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(picture)) as src:
+        image = src.convert("RGB").resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    _, _, _, detail = _compute_field(image)
+    return _choose_near_place(detail)
 
 
 def _supported_codepoints(font_path: Path) -> set[int]:
@@ -273,8 +241,8 @@ def _pil_blur_array(vals: array.array, side: int, sigma: float) -> array.array:
     return array.array("f", (lo + p * inv for p in blurred.tobytes()))
 
 
-def _compute_field(image) -> tuple[array.array, array.array, array.array]:
-    """Compute tangent unit field (ca, sa) and stroke band spacing (sep) on a 512x512 grid."""
+def _compute_field(image) -> tuple[array.array, array.array, array.array, array.array]:
+    """Compute tangent unit field (ca, sa), band spacing (sep), and raw detail (d) on a 512x512 grid."""
     from PIL import Image, ImageFilter
 
     n = _FIELD_SIDE
@@ -351,7 +319,7 @@ def _compute_field(image) -> tuple[array.array, array.array, array.array]:
             sep0[idx] = 25.0 - 15.8 * dv
 
     sep = _pil_blur_array(sep0, n, 2.5)
-    return ca, sa, sep
+    return ca, sa, sep, d
 
 
 def _trace_lines(
@@ -683,7 +651,7 @@ def paint(picture: bytes, sentences: Sequence[str], *, seed: int, answer: bool) 
         image = src.convert("RGB").resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
     rng = random.Random(seed)
-    ca, sa, sep = _compute_field(image)
+    ca, sa, sep, detail = _compute_field(image)
     lines = _trace_lines(ca, sa, sep, rng)
     font_path = str(_FONT_PATH)
     raw_strokes, adv = _select_strokes(lines, units, len(sentences), image, font_path, rng)
@@ -725,9 +693,9 @@ def paint(picture: bytes, sentences: Sequence[str], *, seed: int, answer: bool) 
         640: _webp_bytes(full_canvas, 640, 50),
         1120: _webp_bytes(full_canvas, 1120, 50),
     }
-    place = near_place(strokes_tuple)
-    px0 = _PLACE_X[place % 3]
-    py0 = _PLACE_Y[place // 3]
+    place = _choose_near_place(detail)
+    px0 = NEAR_X[place % 3]
+    py0 = NEAR_Y[place // 3]
     near_canvas = _render(
         image,
         soft_px,
@@ -736,7 +704,7 @@ def paint(picture: bytes, sentences: Sequence[str], *, seed: int, answer: bool) 
         adv,
         font_path,
         1.5,
-        (px0, py0, px0 + _PLACE_SIDE, py0 + _PLACE_SIDE),
+        (px0, py0, px0 + NEAR_SIDE, py0 + NEAR_SIDE),
         True,
     )
     near_blob = _webp_bytes(near_canvas, 720, 42)

@@ -12,7 +12,16 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 
-from aiportal.brushwork import SIZE, WAY, Painted, Stroke, near_place, paint
+from aiportal.brushwork import (
+    NEAR_SIDE,
+    NEAR_X,
+    NEAR_Y,
+    SIZE,
+    WAY,
+    Painted,
+    near_place,
+    paint,
+)
 from aiportal.pictures import prepare
 
 # Exactly 40 supported words (12 + 11 + 10 + 7) plus two unsupported CJK characters ("日本"),
@@ -57,26 +66,29 @@ def _make_picture(side: int = 512) -> bytes:
     return prepare(buf.getvalue()).full
 
 
-def _make_detail_in_one_place(place_col: int, place_row: int, side: int = 512) -> bytes:
-    """A smooth picture with sharp high-contrast stripes only inside one of the nine places."""
-    img = Image.new("RGB", (side, side), (120, 124, 130))
+def _make_detail_at(cx: int, cy: int, side: int = 512) -> bytes:
+    """A flat picture with a sharp high-contrast patch centered at (cx, cy) in SIZE coordinates."""
+    img = Image.new("RGB", (side, side), (124, 124, 124))
     draw = ImageDraw.Draw(img)
-    for y in range(0, side, 16):
-        v = 95 + int(50 * y / side)
-        draw.rectangle((0, y, side, y + 16), fill=(v, v, v))
-    left = (604, 704, 804)[place_col]
-    top = (200, 250, 300)[place_row]
-    cx = (left + 120 if place_col == 0 else left + 520 if place_col == 2 else left + 320) * side // SIZE
-    cy = (top + 120 if place_row == 0 else top + 520 if place_row == 2 else top + 320) * side // SIZE
-    half = 48 * side // 512
+    px = cx * side // SIZE
+    py = cy * side // SIZE
+    half = 24 * side // 512
     step = 4
-    for y in range(cy - half, cy + half, step):
-        for x in range(cx - half, cx + half, step):
+    for y in range(max(0, py - half), min(side, py + half), step):
+        for x in range(max(0, px - half), min(side, px + half), step):
             col = (245, 245, 245) if ((x // step) + (y // step)) % 2 == 0 else (15, 15, 15)
             draw.rectangle((x, y, x + step - 1, y + step - 1), fill=col)
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return prepare(buf.getvalue()).full
+
+
+def _make_flat_picture(side: int = 512) -> bytes:
+    """A uniform grey picture with no detail (raw PNG bytes; pictures.prepare refuses one colour)."""
+    img = Image.new("RGB", (side, side), (128, 128, 128))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
 
 
 def _webp_size(data: bytes) -> tuple[int, int]:
@@ -123,7 +135,7 @@ def test_the_same_input_gives_the_same_painting(
     english_painting: Painted,
     english_answer: Painted,
 ):
-    assert WAY == 1
+    assert WAY == 2
     assert SIZE == 2048
     assert isinstance(english_painting, Painted)
 
@@ -213,42 +225,56 @@ def test_a_face_has_its_sizes_and_an_answer_only_one(
     assert english_answer.strokes == english_painting.strokes
 
 
-@pytest.mark.parametrize(("col", "row", "place"), [(0, 0, 0), (2, 2, 8)])
-def test_the_close_detail_is_the_finest_place(col: int, row: int, place: int):
-    pic = _make_detail_in_one_place(place_col=col, place_row=row)
+def test_near_grid_constants_are_rising_and_inside_the_square():
+    assert NEAR_SIDE == 640
+    for coords in (NEAR_X, NEAR_Y):
+        assert len(coords) == 3
+        assert all(type(v) is int for v in coords)
+        assert coords[0] < coords[1] < coords[2]
+        assert 0 <= coords[0] and coords[2] + NEAR_SIDE <= SIZE
+    assert NEAR_Y[0] < 200
+
+
+@pytest.mark.parametrize(
+    ("cx", "cy", "expected_col", "expected_row"),
+    [
+        (1024, 160, 1, 0),  # high up, above y = 200
+        (1024, 880, 1, 2),  # low
+        (680, 512, 0, None),  # left
+        (1370, 512, 2, None),  # right
+    ],
+)
+def test_near_place_follows_the_pictures_detail(
+    cx: int,
+    cy: int,
+    expected_col: int | None,
+    expected_row: int | None,
+):
+    pic = _make_detail_at(cx, cy)
+    place = near_place(pic)
+    assert place in range(9)
+    assert near_place(pic) == place
+    col, row = place % 3, place // 3
+    if expected_col is not None:
+        assert col == expected_col
+    if expected_row is not None:
+        assert row == expected_row
+    assert NEAR_X[col] <= cx <= NEAR_X[col] + NEAR_SIDE
+    assert NEAR_Y[row] <= cy <= NEAR_Y[row] + NEAR_SIDE
+
+
+def test_a_picture_without_detail_chooses_the_middle_place():
+    flat = _make_flat_picture()
+    assert near_place(flat) == 4
+
+
+@pytest.mark.parametrize(("cx", "cy", "expected_row"), [(1024, 160, 0), (1024, 880, 2)])
+def test_paint_uses_the_pictures_detail_for_the_close_view(cx: int, cy: int, expected_row: int):
+    pic = _make_detail_at(cx, cy)
     painted = paint(pic, _ENGLISH, seed=23, answer=False)
     assert painted is not None
-    assert painted.near_place == place
-
-
-def test_the_place_is_chosen_by_the_length_inside():
-    def mk(band: float, points: tuple[int, ...]) -> Stroke:
-        return Stroke(band=band, size=band, gap=0.0, dark=True, sentence=0, text="word", points=points)
-
-    # Empty list -> middle place 4.
-    assert near_place([]) == 4
-
-    # Strokes outside all nine places -> middle place 4.
-    assert near_place([mk(5.0, (10, 10, 100, 10))]) == 4
-
-    # All nine places overlap. A corner place alone holds what lies left of 704 or right of 1344 and, at once,
-    # above 250 or below 890.
-    top_left = mk(10.0, (610, 225, 690, 225))
-    top_right = mk(10.0, (1360, 225, 1440, 225))
-    bot_left = mk(10.0, (610, 915, 690, 915))
-    bot_right = mk(10.0, (1360, 915, 1440, 915))
-    assert [near_place([s]) for s in (top_left, top_right, bot_left, bot_right)] == [0, 2, 6, 8]
-
-    # Two equal places (0 and 8) -> first in reading order (0).
-    assert near_place([bot_right, top_left]) == 0
-
-    # A crossing stroke is counted in each place by its inside length; the finer stroke beside it decides.
-    crossing = mk(20.0, (604, 225, 1444, 225))
-    assert near_place([crossing, mk(5.0, (610, 225, 690, 225))]) == 0
-    assert near_place([crossing, mk(5.0, (1360, 225, 1440, 225))]) == 2
-    # Coarse strokes left and right leave the middle place the finest: they lie outside it.
-    left, right = mk(20.0, (610, 225, 690, 225)), mk(20.0, (1360, 225, 1440, 225))
-    assert near_place([left, right, mk(5.0, (900, 225, 1000, 225))]) == 1
+    assert painted.near_place == near_place(pic)
+    assert painted.near_place // 3 == expected_row
 
 
 def test_too_few_words_give_no_painting(sample_picture: bytes, english_painting: Painted):
