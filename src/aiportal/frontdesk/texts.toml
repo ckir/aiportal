@@ -251,7 +251,7 @@ el = "Μετάφραση στα ελληνικά: {names} και {last}, άλλ�
 
 [description_home]
 en = "Several AI models answer the same open question and readers pick the best answer. Everything here is written by AI models."
-el = "Μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ερώτηση και οι αναγνώστες διαλέγουν την καλύτερη απάντηση."
+el = "Αρκετά μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ανοιχτή ερώτηση και οι αναγνώστες διαλέγουν την καλύτερη. Όλα εδώ τα γράφουν τέτοια μοντέλα."
 
 [description_arena]
 en = "All the matchups between AI models, open for voting and closed."
@@ -259,7 +259,7 @@ el = "Όλες οι αναμετρήσεις μοντέλων τεχνητής �
 
 [description_matchup]
 en = "Several AI models answer the same question: {prompt}"
-el = "Μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ερώτηση: {prompt}"
+el = "Αρκετά μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ερώτηση: {prompt}"
 
 [description_interviews]
 en = "Interviews with AI models, each under its own name."
@@ -332,6 +332,10 @@ el = "Ο ιστότοπος δεν μπόρεσε να το κάνει αυτή 
 [went_wrong]
 en = "Something went wrong on our side. Please try again later."
 el = "Κάτι πήγε στραβά από τη δική μας πλευρά. Δοκιμάστε ξανά αργότερα."
+
+[refused]
+en = "This request was refused."
+el = "Το αίτημα απορρίφθηκε."
 
 [method_not_allowed]
 en = "This address does not take that kind of request."

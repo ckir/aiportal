@@ -87,6 +87,7 @@ _CANNOT_READ = named("cannot_read")
 _CANNOT_SAVE = named("cannot_save")
 _CANNOT_DO = named("cannot_do")
 _WENT_WRONG = named("went_wrong")
+_REFUSED = named("refused")
 _HTTP_MESSAGES = {
     404: _NOT_FOUND,
     405: named("method_not_allowed"),
@@ -484,6 +485,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         if request.method == "POST" and request.content_length is None:
             abort(411)
 
+    @app.before_request
+    def greek_without_slash():
+        # Werkzeug's own redirect is absolute, with the scheme the proxy used: one more step for the reader.
+        if request.path == "/el" and request.method in ("GET", "HEAD"):
+            return redirect(url_for("home", language="el"), 308)
+        return None
+
     @app.after_request
     def add_headers(response):
         response.headers.update(_HEADERS)
@@ -529,8 +537,10 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         name = _HTTP_MESSAGES.get(error.code)
         if name is not None:
             said = _t(name)
-        else:  # Werkzeug's own name of the status is English only
-            said = error.name if language_of(request.path) == "en" else _t(_CANNOT_DO)
+        elif language_of(request.path) == "en":  # Werkzeug's own name of the status is English only
+            said = error.name
+        else:
+            said = _t(_REFUSED) if error.code < 500 else _t(_CANNOT_DO)
         page, status, headers = _message(error.code, said, posted_matchup())
         # The error's own headers, such as the methods a 405 allows.
         headers.update((name, value) for name, value in error.get_headers() if name != "Content-Type")

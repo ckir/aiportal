@@ -2,6 +2,7 @@
 
 import html
 import re
+import sqlite3
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -53,26 +54,90 @@ def pieces(made):
             "/questions/q01", "/models/alpha-1", "/models/gamma-3")
 
 
-def greek_pages(db):
-    """Every kind of page under /el/ in the states that show the site's own words."""
-    empty = [page("/el" + path) for path in PAGES]
+def says(response, name):
+    """The answer's text, which holds the Greek of the catalogue's `name`."""
+    text = text_of(response)
+    assert TEXTS[name]["el"] in html.unescape(text), name
+    return text
+
+
+def vote(client, matchup, choice="1", **data):
+    token, _ = form(client.get(f"/el/matchup/{matchup}"))
+    return client.post(f"/el/matchup/{matchup}/react", data={"token": token, "choice": choice} | data)
+
+
+def refused_requests(made, patch):
+    """One answer for each error message a request can bring about under /el/."""
+    open_one = f"/el/matchup/{made['open']}/react"
+    seen = [says(browser().get("/el/nothing"), "not_found"),
+            says(browser().post("/el/arena", data={"x": "1"}), "method_not_allowed"),
+            says(browser().post("/el/arena"), "length_required"),
+            says(browser("10.0.11.1").post(open_one, data={"x": "a" * 20_000}), "too_large"),
+            says(browser("10.0.12.1").post(open_one, data={"choice": "1"}), "out_of_date"),
+            says(browser("10.0.13.1").post(open_one, headers={"Origin": "https://elsewhere.test"}, data={"x": "1"}),
+                 "foreign_request"),
+            says(browser("").get(f"/el/matchup/{made['open']}"), "unavailable"),
+            says(browser("").post(open_one, data={"choice": "1"}), "unavailable"),
+            says(browser("10.0.14.1").post(f"/el/matchup/{made['closed']}/react", data={"choice": "1"}),
+                 "voting_closed"),
+            says(browser("10.0.15.1").post("/el/privacy/stop", data={"value": "x"}), "stop_out_of_date")]
+    for _ in range(CONFIG.reactions_per_minute):
+        browser("10.0.16.1").post("/el/privacy/stop", data={"value": "x"})
+    seen.append(says(browser("10.0.16.1").post("/el/privacy/stop", data={"value": "x"}), "too_many"))
+
+    counted = browser("10.0.17.1")
+    assert vote(counted, made["open"], count="yes").status_code == 303
+    value = re.search(r'name="value" value="([^"]*)"', page("/el/privacy", counted)).group(1)
+    voting = browser("10.0.18.1")
+    token, _ = form(voting.get(f"/el/matchup/{made['open']}"))
+
+    def fail(error):
+        def raising(*args, **kwargs):
+            raise error("private text")
+        return raising
+
+    patch.setattr("aiportal.frontdesk.app.record_reaction", fail(sqlite3.OperationalError))
+    patch.setattr("aiportal.counting.stop", fail(sqlite3.OperationalError))
+    seen.append(says(voting.post(open_one, data={"token": token, "choice": "1"}), "cannot_save"))
+    seen.append(says(counted.post("/el/privacy/stop", data={"value": value}), "cannot_do"))
+    patch.setattr("aiportal.frontdesk.app.list_matchups", fail(sqlite3.OperationalError))
+    seen.append(says(browser().get("/el/arena"), "cannot_read"))
+    patch.setattr("aiportal.frontdesk.app.list_matchups", fail(RuntimeError))
+    seen.append(says(browser().get("/el/arena"), "went_wrong"))
+    return seen
+
+
+def greek_pages(db, clock, monkeypatch, roster):
+    """Every kind of page under /el/: with nothing published; filled, with a duel open, voted on (counted, not
+    counted, skipped) and closed, for a reader who is counted and one who is not; a model with nothing
+    published; every error message that a request can bring about, the server's failures made to happen; and,
+    a day later, with no duel open."""
+    seen = [page("/el" + path) for path in PAGES]
     made = filled(db)
+    # One more request for two models: the third keeps one, which has a text of its own.
+    add_matchup(db, editors=("alpha-1", "beta-2"), published_at=T0 - timedelta(days=3), prompt=GREEK_PROMPT)
     voter = browser("198.51.100.1")
-    token, _ = form(voter.get(f"/el/matchup/{made['open']}"))
-    assert voter.post(f"/el/matchup/{made['open']}/react",
-                      data={"token": token, "choice": "1", "count": "yes"}).status_code == 303
+    assert vote(voter, made["open"], count="yes").status_code == 303
     second = browser("198.51.100.2")  # one network: its vote is not counted
     third = browser("198.51.100.3")
-    for client, choice in ((second, "1"), (third, "skip")):
-        token, _ = form(client.get(f"/el/matchup/{made['open']}"))
-        client.post(f"/el/matchup/{made['open']}/react", data={"token": token, "choice": choice})
-    assert TEXTS["already_voted"]["el"] in html.unescape(page(f"/el/matchup/{made['open']}", second))
-    assert TEXTS["skipped"]["el"] in page(f"/el/matchup/{made['open']}", third)
-    seen = [page("/el" + path) for path in (*PAGES, *pieces(made))]
+    vote(second, made["open"])
+    vote(third, made["open"], "skip")
+    bare = f"/models/{roster.editors[0].id}"
+    seen += [page("/el" + path) for path in (*PAGES, *pieces(made), bare)]
     seen += [page(f"/el/matchup/{made['open']}", client) for client in (voter, second, third)]
     seen.append(page("/el/privacy", voter))
-    seen.append(text_of(browser().get("/el/nothing")))
-    return empty + seen
+    other = add_matchup(db, prompt=GREEK_PROMPT, published_at=T0 - timedelta(minutes=1))
+    seen.append(says(voter.get(f"/el/matchup/{other}"), "browser_is_counted"))
+    delivered = TEXTS["delivered_many"]["el"].format(delivered=2, requested=2)
+    seen.append(page("/el/models/alpha-1"))
+    assert delivered in seen[-1]
+    with monkeypatch.context() as patch:
+        seen += refused_requests(made, patch)
+    clock.advance(days=2)
+    seen.append(says(browser().get("/el/"), "none_open"))
+    for name in ("no_requests", "nothing_under_byline"):
+        says(browser().get("/el" + bare), name)  # the page is among those above
+    return seen
 
 
 @pytest.mark.parametrize(("path", "language"), [("/", "en"), ("/el", "el"), ("/el/", "el"), ("/el/arena", "el"),
@@ -98,11 +163,6 @@ def test_the_switch_names_each_language_in_itself(app):
     assert '<a class="switch" href="/" lang="en">English</a>' in page("/el/")
 
 
-def test_the_address_without_the_slash_leads_to_the_greek_front_page(app):
-    response = browser().get("/el")
-    assert response.status_code == 308 and response.headers["Location"].endswith("/el/")
-
-
 def test_the_banner_says_on_greek_pages_that_the_greek_is_a_translation(app):
     assert TEXTS["banner"]["en"] == "Everything on this site is written by AI models."
     assert "Τα ελληνικά είναι μετάφραση από τεχνητή νοημοσύνη." in page("/el/")
@@ -117,9 +177,9 @@ def links(text):
     return found
 
 
-def test_a_greek_page_links_only_to_greek_pages(app, db):
+def test_a_greek_page_links_only_to_greek_pages(app, db, clock, monkeypatch, roster):
     checked = 0
-    for text in greek_pages(db):
+    for text in greek_pages(db, clock, monkeypatch, roster):
         for tag, address in links(text):
             internal = address.removeprefix(SITE)
             if not internal.startswith("/") or 'class="switch"' in tag or 'class="original"' in tag:
@@ -131,14 +191,14 @@ def test_a_greek_page_links_only_to_greek_pages(app, db):
     assert checked > 50
 
 
-def test_no_english_of_the_catalogue_stands_on_a_greek_page(app, db):
+def test_no_english_of_the_catalogue_stands_on_a_greek_page(app, db, clock, monkeypatch, roster):
     english = set()
     for entry in TEXTS.values():
         longest = max(re.split(r"\{\w+\}", entry["en"]), key=len).strip()
         if len(longest.split()) > 1:
             english.add(longest)
     assert len(english) > 40
-    for text in greek_pages(db):
+    for text in greek_pages(db, clock, monkeypatch, roster):
         read = html.unescape(text)
         assert not [words for words in english if words in read]
 
@@ -211,10 +271,25 @@ def test_an_unreadable_database_on_a_greek_page(app, db):
     assert TEXTS["cannot_read"]["el"] in text and '<a href="/el/privacy">' in text
 
 
-def test_a_status_the_catalogue_lacks(app, db, monkeypatch):
-    monkeypatch.setattr("aiportal.frontdesk.app.list_matchups", lambda db: abort(418))
-    assert "I&#39;m a teapot" in text_of(browser().get("/arena"))
-    assert TEXTS["cannot_do"]["el"] in text_of(browser().get("/el/arena"))
+@pytest.mark.parametrize(("status", "name", "greek"), [(418, "I&#39;m a teapot", "refused"),
+                                                      (501, "Not Implemented", "cannot_do")])
+def test_a_status_the_catalogue_lacks(app, db, monkeypatch, status, name, greek):
+    monkeypatch.setattr("aiportal.frontdesk.app.list_matchups", lambda db: abort(status))
+    english, el = browser().get("/arena"), browser().get("/el/arena")
+    assert english.status_code == el.status_code == status
+    assert name in text_of(english) and TEXTS[greek]["el"] in text_of(el)
+
+
+@pytest.mark.parametrize("method", ["get", "head"])
+def test_el_leads_to_the_greek_front_page_by_one_relative_step(db, tmp_path, clock, roster, method):
+    counted = []
+    client = create_app(db_file=tmp_path / "a.db", config=CONFIG, roster=roster, secret=SECRET, clock=clock,
+                        timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR, count_page=counted.append).test_client()
+    response = getattr(client, method)("/el", follow_redirects=False)
+    assert response.status_code == 308 and response.headers["Location"] == "/el/"
+    assert counted == []
+    assert client.get("/el", follow_redirects=True).status_code == 200
+    assert counted == ["home"]
 
 
 def test_the_stop_form_and_its_cookies_under_el(app, db):
