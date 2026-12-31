@@ -204,6 +204,9 @@ rm -f /var/lib/aiportal/aiportal.db.replaced /var/lib/aiportal/aiportal.db.repla
 
 ### Before the release with the gallery
 
+If a preview is up, first take it down ([Taking it down](../preview/README.md#taking-it-down)): the live Caddyfile
+then holds the preview's block too, and installing the shipped file would silently remove the preview's address.
+
 The site's texts travel compressed: one line of the Caddyfile, which the release does not install. In the working
 repository, with `COMMIT` checked out, first the difference:
 
@@ -241,6 +244,32 @@ That the texts now travel compressed shows in a `content-encoding: zstd` line of
 ```sh
 curl -sSI -H 'Accept-Encoding: zstd' https://kirgoussios.com/about
 ```
+
+### After the release with the gallery
+
+The gallery paints faces another way, and until a face is painted anew it stands without its close view. So do this
+at once after the release, which has started the timers again. `faces-repaint` does not run beside a firing: the step
+stops the newsroom's timer, waits until its service is at rest (a firing under way can take nearly two hours), paints,
+and starts the timer again, also when the painting fails or you break it off. The painting itself takes about three
+minutes and calls no model. In a shell that sets no `AIPORTAL_*` variable:
+
+```sh
+(trap 'systemctl --user start aiportal-newsroom.timer' EXIT &&
+  systemctl --user stop aiportal-newsroom.timer &&
+  while state="$(systemctl --user show aiportal-newsroom.service -p ActiveState --value)" &&
+      test "$state" != inactive && test "$state" != failed; do echo "waiting, the newsroom is $state"; sleep 30; done &&
+  { test "$state" = inactive || test "$state" = failed; } &&
+  ~/.local/share/aiportal-runtime/newsroom/.venv/bin/aiportal faces-repaint) &&
+  systemctl --user is-active --quiet aiportal-newsroom.timer &&
+  echo "the faces: done" || echo "the faces: STOPPED, see above"
+```
+
+It says one line for each model and language: `painted`, `nothing to paint`, or `failed:` with the reason. A failed
+face stays as it was, without its close view; run the step again, or leave it to the firings, which try it from the
+next day on. The program does not report which way a stored face was painted (`newsroom-status` only counts faces),
+so these lines are what shows it. If the last line is not there, look that the timer runs:
+`systemctl --user is-active aiportal-newsroom.timer` says `active`, and otherwise
+`systemctl --user start aiportal-newsroom.timer` starts it.
 
 ## Going back
 

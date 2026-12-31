@@ -22,6 +22,9 @@ written to the disk. The newest four closed duels that have a Greek translation 
 there a second time, as new duels open for 7 days and without votes, so that there is something to vote on. The closed originals stay, because the faces are painted from them, so their pages,
 their authors' pages and the lists tell who wrote the same answers in the copies.
 
+Withdrawn portraits, interviews and translations are in the copy too, the portraits with their pictures; no page
+shows them, and on the host only root can enter the folder.
+
 The script refuses a database with a table or column it does not know. Then somebody has to decide what becomes of it,
 in `TABLES` and `_DELETIONS`.
 

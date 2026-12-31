@@ -274,7 +274,7 @@ def test_the_application_starts_from_the_preview_settings(tmp_path): ... # their
 
 ## Going back
 
-`release.py` prints the way back; the database is the same. The Caddy line may stay. Visitors get the former look; Greek addresses answer 404; faces are repainted the former way by the next firings. A page left open from the new release still votes: its form needs no script.
+`release.py` prints the way back; the database is the same. The Caddy line may stay. Visitors get the former look; Greek addresses answer 404; faces are repainted the former way by the next firings. A page left open from the new release cannot vote on the former one as it stands. At an English address it gets "This page is out of date. Reload it and try again" (the form token now carries a language, which the former code refuses), and after a reload the vote counts. At a Greek address it gets 404, as every Greek address does; the reader votes at the address without `/el`. No vote is lost or counted twice.
 
 ## Order
 
