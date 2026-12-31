@@ -324,18 +324,9 @@ async function vote(browser, { path }) {
   await page.evaluate((selector) => document.querySelector(selector).focus(), button(chosen));
   page.clear();
   await page.key("Enter");
-  let looks;
-  try {
-    looks = await page.evaluate((number) => eyes.twoLooks(number), chosen);
-  } catch (error) {
-    if (/context was destroyed|Cannot find (default execution )?context|navigated or closed/.test(error.message)) {
-      throw new Missing("flying words");
-    }
-    throw error;
-  }
+  const looks = await page.evaluate((number) => eyes.twoLooks(number), chosen);
   await shoot(page, "vote-flying");
   const seen = await outcome(page);
-  if (seen.record.sent === null) throw new Missing("flying words");
   const place = await page.evaluate((number) => eyes.chosenPlace(number), chosen);
   return { ...seen, looks, place, chosen };
 }

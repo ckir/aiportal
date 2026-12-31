@@ -260,7 +260,6 @@ def machine_was_busy(seen: dict) -> str | None:
     return "the flight ended early, after four late frames of six" if late and flights(seen)[0] < 1200 else None
 
 
-@waits_for(6)
 def test_the_words_of_the_last_answer_paint_its_author_on_a_phone(site, play):
     for again in (True, False):
         with site.open_duel() as duel:
@@ -294,7 +293,6 @@ def test_the_words_of_the_last_answer_paint_its_author_on_a_phone(site, play):
     assert seen["wide"] <= 360
 
 
-@waits_for(6)
 def test_a_vote_whose_strokes_are_slow_shows_all_else_at_once(site, play):
     with site.open_duel() as duel:
         seen = play("vote-slow-strokes", path=f"/matchup/{duel}")
@@ -306,7 +304,6 @@ def test_a_vote_whose_strokes_are_slow_shows_all_else_at_once(site, play):
         assert seen["focus"]
 
 
-@waits_for(6)
 def test_a_vote_from_a_page_out_of_date_is_refused_in_the_page(site, play):
     with site.open_duel() as duel:
         path = f"/matchup/{duel}"
@@ -318,7 +315,6 @@ def test_a_vote_from_a_page_out_of_date_is_refused_in_the_page(site, play):
     assert seen["reloaded"] == {"path": path, "status": 200}
 
 
-@waits_for(6)
 def test_a_vote_after_the_close_is_refused_in_the_page(site, play):
     with site.open_duel() as duel:
         path = f"/matchup/{duel}"
@@ -332,7 +328,6 @@ def test_a_vote_after_the_close_is_refused_in_the_page(site, play):
     assert seen["reloaded"] == {"path": path, "status": 200}
 
 
-@waits_for(6)
 @pytest.mark.parametrize("fault", ["blocked", "gateway"])
 def test_a_vote_that_gets_no_page_of_the_site_is_sent_again_by_the_browser(site, play, fault):
     with site.open_duel() as duel:
@@ -344,7 +339,6 @@ def test_a_vote_that_gets_no_page_of_the_site_is_sent_again_by_the_browser(site,
         assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
 
 
-@waits_for(6)
 def test_no_overlay_comes_back_with_the_page(site, play):
     with site.open_duel() as duel:
         path = f"/matchup/{duel}"
@@ -355,7 +349,6 @@ def test_no_overlay_comes_back_with_the_page(site, play):
         assert_revealed(seen)
 
 
-@waits_for(6)
 @pytest.mark.parametrize("without", ["strokes", "picture", "canvas", "drawing"])
 def test_a_stored_vote_shows_names_and_pictures_whatever_else_fails(site, play, without):
     with site.open_duel() as duel:
@@ -373,7 +366,6 @@ def test_a_stored_vote_shows_names_and_pictures_whatever_else_fails(site, play, 
         assert seen["faults"] > 0, "nothing has failed in this test"
 
 
-@waits_for(6)
 def test_a_vote_after_one_in_a_second_tab_shows_that_one(site, play):
     with site.open_duel() as duel:
         seen = play("vote-second-tab", path=f"/matchup/{duel}")
@@ -385,7 +377,6 @@ def test_a_vote_after_one_in_a_second_tab_shows_that_one(site, play):
         assert seen["focus"]
 
 
-@waits_for(6)
 def test_a_translation_that_comes_before_the_vote_shows_its_own_cards(site, play):
     with site.open_duel(translated=False) as duel:
         path = f"/el/matchup/{duel}"
@@ -400,7 +391,6 @@ def test_a_translation_that_comes_before_the_vote_shows_its_own_cards(site, play
         assert seen["focus"]
 
 
-@waits_for(6)
 def test_a_skip_breaks_the_seals_and_nothing_flies(site, play):
     with site.open_duel() as duel:
         seen = play("skip", path=f"/matchup/{duel}")
@@ -418,7 +408,6 @@ def test_a_closed_duel_shows_its_authors_without_seal_or_flight(site, play):
     assert seen["overlays"] == 0
 
 
-@waits_for(6)
 def test_a_vote_without_motion_shows_the_chosen_picture_at_once(site, play):
     with site.open_duel() as duel:
         seen = play("vote-calm", path=f"/matchup/{duel}")
@@ -431,7 +420,6 @@ def test_a_vote_without_motion_shows_the_chosen_picture_at_once(site, play):
         assert seen["focus"]
 
 
-@waits_for(6)
 def test_a_flight_whose_frames_come_late_gives_way_to_the_picture(site, play):
     with site.open_duel() as duel:
         seen = play("vote-late-frames", path=f"/matchup/{duel}")
@@ -586,8 +574,8 @@ def test_keyboard_focus_on_the_glass_is_seen_inside_the_circle_on_light_and_dark
     "prepare",
     "strokeAt",
     "findRun",
-    pytest.param("sameCards", marks=waits_for(6)),
-    pytest.param("Pace", marks=waits_for(6)),
+    "sameCards",
+    "Pace",
 ])
 def test_the_scripts_own_functions(name):
     ran = subprocess.run(

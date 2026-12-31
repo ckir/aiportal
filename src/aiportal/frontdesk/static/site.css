@@ -598,6 +598,50 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
 }
 
 
+/* The vote: seals breaking, pictures arriving, and words in flight */
+
+.card > .canvas { position: relative; }
+.card > .canvas.flight-pending { background: var(--wall-deep); }
+.card > .canvas.flight-pending img { position: relative; z-index: 1; opacity: 0; }
+.card > .canvas .flight-paint {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.flight {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card.breaking .seal { animation: seal-close 0.45s 0.45s ease-in forwards; }
+  .card.breaking .seal .left { animation: seal-left 0.6s cubic-bezier(0.3, 0, 0.8, 0.6) forwards; }
+  .card.breaking .seal .right { animation: seal-right 0.6s cubic-bezier(0.3, 0, 0.8, 0.6) forwards; }
+  .card.breaking .seal circle,
+  .card.breaking .seal .mark { animation: seal-fade 0.15s linear forwards; }
+  .arriving img { animation: picture-arrive 0.5s ease-out both; }
+  .flight-reveal img { animation: picture-arrive 0.3s ease-out both; }
+  .card .text { transition: opacity 0.4s; }
+  .card.leaving .text { opacity: 0.18; }
+}
+@keyframes seal-close { to { width: 0; margin-right: -0.8rem; } }
+@keyframes seal-left {
+  0% { transform: none; opacity: 1; }
+  25% { opacity: 1; }
+  100% { transform: translate(-30px, 46px) rotate(-38deg); opacity: 0; }
+}
+@keyframes seal-right {
+  0% { transform: none; opacity: 1; }
+  25% { opacity: 1; }
+  100% { transform: translate(34px, 54px) rotate(42deg); opacity: 0; }
+}
+@keyframes seal-fade { to { opacity: 0; } }
+@keyframes picture-arrive { from { opacity: 0; } to { opacity: 1; } }
+
+
 /* On real paper: black on white, without the wall and what only a screen can use. */
 @media print {
   :root, .sheet, .card, .slips article {
