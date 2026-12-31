@@ -178,6 +178,13 @@ def test_the_mark_of_the_focus_is_seen_on_both_grounds():
     assert rule(".slips a:focus-visible::after")["outline"] == "3px solid var(--focus)"
 
 
+def test_the_ticked_box_is_seen_on_the_whole_wall():
+    known = GROUNDS[WALL]
+    box = value_of(rule(".consent input")["accent-color"], known)
+    for ground in ("--wall-light", "--wall", "--wall-deep"):
+        assert contrast(box, known[ground]) >= 3
+
+
 # The rest.
 
 
