@@ -64,9 +64,9 @@ The stroke format `d.s`/`d.q`; `reveal.json` and names put on cards by position;
 **Interfaces, produces:** `static_hash(folder: Path) -> str` in `app.py`: 12 hex digits of SHA-256 over the sorted relative paths and contents of all files, dotfiles left out. `url_for("static", filename=…)` gives `/static/<hash>/…`. Font families in CSS: `Portal Text` (weights 300 to 600) and `Stroke Serif` (700).
 
 - A 200 or 304 of a static file carries `Cache-Control: public, max-age=31536000, immutable`; a 404 there `no-store`, as every message.
-- `scripts/cut_fonts.py SOURCE_VF.ttf` (Adobe's release 4.005 of Source Serif, `SourceSerif4Variable-Roman.ttf`; the exact address and its SHA-256 go into the script's head) is run by hand with `uv run --no-project --with 'fonttools[woff]' python scripts/cut_fonts.py …`; the results are committed; fontTools is no dependency. It cuts Source Serif 4 at `opsz` 16, `wght` 300 to 600, without hinting, features `kern liga mark mkmk ccmp locl`, and renames the family to `Portal Text` in every name record, because "Source" is a reserved name. Latin: `U+0020-007E,U+00A0-017F,U+0192,U+02C6,U+02DA,U+02DC,U+2010-2015,U+2018-201E,U+2020-2022,U+2026,U+2030,U+2039,U+203A,U+2044,U+20AC,U+2122,U+2190-2193,U+2212`. Greek: `U+0370-03FF,U+1F00-1FFF`. Measured before: 39.5 and 18 KB. `stroke.woff2` is `src/aiportal/fonts/stroke.ttf` as it is, repacked (75 KB, fetched only by the glass).
+- `scripts/cut_fonts.py SOURCE_VF.ttf` (Adobe's release 4.005 of Source Serif, `SourceSerif4Variable-Roman.ttf`; the exact address and its SHA-256 go into the script's head) is run by hand with `uv run --no-project --with 'fonttools[woff]' python scripts/cut_fonts.py …`; the results are committed; fontTools is no dependency. It cuts Source Serif 4 at `opsz` 16, `wght` 300 to 600, without hinting, features `kern liga mark mkmk ccmp locl`, and renames the family to `Portal Text` in every name record, because "Source" is a reserved name (the script itself refuses a result whose records 1, 3, 4, 6 or 16 still hold it). Latin: `U+0020-007E,U+00A0-017F,U+0192,U+02C6,U+02DA,U+02DC,U+2010-2015,U+2018-201E,U+2020-2022,U+2026,U+2030,U+2039,U+203A,U+2044,U+20AC,U+2122,U+2190-2193,U+2212`. Greek: `U+0370-03FF,U+1F00-1FFF`. Measured before: 39.5 and 18 KB. `stroke.woff2` is `src/aiportal/fonts/stroke.ttf` as it is, repacked (75 KB, fetched only by the glass).
 - `base.html`: the icon as a file; `<link rel="preload" as="font" crossorigin>` for the Latin font, and for the Greek one on Greek pages only; the script as `<script type="module" src="…/site.js">` only once Task 5 has made the file.
-- The icon: a red seal with a white question stroke, as the demo's seal, at most 1 KB.
+- The icon: a red seal with a white question stroke, as the demo's seal, at most 1 KB, coloured by attributes (`fill`, `stroke`), without `<style>` or `style=`.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_frontdesk_static.py`
 
@@ -76,7 +76,7 @@ def test_a_static_file_may_be_kept_for_a_year_under_its_own_address_only(app):
     # the address in the page: 200, "public, max-age=31536000, immutable"; "/static/site.css" and "/static/000000000000/site.css": 404, "no-store"
 def test_the_browser_rules_are_exactly_these(app): ...                   # the header equals the constraint above, on a page, a message, a static file
 def test_the_style_sheet_names_only_files_that_exist(app): ...           # every url(…) relative, found in static/, no scheme
-def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name(): ...# name table read with struct or Pillow: no "Source" as family; every letter of texts.toml, prompts.toml and interview.toml is in one of the two files' declared unicode-range
+def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name(): ...# Pillow's getname() of the woff2 files: no "Source"; every letter of texts.toml, prompts.toml and interview.toml is in one of the two files' declared unicode-range
 ```
 
 - [ ] **Step 2 to 4:** run, implement, run `uv run pytest -q tests/test_frontdesk_*.py`. Expected: all passed.
@@ -89,7 +89,7 @@ def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name(): ...# name 
 **Interfaces, produces:**
 - `tests/browser_site.py`: `browser_site(folder) -> ContextManager[Site]`, with `Site.url` and `Site.db`: the real application by `werkzeug.serving.make_server("127.0.0.1", 0, …, threaded=True)`, `site_url` its own address, cookies without `secure`, `client_address_header = ""`. Its database: three models with portraits, faces and answer paintings in both languages, one open duel of long answers (over 200 words each), one closed duel, one interview, a Greek translation of all; one model without a portrait. The pictures are drawn with Pillow (a gradient with an ellipse) and the strokes laid over them in about 300 curves whose words are those of the texts, in the stored form of `paintings._strokes`: no run of the painting engine.
 - `cdp.mjs`: `launch()`, and pages in a browser context of their own: `open(url, {width, height, scale, touch, calm, script, slowdown})`, `evaluate`, `click`, `key`, `drag(from, to)` with touch events, `resize`, `block(pattern)`, `delay(pattern, ms)`, `requests()` with each one's bytes, `messages()` with console lines and refused requests, `screenshot(path)`.
-- `run.mjs SCENARIO URL` prints one JSON object; `tests/test_frontdesk_browser.py` asserts on it. One Chrome for all scenarios of the module.
+- `run.mjs URL` is started once for the module, starts the one Chrome, reads a scenario's name a line from its input and prints one JSON object a line; `tests/test_frontdesk_browser.py` asserts on it. Every scenario closes its browser context in `finally`; at the end, or when its input closes, Chrome is ended too. The sweep over all pages uses one tab, resized and sent on, not sixty: this machine has about 2 GB free and no swap.
 - `site.test.mjs` is run by `node --test` from pytest.
 - Skipped **only** where `node` (22 or later) or `google-chrome` is not installed, or `AIPORTAL_SKIP_BROWSER` is set; a browser that is there and does not start is a failure. The plan's own gates run `pytest -rs` and accept no skip.
 
@@ -103,15 +103,15 @@ def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name(): ...# name 
 | Reduced motion: no running animation (`document.getAnimations()` is empty), the whole face at once | 3 |
 | By keyboard alone, script off: Tab reaches each answer's button in the order of the cards, Enter votes, names appear | 3 |
 | Glass: its canvas is not blank and does not stand over the middle at the start; a mouse move to another stroke changes the sentence, which is in the page's text and holds the stroke's words; click goes to its element, which has the focus, on this page and, for an interview's stroke, on the interview's page; arrow keys and Enter do the same; on a Greek page the original stands under it, marked `lang="en"` | 5 |
-| Glass, touch: a tap places the glass and leaves the address as it is; a drag that starts on the painting scrolls the page; a drag on the handle moves the glass and not the page; a change of height alone does not move or clear it | 5 |
-| Vote for the last card on a phone: one POST; the overlay is there for at least 1.2 s and holds drawn words in several looks at it; after at most 3.5 s names, pictures and no overlay left; the chosen card's picture is on the screen while the words fly **and after it**, with the focus on the result line | 6 |
+| Glass, touch: a tap places the glass and leaves the address as it is; a drag that starts on the glass, beside its handle, scrolls the page, and so does one beside the glass; a drag on the handle moves the glass and not the page; a change of height alone does not move or clear it | 5 |
+| Vote for the last card on a phone, its button pressed by Enter: one POST; the overlay is there for at least 1.2 s and two looks at it 400 ms apart both hold drawn words and differ; after at most 3.5 s names, pictures and no overlay left; the chosen card's picture is on the screen while the words fly **and after it**, with the focus on the result line | 6 |
 | Vote refused (out of date, closed): the message stands in the page, the address is still the duel's, a reload answers 200. An answer without `<main>` (502): the browser submits the form itself | 6 |
 | Back and forward during the flight: no overlay left on the page that is shown again | 6 |
 | Vote with the strokes blocked, with the picture blocked, with an exception thrown in the canvas: names and pictures, no error line | 6 |
 | Vote with the POST blocked once: the browser submits the form itself; one vote stored | 6 |
 | Voted for another answer in a second tab meanwhile; a translation arrives between reading and voting: the cards are those of the page that came back, nothing flies | 6 |
-| Skip: seals break, all pictures, no overlay ever. Closed duel, reduced motion: all pictures, no seal, no overlay | 6 |
-| Processor slowed so that frames come late: the overlay appears and is gone within 1.2 s, the finished picture stands there | 6 |
+| Skip: seals break, all pictures, no overlay ever. Closed duel: all pictures, no seal, no overlay. Reduced motion: the same, and the chosen card's picture is on the screen at once | 6 |
+| Frames come late: the test has `requestAnimationFrame` wait 90 ms before each call, which leaves the preparation as fast as ever. The overlay appears and is gone within 1.2 s, the finished picture stands there. (Slowing the processor is no test of this: fourfold gave 28 to 45 ms a frame, which `Pace` rightly lets pass) | 6 |
 
 `site.test.mjs`, against the names and the exact rules in Tasks 5 and 6: `prepare`, `strokeAt` on and just beyond its edge, `sameCards` for each thing that may differ and for a skip, `Pace` at each limit and one step to either side.
 
@@ -119,7 +119,7 @@ def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name(): ...# name 
 
 ### Task 3: The look
 
-**Files:** rewrite `static/site.css`; modify all of `templates/`, `pages.py` (only: `LargeFace.picture` gets `large`), `texts.toml`, `tests/test_frontdesk_pages.py`, `tests/test_frontdesk_languages.py`, `tests/test_frontdesk_matchup.py`, `tests/test_frontdesk_portraits.py`, `tests/test_frontdesk_browser.py` (marks only), `tests/data/about.txt` (the one sentence below); create `tests/test_frontdesk_style.py`.
+**Files:** rewrite `static/site.css`; modify all of `templates/`, `pages.py` (only: `LargeFace.picture` gets `large`; `Picture` gets `language`, set from the face in `_portrait`), `texts.toml`, `tests/test_frontdesk_pages.py`, `tests/test_frontdesk_languages.py`, `tests/test_frontdesk_matchup.py`, `tests/test_frontdesk_portraits.py`, `tests/test_frontdesk_browser.py` (marks only), `tests/data/about.txt` (the one sentence below); create `tests/test_frontdesk_style.py`.
 
 **Interfaces, produces (the hooks of Tasks 5 and 6; ids, `data-strokes` and links stay as part A made them):**
 - `<body class="{{ page }}">` with the endpoint's name.
@@ -137,10 +137,10 @@ def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name(): ...# name 
 ```
 
 - Duel: the form has `data-vote`; each card is `<article class="card" id="card-N">`, sealed ones with `class="card sealed"` and the seal as inline SVG `.seal` (`aria-hidden`); on every card heading and seal stand in `.card-head`, the seal first; `data-strokes` stays on the `.canvas` in the card. `<p class="notice reaction" tabindex="-1" role="status">` holds `shown.reaction_line`; the `.notice` of `message.html` has `tabindex="-1"` too. The pictures of the cards lose `loading="lazy"`: they are at most a few, and the flight needs one at once.
-- Names of what the script adds, for the tests: `.glass` (the canvas, `tabindex="0"`), `.glass-handle` (a `<button tabindex="-1">`, shown only with `(pointer: coarse)`), `.flight` (the overlay); on a card `.breaking`; on `<main>` `.arriving`. Task 3 styles the unbroken seal, `.by-mouse`/`.by-touch` by `(pointer: coarse)`, and `.text span:target` (rose ground); Tasks 5 and 6 style only what is named here.
+- Names of what the script adds, for the tests: `.glass` (the canvas, `tabindex="0"`), `.glass-handle` (a `<button tabindex="-1">`, shown only with `(pointer: coarse)`), `.flight` (the overlay); on a card `.breaking`. Task 3 styles the unbroken seal, `.by-mouse`/`.by-touch` by `(pointer: coarse)`, and `.text span:target` (rose ground); Tasks 5 and 6 style only what is named here.
 
 **The look, decided:**
-- Colours of the demo: wall `#64190f` with a gradient from `#8a2a1b` to `#470f08`, rose `#f6cfc2`, sheet `#f7f7f5`, ink `#1f1513`, soft `#6d5a56`. Text on every ground at least 4.5 to 1 (a test computes it from the variables).
+- Colours of the demo: wall `#64190f` with a gradient from `#8a2a1b` to `#470f08`, rose `#f6cfc2`, sheet `#f7f7f5`, ink `#1f1513`, soft `#6d5a56`. Text on every ground at least 4.5 to 1: a test computes it for every colour of text the style sheet uses, half-transparent ones mixed first, against the lightest place of its ground (on the wall `#8a2a1b`). The demo's quotation, rose at 80%, has 4.43 there: it becomes full rose, 6.02.
 - On the wall: headings, faces, captions, lists. On white sheets: openings, cards, descriptions, interviews, answers, About, privacy, table. Measure of long text 42rem, 1.09rem/1.58.
 - Head: the name `aiportal` as the link home, the links in one line that wraps, the switch last; the sentence of the banner small above. On a phone at 0.8 to 0.9rem, links with at least 24 pixels of height; whatever height it needs in Greek, the rule of the first view (Task 2, 390 x 844) decides.
 - Front, wide: duel at the left, large face at the right, `min(46vw, 63vh)`; the other faces below in one row that wraps by itself for any number from 1 to 12. Narrow: duel, its first opening cut after three lines, button, face at most `min(100%, 48vh)`; the other openings are hidden by the style sheet, not left out of the page.
@@ -180,10 +180,11 @@ export function strokeAt(prepared, x, y)  // of the strokes at most band / 2 awa
 ```
 
 - Starts on `.canvas[data-glass]`: fetches `data-strokes` and `stroke.woff2` when the painting is on the screen, not before. Until both are there and the painting's `<img>` is decoded, or if one fails (`document.fonts.load` answers an empty list for a missing file, without an error), the page stays as it is and `.heard` stays hidden.
-- The glass: a circle of 23% of the painting, between 92 and 150 pixels in radius; under it the painting's `<img>` enlarged (1.55 times, 1.25 on a painting narrower than 600 pixels) as ground and as source of the colours, and the strokes drawn sharp on it, the one at its middle white with letters in `#470f08`. Where the middle covers no stroke, the last one stays. An arrow key moves it by 22 units. It starts beside the face, on the longest sentence more than 480 units from the middle, never over it.
+- The glass: a circle of 23% of the painting, between 92 and 150 pixels in radius; under it the painting's `<img>` enlarged (1.55 times, 1.25 on a painting narrower than 600 pixels) as ground and as source of the colours, and the strokes drawn sharp on it, the one at its middle white with letters in `#470f08`. Where the middle covers no stroke, the last one stays. An arrow key moves it by 22 units. It starts beside the face, on the longest sentence more than 480 units from the middle, never over it; without one so far out, on the stroke farthest from the middle; without any stroke there is no glass and `.heard` stays hidden.
 - Beside it the whole sentence, the stroke's words set off with `<mark>`; its original where there is one; the label of its piece in the label's language; the link to `href#id`. The sentence is marked with `data-language` where that is not the page's language.
 - Click, or Enter on the glass: if the piece stands on this page, the script sets `location.hash` (not `pushState`, which leaves `:target` as it was) and gives the element `tabindex="-1"` and the focus; otherwise the page of the piece is opened at `#id`, and there, as on every page, the script gives a sentence named by the address the focus.
 - Touch: a tap places the glass, nothing opens. The painting has `touch-action: pan-y`; only the handle, at least 44 pixels, inside the glass at its lower edge, has `touch-action: none`.
+- Its canvas has `min(2, devicePixelRatio)` pixels to the point.
 - It is redrawn when the painting's width changes, not its height, and a drag under way ends there; in at most one animation frame per change. No drawing while nothing moves.
 - [ ] **Steps:** the tests are already written: implement until the four glass tests and `prepare`/`strokeAt` pass and nothing else changes. Commit `A glass that reads the brush strokes`.
 
@@ -203,16 +204,18 @@ export class Pace {                               // is the flight still smooth?
 }
 ```
 
-- `Pace`, in this order: once "stop", always "stop"; "stop" when `setupMs > 600` or `hidden`; the first two calls only take the time; from the third on the time since the call before is kept, the last six of them; "stop" when four of them are over 67 ms, or `now` is 3000 ms or more after the first call.
+- `Pace`, in this order: once "stop", always "stop"; "stop" when `setupMs > 600` or `hidden`; the first two calls only take the time and answer "go"; from the third on the time since the call before is kept, the last six of them; "stop" when four of them are over 67 ms, or `now` is 3000 ms or more after the first call.
 - A card's text for `sameCards` is that of its first `.text`, never the one in `<details>`; its language that element's `lang`, else the page's.
 - Submitting `form[data-vote]` by an answer's button or by skip: the script sends the same form (`fetch`, POST, the button's name and value with it), buttons disabled meanwhile. "stay" is left to the browser.
-- **An answer came with a `<main>`:** it replaces the present one, whatever it holds: the duel after the vote, a refusal, an error; title and language switch come from the same answer. Only after a redirect does the final address go into the address bar (`replaceState`): `/react` answers no reload. No name is ever put on a card by the script.
+- **An answer came with a `<main>`:** read by `DOMParser`, it replaces the present one (`replaceWith`), whatever it holds: the duel after the vote, a refusal, an error; title and language switch come from the same answer. Only after a redirect does the final address go into the address bar (`replaceState`): `/react` answers no reload. No name is ever put on a card by the script.
 - **No answer, or one without `<main>`:** the browser submits the form itself, once: the buttons are enabled again and `requestSubmit` is called with the button that was pressed, past the script's own listener.
 - **Then one of four:**
   1. The page holds no revealed card (a refusal, an error): it stays as it came, the focus goes to its `.notice`.
-  2. `sameCards` is false, or motion is unwanted: the page stays as it came, pictures there, no seal, nothing moves.
+  2. `sameCards` is false, or motion is unwanted: the page stays as it came, pictures there, no seal, nothing moves; if a card is chosen, the page jumps so that its picture is on the screen.
   3. A skip, or a vote whose chosen card has no `.canvas[data-strokes]`: each old card's seal is put into the `.card-head` in the same place and breaks, all pictures fade in.
   4. A vote with strokes: the page moves so that the chosen card's picture is on the screen, the seals break as in 3, the other pictures fade in, and the words rise from where they stand (each sentence's element by its id) and land as strokes of the painting, in at most 3 s.
+- How a stroke lands, as in the demo the owner chose: a canvas over the picture, at most 560 pixels wide, on which each landing stroke uncovers its own pixels of the finished painting; which pixel belongs to which stroke is settled once beforehand. Mended against the demo: a pixel whose colour is no exact stroke number belongs to none and comes with the finished picture, and only the box of the strokes that landed is written, not the whole canvas.
+- The canvas of the flying words has `min(2, devicePixelRatio)` pixels to the point and is no larger than the part of the screen the words cross.
 - Everything after the replacement stands in one `try`; whatever goes wrong in it removes the flight and leaves the page as the server made it. Nothing is logged as an error.
 - The finished picture is the server's `<img>`; the flight is a canvas over it that is removed at the end. A change of the window's width, and `pagehide`, end the flight at once.
 - In 2 to 4 the focus goes to `.reaction` with `preventScroll`: it stands above all cards, and the reader is to stay with the face.
@@ -222,15 +225,15 @@ Tasks 5 and 6 are merged into `portal-2` after a review by Claude: every line of
 
 ### Task 7: The private preview
 
-**Files:** create `ops/preview/prepare_db.py`, `ops/preview/aiportal-preview.service`, `ops/preview/aiportal-preview.socket`, `ops/preview/Caddyfile.part`, `ops/preview/frontdesk.toml`, `ops/preview/README.md`, `tests/test_preview.py`.
+**Files:** create `ops/preview/prepare_db.py`, `ops/preview/aiportal-preview.service`, `ops/preview/aiportal-preview.socket`, `ops/preview/Caddyfile.part`, `ops/preview/settings.toml`, `ops/preview/frontdesk.toml`, `ops/preview/README.md`, `tests/test_preview.py`.
 
 **Interfaces, produces:** `prepare_db.py SOURCE.db TARGET.db [--duels 4]`, run from the candidate's environment, never by an agent on the live database.
 
 - It copies by SQLite's backup interface, opening the source read-only, and then in the copy only: deletes every duel whose voting is open or whose edition is unfinished with all that hangs on it, by foreign key (`suggestion`, `attempt`, `assignment` with its `replaces`, `entry`, `painting`) and without one (`translation` with its parts, `translation_failure`, `painting_failure`), all of `note`, all votes and skips and counted readers; copies the newest `--duels` closed duels that have a Greek translation and public portraits of all authors into new editions with new numbers, open for 7 days, with a new salt (days that no edition has, assignments of their own, the parts of the translations pointing to the new entries); repaints every face of another `WAY`; paints the answers of the copies in both languages. It asks no gateway. At the end the file is vacuumed and has no `-wal`. It refuses a target that exists and a source it could write to by mistake (same file).
-- The service: `DynamicUser=yes`, `StateDirectory=aiportal-preview`, `ProtectSystem=strict`, `ProtectHome=yes`, `InaccessiblePaths=/var/lib/aiportal /var/lib/aiportal-web /etc/aiportal`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, `RuntimeMaxSec=14d`, the candidate in `/opt/aiportal-preview`, the shipped `gunicorn.conf.py`; the socket for `caddy` alone. Both are installed into `/run/systemd/system`, so a restart of the machine removes them. The database is put into `/var/lib/aiportal-preview` before the first start: systemd 259 moves such a folder under `/var/lib/private` and gives it to the service's account (`src/core/exec-invoke.c:3066-3080`). The settings, which nobody changes, lie with the candidate.
-- The Caddy block for `preview.kirgoussios.com`, https and http: `basic_auth` on every address with a placeholder for the hash, `encode zstd gzip`, `X-Robots-Tag "noindex, nofollow, noarchive"`, no log, the rest as the live block. Its name becomes publicly known through its certificate; the password is what keeps it private.
+- The service: `DynamicUser=yes`, `StateDirectory=aiportal-preview`, `ProtectSystem=strict`, `ProtectHome=yes`, `InaccessiblePaths=/var/lib/aiportal /var/lib/aiportal-web /etc/aiportal`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, `MemoryMax=512M`, `Environment=AIPORTAL_SETTINGS_FILE=/run/aiportal-preview-conf/settings.toml` (without it the program looks into `/etc/aiportal`, may not, and does not start), the candidate in `/opt/aiportal-preview`, the shipped `gunicorn.conf.py`; the socket for `caddy` alone. Both are installed into `/run/systemd/system`, so a restart of the machine removes them. The database is put into `/var/lib/aiportal-preview` before the first start: systemd 259 moves such a folder under `/var/lib/private` and gives it to the service's account (`src/core/exec-invoke.c:3066-3080`). `settings.toml`, `frontdesk.toml` and `operator.toml` lie in `/run/aiportal-preview-conf`, owned by root, outside every checkout. When it goes up, a `systemd-run --on-active=14d` stops socket and service, so that a forgotten preview ends by itself (`RuntimeMaxSec` would not do: the socket starts the service again).
+- The Caddy block for `preview.kirgoussios.com`, https and http, there also with the final dot, as the live names have it: `basic_auth` on every address with a placeholder for the hash, `encode zstd gzip`, `X-Robots-Tag "noindex, nofollow, noarchive"`, `log aiportal { output discard }` under that very name, which the general log leaves out; the rest as the live block. Its name becomes publicly known through its certificate; the password is what keeps it private.
 - `operator.toml` of the preview is a copy of the real one, made by the owner's command on the server; it never enters the repository.
-- The README: putting it up, taking it down (service, socket, Caddy block, both folders), each command written out.
+- The README: putting it up, taking it down, each command written out. Taking down: socket and service stopped, `systemctl clean --what=state aiportal-preview.service` (removes `/var/lib/aiportal-preview`, by then a link, and the folder it leads to under `/var/lib/private`), units, `/run/aiportal-preview-conf`, `/opt/aiportal-preview`, Caddy block, the 14 days' timer; then a look that none of the five places is left.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -239,7 +242,8 @@ def test_nothing_of_an_open_duel_is_in_the_copy(tmp_path): ...    # its prompt, 
 def test_no_reader_is_in_the_copy(tmp_path): ...
 def test_the_copied_duels_can_be_voted_on_and_the_faces_stay(tmp_path): ...  # through the front desk: vote, names, answer paintings 200; every face as before
 def test_the_source_is_left_as_it_was(tmp_path): ...              # bytes of the file equal
-def test_the_units_name_only_their_own_folders(): ...
+def test_the_units_and_settings_name_only_their_own_folders(): ...
+def test_the_application_starts_from_the_preview_settings(tmp_path): ... # their paths moved under tmp_path; the settings file is named, no other is looked for
 ```
 
   The painting engine is a stand-in in the tests, as in `tests/test_paintings.py`.
@@ -260,7 +264,7 @@ def test_the_units_name_only_their_own_folders(): ...
 - [ ] At once afterwards, because `release.py` has started the timers and `faces-repaint` gives way to a firing: stop `aiportal-newsroom.timer`, wait until its service is at rest, `aiportal faces-repaint` in the newsroom's checkout (about three minutes; until then faces stand without the close view), start the timer again. The open duel's answers are repainted by its next firing; until then the former ones are shown.
 - [ ] Live checks: every address of the sitemap of links; browser rules, `no-store`, a year for static files, compression; an open duel's paintings and strokes 404 without a vote, equal to those of a duel that does not exist; withdrawal is proved on the preview, by a portrait withdrawn and restored there.
 - [ ] PageSpeed on `/`, `/el/`, `/interviews/1`, `/models/gpt-oss-120b`, phone and desktop, beside release 1's figures (front 100/100/100/90, 0.9 s; model 97/100/100/91, 2.6 s). A figure that got worse is looked into and told.
-- [ ] The preview is taken down, both folders deleted, the name's Caddy block gone.
+- [ ] The preview is taken down as its README says.
 
 ## Going back
 
@@ -288,3 +292,7 @@ def test_the_units_name_only_their_own_folders(): ...
 Panel round 1 (agy, 2026-12-31, 11 blockers, 9 material, 3 minor), all folded except:
 - "`DynamicUser` with an existing state folder refuses to start": false for systemd 259, which moves the folder; see Task 7.
 - "Greek head over 110 pixels": the figure is gone; the rule of the first view decides.
+
+Panel round 2 (agy, 2026-12-31, 4 blockers, 7 material, 4 minor), all folded except:
+- "Check the origin of the answer to the vote": the browser rules refuse a request that leads elsewhere (`connect-src 'self'`, checked after redirects too), and the form's address is the page's own.
+Its answer of round 1, `RuntimeMaxSec`, was folded wrongly and is replaced.
