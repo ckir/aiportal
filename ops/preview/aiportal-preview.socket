@@ -1,0 +1,11 @@
+# The preview's only door: a Unix socket that Caddy alone can open. A system unit, installed into
+# /run/systemd/system, so that a restart of the machine removes it.
+[Unit]
+Description=aiportal preview socket
+
+[Socket]
+ListenStream=/run/aiportal-preview/frontdesk.sock
+SocketUser=caddy
+SocketGroup=caddy
+SocketMode=0600
+DirectoryMode=0755

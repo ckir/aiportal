@@ -1,0 +1,5 @@
+# Installed as /run/aiportal-preview-conf/settings.toml: the preview's places.
+AIPORTAL_DB_FILE = "/var/lib/aiportal-preview/aiportal.db"
+AIPORTAL_DATA_DIR = "/var/lib/aiportal-preview"
+AIPORTAL_FRONTDESK_FILE = "/run/aiportal-preview-conf/frontdesk.toml"
+AIPORTAL_COOKIE_SECRET_FILE = "/var/lib/aiportal-preview/cookie.secret"
