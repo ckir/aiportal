@@ -828,6 +828,35 @@ async function glassHandleEdges(browser, { path }) {
   return { places, pulled: { before, after } };
 }
 
+/** What a screen reader finds on a phone, after a finger has touched the handle and pulled the glass by it. */
+async function glassSpoken(browser, { path }) {
+  const page = await openGlass(browser, path, PHONE);
+  const handle = await page.box(".glass-handle");
+  const before = await glassNow(page);
+  page.clear();
+  await page.tap(handle);
+  await page.drag(handle, { x: handle.x + 30, y: handle.y - 30 });
+  await page.until(
+    (x, y) => {
+      const glass = document.querySelector(".glass").getBoundingClientRect();
+      return Math.abs(glass.left - x) > 10 && Math.abs(glass.top - y) > 10;
+    },
+    "the glass somewhere else",
+    3000,
+    handle.x - before.radius,
+    before.y,
+  );
+  const spoken = await page.spoken();
+  const label = await page.evaluate(() => document.querySelector(".heard").dataset.label);
+  return {
+    label,
+    glass: spoken.filter(({ role }) => role === "application"),
+    buttons: spoken.filter(({ role }) => role === "button"),
+    focus: await page.evaluate(() => document.activeElement.className),
+    messages: page.messages(),
+  };
+}
+
 /** Dispatches arrow keys and Enter in one task (no frame between them) and reports what opened and what stands beside. */
 async function glassKeysBurst(browser, { path }) {
   const page = await openGlass(browser, path, DESK);
@@ -1215,6 +1244,7 @@ const SCENARIOS = {
   "glass-phone": glassPhone,
   "glass-touch": glassTouch,
   "glass-handle-edges": glassHandleEdges,
+  "glass-spoken": glassSpoken,
   "glass-keys-burst": glassKeysBurst,
   "glass-focus": glassFocus,
   "glass-gap-tap": glassGapTap,

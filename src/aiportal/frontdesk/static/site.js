@@ -716,7 +716,7 @@ async function fetchStrokes(url, signal) {
   return response.json();
 }
 
-/** Creates the glass canvas and touch handle elements with their accessible names. */
+/** Creates the glass canvas with its accessible name, and the touch handle, which is for fingers alone. */
 function createGlassElements(heard) {
   const canvas = document.createElement("canvas");
   canvas.className = "glass";
@@ -728,7 +728,8 @@ function createGlassElements(heard) {
   handle.type = "button";
   handle.className = "glass-handle";
   handle.tabIndex = -1;
-  handle.setAttribute("aria-label", heard.dataset.handle || "");
+  // Pressing it does nothing, so a screen reader is not told of a button.
+  handle.setAttribute("aria-hidden", "true");
 
   return { canvas, handle };
 }

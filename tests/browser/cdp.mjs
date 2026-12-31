@@ -349,6 +349,14 @@ class Page {
     }
   }
 
+  /** What a screen reader is told of: the role and the name of everything in the accessibility tree. */
+  async spoken() {
+    const { nodes } = await this.#send("Accessibility.getFullAXTree");
+    return nodes
+      .filter(({ ignored }) => !ignored)
+      .map(({ role, name }) => ({ role: role?.value ?? null, name: name?.value ?? "" }));
+  }
+
   /** Where the first match of `selector` stands on the screen, scrolled to the middle when `show` is set. */
   async box(selector, show = false) {
     const box = await this.evaluate(

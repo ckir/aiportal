@@ -285,10 +285,6 @@ el = "Τα λόγια σε αυτή τη ζωγραφιά είναι στα αγ
 en = "Reading glass. Move it with the arrow keys; Enter opens the sentence in its text."
 el = "Φακός ανάγνωσης. Μετακινήστε τον με τα βελάκια· με το Enter ανοίγει η πρόταση στο κείμενό της."
 
-[glass_handle]
-en = "Move the glass"
-el = "Μετακίνηση του φακού"
-
 [glass_hint_mouse]
 en = "Move the glass over the face. Click to open a sentence."
 el = "Περάστε τον φακό πάνω από το πρόσωπο. Κάντε κλικ για να ανοίξετε μια πρόταση."

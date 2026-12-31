@@ -380,7 +380,7 @@ def test_the_place_for_what_the_glass_reads(app, db, prefix, language):
     [heard] = re.findall(r'<div class="canvas"[^>]*><img [^>]*></div>\s*(<div class="heard".*?</a>\s*</div>)', figure,
                          re.DOTALL)
     assert re.sub(r">\s+<", "><", heard) == (
-        f'<div class="heard" hidden data-label="{said("glass_label")}" data-handle="{said("glass_handle")}">'
+        f'<div class="heard" hidden data-label="{said("glass_label")}">'
         f'<p class="hint"><span class="by-mouse">{said("glass_hint_mouse")}</span>'
         f'<span class="by-touch">{said("glass_hint_touch")}</span></p>'
         '<div aria-live="polite" aria-atomic="true"><blockquote></blockquote>'

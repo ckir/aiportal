@@ -591,6 +591,14 @@ def test_the_glass_handle_stays_inside_the_painting_at_every_edge(play):
     assert pulled["before"]["y"] - pulled["after"]["y"] > 40
 
 
+def test_a_screen_reader_on_a_phone_is_told_of_the_glass_and_of_no_button(play):
+    seen = play("glass-spoken", path=f"/models/{PAINTED[0].id}")
+    assert seen["glass"] == [{"role": "application", "name": text("glass_label", "en")}]
+    assert seen["buttons"] == []
+    assert seen["focus"] != "glass-handle"
+    assert seen["messages"] == []
+
+
 def test_a_tap_in_a_gap_reads_the_nearest_stroke_in_the_glass(play):
     seen = play("glass-gap-tap", path=f"/models/{PAINTED[0].id}")
     wanted = seen["found"]["wanted"]

@@ -14,7 +14,7 @@
       {% if picture.strokes %}
       <div class="{{ picture.kind }}" data-strokes="{{ picture.strokes }}" data-glass data-language="{{ picture.language }}"><img src="{{ picture.source }}" srcset="{{ picture.source }} 640w, {{ picture.large }} 1120w" sizes="(min-width: 50rem) min(86vh, 58vw), 100vw" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}" fetchpriority="high"></div>
       {# What the glass reads. Shown by the script, which alone can fill it. #}
-      <div class="heard" hidden data-label="{{ t('glass_label') }}" data-handle="{{ t('glass_handle') }}">
+      <div class="heard" hidden data-label="{{ t('glass_label') }}">
         <p class="hint"><span class="by-mouse">{{ t("glass_hint_mouse") }}</span><span class="by-touch">{{ t("glass_hint_touch") }}</span></p>
         <div aria-live="polite" aria-atomic="true">
           <blockquote></blockquote>
