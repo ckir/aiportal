@@ -1,0 +1,28 @@
+# The next release, tried on a copy of the database, under an account that exists only while it runs.
+# A system unit, installed into /run/systemd/system. It has no reload, as the live one.
+[Unit]
+Description=aiportal preview
+Requires=aiportal-preview.socket
+
+[Service]
+Type=notify
+DynamicUser=yes
+UMask=0077
+WorkingDirectory=/opt/aiportal-preview
+# without it the program looks into /etc/aiportal, may not, and does not start
+Environment=AIPORTAL_SETTINGS_FILE=/run/aiportal-preview-conf/settings.toml
+# systemd sets no HOME for such an account, and the program looks up "~" when it starts
+Environment=HOME=/var/lib/aiportal-preview
+ExecStart=/opt/aiportal-preview/.venv/bin/gunicorn -c /opt/aiportal-preview/ops/public/gunicorn.conf.py
+# the database, the page totals and a cookie secret of its own
+StateDirectory=aiportal-preview
+StateDirectoryMode=0700
+ProtectHome=yes
+ProtectSystem=strict
+# the live site's database, cookie secret and settings
+InaccessiblePaths=/var/lib/aiportal /var/lib/aiportal-web /etc/aiportal
+NoNewPrivileges=yes
+PrivateTmp=yes
+MemoryMax=512M
+Restart=on-failure
+RestartSec=60
