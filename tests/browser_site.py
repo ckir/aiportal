@@ -1,0 +1,347 @@
+"""The real site on a port of its own, with invented models, texts and paintings, for the tests in a real browser."""
+
+import io
+import json
+import random
+import sqlite3
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from functools import cache
+from itertools import count, cycle, islice
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from frontdesk_app import CONFIG, OPERATOR, SECRET, Clock
+from frontdesk_data import (
+    T0,
+    add_interview,
+    add_matchup,
+    add_painting,
+    add_portrait,
+    add_translation,
+    add_votes,
+    entry_ids,
+)
+from PIL import Image, ImageDraw, ImageFont
+from werkzeug.serving import WSGIRequestHandler, make_server
+
+from aiportal import brushwork
+from aiportal.brushwork import NEAR_SIDE, NEAR_X, NEAR_Y, SIZE
+from aiportal.db import open_db, to_db, transaction
+from aiportal.frontdesk.app import create_app
+from aiportal.roster import Editor, Roster
+
+NOW = T0 + timedelta(hours=30)
+PROMPT = "What would you keep, if the whole town had to move to the other shore?"
+PROMPT_EL = "Τι θα κρατούσατε, αν ολόκληρη η πόλη έπρεπε να μετακομίσει στην απέναντι ακτή;"
+CLOSED_PROMPT = "Which sound would you miss first?"
+CLOSED_PROMPT_EL = "Ποιος ήχος θα σας έλειπε πρώτος;"
+
+
+@dataclass(frozen=True)
+class Model:
+    id: str
+    name: str
+    thing: str  # stands in each of its sentences and in no other model's, so that a text tells its author
+    thing_el: str
+
+
+PAINTED = (
+    Model("alpha-1", "Alpha One", "lantern", "φανάρι"),
+    Model("beta-2", "Beta Two", "harbour", "λιμάνι"),
+    Model("gamma-3", "Gamma Three", "orchard", "περιβόλι"),
+)
+UNPAINTED = Model("delta-4", "Delta Four", "belfry", "καμπαναριό")
+MODELS = (*PAINTED, UNPAINTED)
+
+_BEGINNINGS = (
+    ("Each morning the", "Κάθε πρωί το"),
+    ("After the rain the", "Μετά τη βροχή το"),
+    ("In the long winter the", "Στον μακρύ χειμώνα το"),
+    ("Before the bells the", "Πριν από τις καμπάνες το"),
+    ("Without a word the", "Χωρίς μια λέξη το"),
+    ("At the edge of the town the", "Στην άκρη της πόλης το"),
+    ("Between two ferries the", "Ανάμεσα σε δύο πλοία το"),
+    ("On the last page the", "Στην τελευταία σελίδα το"),
+    ("Under a low moon the", "Κάτω από ένα χαμηλό φεγγάρι το"),
+    ("For a whole summer the", "Για ένα ολόκληρο καλοκαίρι το"),
+    ("Behind the white wall the", "Πίσω από τον άσπρο τοίχο το"),
+    ("Long before the first visitor the", "Πολύ πριν από τον πρώτο επισκέπτη το"),
+)
+# Thirteen to twelve beginnings: no sentence comes twice in a model's first 156.
+_ENDINGS = (
+    ("keeps a light for whoever comes late, and asks for nothing in return.",
+     "κρατά ένα φως για όποιον αργήσει και δεν ζητά αντάλλαγμα."),
+    ("remembers every name that was ever called across the water.",
+     "θυμάται κάθε όνομα που φώναξε ποτέ κανείς πάνω από το νερό."),
+    ("counts the boats twice, because the first count is always hope.",
+     "μετρά τις βάρκες δύο φορές, γιατί η πρώτη είναι πάντα ελπίδα."),
+    ("waits until the wind has said all that it came to say.",
+     "περιμένει ώσπου ο αέρας να πει όλα όσα ήρθε να πει."),
+    ("grows quiet, and the quiet is the part that stays with you.",
+     "σωπαίνει, και η σιωπή είναι αυτό που μένει μαζί σου."),
+    ("learns again how slowly a stone becomes a road.",
+     "μαθαίνει ξανά πόσο αργά γίνεται δρόμος μια πέτρα."),
+    ("gives back the colours that the day had only borrowed.",
+     "δίνει πίσω τα χρώματα που η μέρα είχε μόνο δανειστεί."),
+    ("holds the smell of bread and salt in the same room.",
+     "κρατά στο ίδιο δωμάτιο τη μυρωδιά του ψωμιού και του αλατιού."),
+    ("tells the truth once, and then lets it find its own way home.",
+     "λέει μια φορά την αλήθεια και την αφήνει να βρει μόνη της τον δρόμο."),
+    ("looks smaller from far away and much older from nearby.",
+     "φαίνεται πιο μικρό από μακριά και πολύ πιο παλιό από κοντά."),
+    ("forgives the storm, though it keeps a list of the broken windows.",
+     "συγχωρεί την καταιγίδα, αλλά κρατά λίστα με τα σπασμένα παράθυρα."),
+    ("listens to the stairs and knows who is climbing them.",
+     "ακούει τις σκάλες και ξέρει ποιος τις ανεβαίνει."),
+    ("leaves the door open, so that the evening can walk in.",
+     "αφήνει την πόρτα ανοιχτή, για να μπει μέσα το βράδυ."),
+)
+_GREEK: dict[str, str] = {}  # each English sentence made here -> its translation
+
+
+def _text(model: Model, first: int, paragraphs: int) -> str:
+    """Six sentences to a paragraph, the model's `first` one and those after it. One line breaks inside a sentence,
+    as models write them."""
+    numbers = count(first)
+    made = []
+    for _ in range(paragraphs):
+        sentences = []
+        for number in islice(numbers, 6):
+            beginning, ending = _BEGINNINGS[number % 12], _ENDINGS[number % 13]
+            english = f"{beginning[0]} {model.thing} {ending[0]}"
+            _GREEK[english] = f"{beginning[1]} {model.thing_el} {ending[1]}"
+            sentences.append(english)
+        made.append(" ".join(sentences))
+    return "\n\n".join(made).replace(f" {model.thing} ", f"\n{model.thing} ", 1)
+
+
+def _portrait_words(model: Model) -> str:
+    return _text(model, 0, 1)
+
+
+def _closed_answer(model: Model) -> str:
+    return _text(model, 6, 3)
+
+
+def _open_answer(model: Model) -> str:
+    return _text(model, 24, 3)
+
+
+def _interview_answers(model: Model) -> list[str]:
+    return [_text(model, 42, 2), _text(model, 54, 2)]
+
+
+# The paintings: strokes in rows that never touch each other, so that a place on one of them belongs to it alone.
+
+_ROWS, _COLUMNS = 40, 8
+_BAND, _LETTERS = 40.0, 26.0
+_SIDE = 1120  # pixels of the largest picture
+_LONGEST_RUN = 17  # characters that fit on a stroke
+
+
+def _runs(sentence: str) -> list[str]:
+    """The sentence in pieces that a stroke can carry."""
+    runs = [""]
+    for word in sentence.split():
+        if runs[-1] and len(runs[-1]) + 1 + len(word) > _LONGEST_RUN:
+            runs.append("")
+        runs[-1] = f"{runs[-1]} {word}".strip()
+    return runs
+
+
+def _strokes_of(sentences: Sequence[str]) -> list[list]:
+    """320 strokes in the form that `aiportal.paintings` stores. The longest sentence lies in the middle of the
+    painting, where the glass must not begin."""
+    longest = max(range(len(sentences)), key=lambda number: len(sentences[number]))
+    runs = [(number, run) for number, sentence in enumerate(sentences) for run in _runs(sentence)]
+    runs = list(islice(cycle(runs), _ROWS * _COLUMNS))
+    random.Random(1).shuffle(runs)
+    runs.sort(key=lambda run: run[0] != longest)
+    wide, high = SIZE / _COLUMNS, SIZE / _ROWS
+    middles = [((column + 0.5) * wide, (row + 0.5) * high) for row in range(_ROWS) for column in range(_COLUMNS)]
+    middles.sort(key=lambda middle: (middle[0] - SIZE / 2) ** 2 + (middle[1] - SIZE / 2) ** 2)
+    strokes = []
+    for place, ((number, run), (x, y)) in enumerate(zip(runs, middles, strict=True)):
+        points = [value for step in range(-3, 4) for value in (round(x + 34 * step), round(y + 4 - step * step))]
+        strokes.append([_BAND, _LETTERS, 0.5, place % 2, number, run, points])
+    return strokes
+
+
+def _drawn(strokes: Sequence[list], tint: int) -> Image.Image:
+    """An ellipse for a face, on a gradient, and the strokes with their words over both."""
+    part = _SIDE / SIZE
+    ground = Image.merge("RGB", [Image.linear_gradient("L").rotate(turn) for turn in (0, 90, 180)])
+    picture = Image.blend(ground, Image.new("RGB", ground.size, (120, 60 + tint, 40)), 0.6).resize((_SIDE, _SIDE))
+    draw = ImageDraw.Draw(picture)
+    draw.ellipse([part * edge for edge in (620, 380, 1430, 1560)], fill=(214, 160 + tint // 2, 130))
+    font = ImageFont.truetype(Path(brushwork.__file__).parent / "fonts" / "stroke.ttf", _LETTERS * part,
+                              layout_engine=ImageFont.Layout.BASIC)
+    shades = random.Random(tint)
+    for band, _, _, dark, _, run, points in strokes:
+        line = [part * value for value in points]
+        middle = tuple(line[6:8])
+        shade = shades.randrange(-30, 30)
+        paint = tuple(max(0, min(255, colour + shade)) for colour in picture.getpixel(middle))
+        draw.line(line, fill=paint, width=round(part * band), joint="curve")
+        ink = tuple(colour * 2 // 3 if dark else 255 - (255 - colour) * 2 // 3 for colour in paint)
+        draw.text(middle, run, fill=ink, font=font, anchor="mm")
+    return picture
+
+
+def _file(picture: Image.Image, side: int, kind: str = "WEBP", quality: int = 60) -> bytes:
+    data = io.BytesIO()
+    picture.resize((side, side)).save(data, kind, quality=quality, method=2)
+    return data.getvalue()
+
+
+@cache
+def _painted(sentences: tuple[str, ...], tint: int, *, answer: bool) -> tuple[list[list], dict[str, bytes | None]]:
+    """The strokes and the pictures by their columns. Cached: the texts of every fresh duel are the same."""
+    strokes = _strokes_of(sentences)
+    picture = _drawn(strokes, tint)
+    if answer:
+        return strokes, {"small": None, "middle": None, "large": _file(picture, 720), "near": None}
+    # Of the place that `add_painting` names, the middle one of nine.
+    near = [_SIDE / SIZE * edge for edge in (NEAR_X[1], NEAR_Y[1], NEAR_X[1] + NEAR_SIDE, NEAR_Y[1] + NEAR_SIDE)]
+    return strokes, {
+        "small": _file(picture, 240),
+        "middle": _file(picture, 640),
+        "large": _file(picture, 1120),
+        "near": _file(picture.crop([round(edge) for edge in near]), 720, quality=95),
+    }
+
+
+def _add_painting(db: sqlite3.Connection, model: Model, language: str, sources: Sequence[tuple[str, int]],
+                  entry_id: int | None = None) -> None:
+    """`add_painting` with real strokes and pictures in place of its stand-ins."""
+    number = add_painting(db, editor_id=model.id, language=language, entry_id=entry_id, sources=sources)
+    stored = json.loads(db.execute("SELECT strokes FROM painting WHERE id = ?", (number,)).fetchone()[0])
+    sentences = tuple(text for _, _, _, text, _ in stored["sentences"])
+    stored["strokes"], pictures = _painted(sentences, 30 * MODELS.index(model), answer=entry_id is not None)
+    with transaction(db):
+        db.execute(
+            "UPDATE painting SET strokes = :strokes, small = :small, middle = :middle, large = :large, near = :near"
+            " WHERE id = :id",
+            {"id": number, "strokes": json.dumps(stored, ensure_ascii=False, separators=(",", ":")), **pictures},
+        )
+
+
+def _translate(db: sqlite3.Connection, kind: str, number: int) -> int:
+    return add_translation(db, kind, number, line=_GREEK.__getitem__)
+
+
+# The site.
+
+
+class Site:
+    """A running site: one open and one closed duel, one interview, three painted models and one without a portrait."""
+
+    def __init__(self, url: str, db: sqlite3.Connection) -> None:
+        self.url = url
+        self.db = db
+        portraits, translated = {}, {}
+        for model in PAINTED:
+            portraits[model.id] = add_portrait(db, editor_id=model.id, display_name=model.name,
+                                               words=_portrait_words(model))
+            translated[model.id] = _translate(db, "portrait", portraits[model.id])
+        self.closed_duel = self._add_duel(T0, [_closed_answer(model) for model in MODELS], MODELS,
+                                          CLOSED_PROMPT, CLOSED_PROMPT_EL)
+        add_votes(db, self.closed_duel, {"alpha-1": 4, "beta-2": 2, "gamma-3": 1})
+        duel_translated = _translate(db, "duel", self.closed_duel)
+        self.interview = add_interview(db, texts=_interview_answers(PAINTED[0]))
+        interview_translated = _translate(db, "interview", self.interview)
+        with transaction(db):
+            for model in PAINTED:
+                plain = Image.new("RGB", (1024, 1024), (150, 110, 90))
+                db.execute("UPDATE portrait SET picture = ?, small = ? WHERE id = ?",
+                           (_file(plain, 1024, "JPEG"), _file(plain, 192, "JPEG"), portraits[model.id]))
+        entries = entry_ids(db, self.closed_duel)
+        for model in PAINTED:
+            english = [("entry", entries[model.id])]
+            greek = [("translation", translated[model.id]), *english, ("translation", duel_translated)]
+            if model is PAINTED[0]:  # the one who was interviewed
+                english.append(("interview", self.interview))
+                greek += [("interview", self.interview), ("translation", interview_translated)]
+            _add_painting(db, model, "en", english)
+            _add_painting(db, model, "el", greek)
+        self.duel = self._add_open_duel(translated=True)
+
+    def _add_duel(self, published_at: datetime, texts: Sequence[str], models: Sequence[Model], prompt: str,
+                  prompt_el: str) -> int:
+        return add_matchup(self.db, editors=[model.id for model in models], texts=texts, published_at=published_at,
+                           prompt=prompt, prompt_el=prompt_el)
+
+    def _add_open_duel(self, *, translated: bool) -> int:
+        number = self._add_duel(T0 + timedelta(hours=24), [_open_answer(model) for model in PAINTED], PAINTED,
+                                PROMPT, PROMPT_EL)
+        entries = entry_ids(self.db, number)
+        for model in PAINTED:
+            _add_painting(self.db, model, "en", [("entry", entries[model.id])], entries[model.id])
+        if translated:
+            self.translate(number)
+        return number
+
+    @contextmanager
+    def open_duel(self, translated: bool = True) -> Iterator[int]:
+        """A fresh open duel for one test alone; at the end it is taken off every page again."""
+        number = self._add_open_duel(translated=translated)
+        try:
+            yield number
+        finally:
+            with transaction(self.db):
+                self.db.execute("UPDATE matchup SET state = 'returned' WHERE id = ?", (number,))
+
+    def translate(self, matchup_id: int) -> None:
+        """The Greek of an open duel, and its paintings made of it."""
+        translated = _translate(self.db, "duel", matchup_id)
+        entries = entry_ids(self.db, matchup_id)
+        for model in PAINTED:
+            sources = [("entry", entries[model.id]), ("translation", translated)]
+            _add_painting(self.db, model, "el", sources, entries[model.id])
+
+    def close_voting(self, matchup_id: int) -> None:
+        with transaction(self.db):
+            self.db.execute("UPDATE matchup SET voting_closes_at = ? WHERE id = ?", (to_db(NOW), matchup_id))
+
+
+class _Quiet(WSGIRequestHandler):
+    def log(self, type: str, message: str, *args: object) -> None:
+        """No line for each request."""
+
+
+def _roster() -> Roster:
+    return Roster(tuple(Editor(model.id, model.name, model.name.split()[0], "A maker", ()) for model in MODELS))
+
+
+@contextmanager
+def browser_site(folder: Path) -> Iterator[Site]:
+    """The site on 127.0.0.1, its database in `folder`, until the end of the `with`."""
+    clock = Clock()
+    clock.now = NOW  # it stands still: the face of the day and the time left are the same in every run
+    db_file = folder / "site.db"
+    # A vote is taken only from the site's own address, so the port has to be known before the application.
+    server = make_server("127.0.0.1", 0, lambda environ, start: [], threaded=True, request_handler=_Quiet)
+    with closing(server.socket), closing(open_db(db_file)) as db:
+        url = f"http://127.0.0.1:{server.port}"
+        site = Site(url, db)
+        server.app = create_app(
+            db_file=db_file,
+            # The shipped ten a minute would refuse the module's eleventh vote.
+            config=replace(CONFIG, port=server.port, site_url=url, reactions_per_minute=1000),
+            roster=_roster(),
+            secret=SECRET,
+            clock=clock,
+            timezone=ZoneInfo("Europe/Athens"),
+            operator=OPERATOR,
+        )
+        serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        serving.start()
+        try:
+            yield site
+        finally:
+            server.shutdown()
+            serving.join()
