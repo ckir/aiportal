@@ -244,6 +244,7 @@ _CADDYFILE = [
     "}",
     'header Strict-Transport-Security "max-age=31536000"',
     "request_header -Incremental",
+    "encode zstd gzip",
     "reverse_proxy unix//run/aiportal/frontdesk.sock {",
     "request_buffers 32k",
     "response_buffers 4MiB",
