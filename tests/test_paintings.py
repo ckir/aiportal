@@ -279,6 +279,14 @@ def test_a_question_left_without_an_answer_is_passed_over(newsroom):
     assert texts(of(newsroom))[2:] == ["The sea is calm.", "It waits for me."]
 
 
+def test_an_answer_keeps_its_questions_number_when_one_before_it_has_none(newsroom):
+    """The interview's page names its sentences by that number."""
+    add_portrait(newsroom)
+    add_interview(newsroom, texts=(SAID, ANSWER))
+    newsroom.db.execute("UPDATE interview_answer SET text = NULL, accepted_at = NULL WHERE position = 1")
+    assert [line.answer for line in of(newsroom).sentences[2:]] == [2, 2]
+
+
 def test_without_a_public_portrait_there_is_nothing_to_paint(newsroom):
     add_duel(newsroom)
     for state in ("replaced", "withdrawn"):

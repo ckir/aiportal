@@ -1,5 +1,6 @@
 """The files that may be kept: their addresses, their headers, the browser rules and the fonts."""
 
+import html
 import re
 import tomllib
 from pathlib import Path
@@ -115,24 +116,53 @@ def strings(value):
             yield from strings(item)
 
 
+LONG_PAGES = ("about_en", "about_el", "privacy_en", "privacy_el")
+
+
+def written(page_name):
+    """The words that stand in a template itself, without its tags, statements and comments."""
+    source = (ROOT / "src" / "aiportal" / "frontdesk" / "templates" / f"{page_name}.html").read_text(encoding="utf-8")
+    return html.unescape(re.sub(r"\{#.*?#\}|\{%.*?%\}|\{\{.*?\}\}|<[^>]*>", " ", source, flags=re.DOTALL))
+
+
+def letters_in_use():
+    """Every letter and sign of the catalogues and of the long pages."""
+    said = [written(page_name) for page_name in LONG_PAGES]
+    assert all(len(words.split()) > 100 for words in said)
+    for path in ("src/aiportal/frontdesk/texts.toml", "config/prompts.toml", "config/interview.toml"):
+        said += strings(tomllib.loads((ROOT / path).read_text(encoding="utf-8")))
+    return {c for words in said for c in words if not c.isspace()}
+
+
+def lacking(path, letters):
+    """The letters a font file does not draw."""
+    font = ImageFont.truetype(path, 40)
+
+    def drawn(letter):
+        return font.getlength(letter), bytes(font.getmask(letter))
+
+    missing = drawn("\U000f0000")  # what a file without the letter draws in its place
+    return [letter for letter in sorted(letters) if drawn(letter) == missing]
+
+
 def test_the_fonts_hold_the_letters_they_must_and_no_reserved_name():
     for name, family in (("text-latin", "Portal Text"), ("text-greek", "Portal Text"), ("stroke", "Stroke Serif")):
         said = ImageFont.truetype(STATIC / f"{name}.woff2", 20).getname()
         assert said[0] == family and "Source" not in " ".join(said), name
     ranges = declared_ranges()
     assert set(ranges) == {"text-latin.woff2", "text-greek.woff2"}
-    fonts = {name: ImageFont.truetype(STATIC / name, 40) for name in ranges}
-    # What a file without the letter draws in its place.
-    missing = {name: (font.getlength("\U000f0000"), bytes(font.getmask("\U000f0000")))
-               for name, font in fonts.items()}
-    letters = set()
-    for path in ("src/aiportal/frontdesk/texts.toml", "config/prompts.toml", "config/interview.toml"):
-        for said in strings(tomllib.loads((ROOT / path).read_text(encoding="utf-8"))):
-            letters.update(c for c in said if not c.isspace())
+    letters = letters_in_use()
     assert any("α" <= c <= "ω" for c in letters) and "a" in letters
     for letter in sorted(letters):
-        holding = [name for name, held in ranges.items() if ord(letter) in held]
-        assert holding, f"no file is declared for {letter!r}"
-        for name in holding:
-            drawn = (fonts[name].getlength(letter), bytes(fonts[name].getmask(letter)))
-            assert drawn != missing[name], f"{name} lacks {letter!r}"
+        assert any(ord(letter) in held for held in ranges.values()), f"no file is declared for {letter!r}"
+    for name, held in ranges.items():
+        assert lacking(STATIC / name, {c for c in letters if ord(c) in held}) == [], name
+
+
+def test_the_font_of_the_glass_draws_greek_and_latin():
+    """The glass writes the models' own sentences, so more is asked of it than today's pages use."""
+    letters = letters_in_use()
+    letters.update(map(chr, range(ord("!"), ord("~") + 1)))
+    letters.update("ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρςστυφχψω")
+    letters.update("ΆΈΉΊΌΎΏΪΫάέήίόύώϊϋΐΰ«»‘’“”–—…·;")
+    assert lacking(STATIC / "stroke.woff2", letters) == []

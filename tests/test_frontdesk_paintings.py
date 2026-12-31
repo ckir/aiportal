@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from conftest import FROZEN_ENV
 from flask import abort
 from frontdesk_app import (
     CONFIG,
@@ -32,6 +33,8 @@ from frontdesk_data import (
     entry_ids,
     painted_bytes,
 )
+from markupsafe import escape
+from test_paintings import Engine
 from werkzeug.exceptions import NotFound
 
 from aiportal.frontdesk import face_store
@@ -39,6 +42,11 @@ from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.identity import Signer
 from aiportal.frontdesk.pages import snapshot, stroke_data
 from aiportal.frontdesk.texts import text
+from aiportal.newsroom import Newsroom
+from aiportal.newsroom_config import load_newsroom_config, load_prompts
+from aiportal.paintings import paint_faces
+from aiportal.portal_config import load_portal_config
+from aiportal.settings import load_settings
 
 AUTHORS = {"alpha-1": "Alpha One", "beta-2": "Beta Two", "gamma-3": "Gamma Three"}
 ANSWERS = ("Red is first. It is warm.", "Green comes next.", "Blue is last.")  # no author named
@@ -495,14 +503,21 @@ def test_a_snapshot_ends_whatever_happens_inside(db, error, rolled_back):
 
 
 def without_element(addresses, client):
-    """The sentences of these strokes that lead to no element of the page they name."""
+    """The sentences of these strokes whose element is not on the page they name, or holds another text there.
+
+    A Greek page shows what `add_translation` makes of each English sentence."""
     missing, checked = set(), 0
     for address in addresses:
         data = sent(address, client)
-        for _, _, piece, element in data["sentences"]:
+        for said, original, piece, element in data["sentences"]:
             href = data["pieces"][piece][1]
             checked += 1
-            if f' id="{element}"' not in page(href, client):
+            # A sentence with an original is Greek, one without is English.
+            if href.startswith("/el/"):
+                shown = said if original else "Ελληνικά: " + said
+            else:
+                shown = original or said
+            if f'<span id="{element}">{escape(shown)}</span>' not in page(href, client):
                 missing.add((href, element))
     assert checked
     return missing
@@ -516,6 +531,28 @@ def test_every_sentence_of_a_face_has_its_element_on_the_page_it_leads_to(app, d
         if row["kind"] != "translation"])
     addresses = [f"{prefix}/paintings/alpha-1/{language}/strokes.json" for language in ("en", "el")]
     assert without_element(addresses, browser()) == set()
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+def test_a_face_painted_past_an_unanswered_question_leads_to_the_answered_one(app, db, client, roster, clock, prefix):
+    """The program's own painting, not `add_painting`: the numbers of the answers are its to give."""
+    portrait = add_portrait(db)
+    interview = add_interview(db, texts=["Never said.", "No. Never."])
+    db.execute("UPDATE interview_answer SET text = NULL, accepted_at = NULL WHERE position = 1")
+    add_translation(db, "portrait", portrait)
+    add_translation(db, "interview", interview)
+    settings = load_settings(FROZEN_ENV)
+    newsroom = Newsroom(db=db, client=client, roster=roster, prompts=load_prompts(settings.prompts_file),
+                        config=load_newsroom_config(settings.newsroom_file, roster), clock=clock,
+                        portal=load_portal_config(settings.portal_file, roster))
+    assert paint_faces(newsroom, "alpha-1", Engine()) == ["face alpha-1 en: painted", "face alpha-1 el: painted"]
+
+    addresses = [f"{prefix}/paintings/alpha-1/{language}/strokes.json" for language in ("en", "el")]
+    assert without_element(addresses, browser()) == set()
+    for address in addresses:
+        data = sent(address)
+        led = [data["pieces"][piece][1] for _, _, piece, _ in data["sentences"]]
+        assert led.count(f"{prefix}/interviews/{interview}") == 2
 
 
 @pytest.mark.parametrize("prefix", ["", "/el"])
