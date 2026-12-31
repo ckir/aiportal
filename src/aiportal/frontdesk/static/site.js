@@ -15,6 +15,8 @@ const NARROW_PAINTING = 600;
 const ZOOM_WIDE = 1.55;
 const ZOOM_NARROW = 1.25;
 const ARROW_STEP = 22;
+// Keep the active stroke steady when a slow drag rides the equidistant midline between two gaps.
+const GLASS_STICKY_UNITS = 1.5;
 const FACE_CLEARANCE = 480;
 // Portraits place the head above the square's middle (37% down), with ~240 painting units
 // of half-width around the face to stay clear of when choosing where the glass begins.
@@ -85,8 +87,8 @@ const FLIGHT_ARC_PX = 44;
 const WORD_SHEET_MIN_WIDTH = 1024;
 const WORD_SLOT_PAD = 4;
 const WORD_SLOT_GUTTER = 2;
-// Extra margin in physical pixels around each rotated sprite's reach so anti-aliased edges clear cleanly.
-const DIRTY_RECT_PAD = 4;
+// Extra margin in CSS pixels around each rotated sprite's reach for overlay bounds and dirty-rect clearing.
+const SPRITE_REACH_PAD = 4;
 // Small page-space margins around the card/picture so rotated flying phrases are not clipped at the edges.
 const OVERLAY_PAD_X = 24;
 const OVERLAY_PAD_TOP = 16;
@@ -169,6 +171,24 @@ export function prepare(strokes) {
   return prepared;
 }
 
+/** Minimum squared distance from (x, y) to any segment of a prepared stroke's centerline. */
+function distanceSquaredToStroke(stroke, x, y) {
+  const { points } = stroke;
+  let closest = Infinity;
+  for (let index = 2; index < points.length; index += 2) {
+    const distSquared = distanceSquaredToSegment(
+      x,
+      y,
+      points[index - 2],
+      points[index - 1],
+      points[index],
+      points[index + 1],
+    );
+    if (distSquared < closest) closest = distSquared;
+  }
+  return closest;
+}
+
 /**
  * Finds the stroke nearest to (x, y) in painting units (0..2048), considering only strokes
  * whose centerline passes within half their band width of the point.
@@ -177,27 +197,44 @@ export function strokeAt(prepared, x, y) {
   let nearest = null;
   let bestSquared = Infinity;
   for (const stroke of prepared) {
-    const { box, band, points } = stroke;
+    const { box, band } = stroke;
     if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1) continue;
-    const limitSquared = (band / 2) ** 2;
-    let closest = Infinity;
-    for (let index = 2; index < points.length; index += 2) {
-      const distSquared = distanceSquaredToSegment(
-        x,
-        y,
-        points[index - 2],
-        points[index - 1],
-        points[index],
-        points[index + 1],
-      );
-      if (distSquared < closest) closest = distSquared;
-    }
-    if (closest <= limitSquared && closest < bestSquared) {
+    const closest = distanceSquaredToStroke(stroke, x, y);
+    if (closest <= (band / 2) ** 2 && closest < bestSquared) {
       bestSquared = closest;
       nearest = stroke;
     }
   }
   return nearest;
+}
+
+/**
+ * Finds the stroke read by a glass centered at (x, y) with visible radius `radius` in painting units.
+ * When the center covers a stroke, `strokeAt` decides; otherwise the stroke whose edge (distance less
+ * half its band) lies nearest inside the glass wins. Passing `current` keeps a slow drag from flickering
+ * between strokes at the same edge distance while `current` remains inside the glass.
+ */
+export function strokeInGlass(prepared, x, y, radius, current = null) {
+  const direct = strokeAt(prepared, x, y);
+  if (direct) return direct;
+  if (radius <= 0 || prepared.length === 0) return null;
+
+  let best = null;
+  let bestEdge = Infinity;
+  let currentEdge = Infinity;
+  for (const stroke of prepared) {
+    const { box, band } = stroke;
+    if (x < box.x0 - radius || x > box.x1 + radius || y < box.y0 - radius || y > box.y1 + radius) continue;
+    const edge = Math.sqrt(distanceSquaredToStroke(stroke, x, y)) - band / 2;
+    if (edge > radius) continue;
+    if (stroke === current) currentEdge = edge;
+    if (edge < bestEdge) {
+      bestEdge = edge;
+      best = stroke;
+    }
+  }
+  if (currentEdge <= radius && currentEdge <= bestEdge + GLASS_STICKY_UNITS) return current;
+  return best;
 }
 
 /**
@@ -706,7 +743,7 @@ function renderGlass(context, canvas, image, prepared, state, sampleColor, advan
   const viewBottom = state.cy + halfView;
   const canvasSide = canvas.width;
 
-  const active = strokeAt(prepared, state.cx, state.cy) ?? state.current;
+  const active = strokeInGlass(prepared, state.cx, state.cy, halfView, state.current) ?? state.current;
   const visible = prepared.filter(
     ({ box: bounds }) =>
       bounds.x1 > originX && bounds.x0 < viewRight && bounds.y1 > originY && bounds.y0 < viewBottom,
@@ -813,7 +850,7 @@ function wireGlassInput(box, canvas, handle, openLink, data, prepared, state, ac
     if (step) {
       state.cx = clamp(state.cx + step[0] * ARROW_STEP, 0, PAINTING_SIDE);
       state.cy = clamp(state.cy + step[1] * ARROW_STEP, 0, PAINTING_SIDE);
-      const hit = strokeAt(prepared, state.cx, state.cy);
+      const hit = actions.activeStroke();
       if (hit) state.current = hit;
       actions.scheduleDraw();
       event.preventDefault();
@@ -992,8 +1029,12 @@ async function mountGlass(box) {
     }
   }
 
+  function activeStroke() {
+    return strokeInGlass(prepared, state.cx, state.cy, state.radius / state.zoom, state.current);
+  }
+
   function syncCurrent() {
-    commitStroke(strokeAt(prepared, state.cx, state.cy));
+    commitStroke(activeStroke());
   }
 
   function draw() {
@@ -1047,6 +1088,7 @@ async function mountGlass(box) {
   heard.hidden = false;
 
   wireGlassInput(box, canvas, handle, elements.openLink, data, prepared, state, {
+    activeStroke,
     moveToClient,
     scheduleDraw,
     syncCurrent,
@@ -1442,7 +1484,7 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
   if (wideScreen) {
     for (const job of jobs) {
       if (!job.flies || !job.slot) continue;
-      const reach = job.slot.radius * Math.max(1, job.endScale) + DIRTY_RECT_PAD;
+      const reach = job.slot.radius * Math.max(1, job.endScale) + SPRITE_REACH_PAD;
       leftBound = Math.min(leftBound, Math.min(job.docStartX, job.docEndX) - reach);
       rightBound = Math.max(rightBound, Math.max(job.docStartX, job.docEndX) + reach);
     }
@@ -1572,7 +1614,7 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
           airCtx.setTransform(cos, sin, -sin, cos, px, py);
           airCtx.drawImage(sprite.sheet, slot.sx, slot.sy, slot.sw, slot.sh, 0, -slot.dh / 2, slot.dw, slot.dh);
 
-          const reach = slot.radius * zoom * dpr + DIRTY_RECT_PAD;
+          const reach = (slot.radius * zoom + SPRITE_REACH_PAD) * dpr;
           if (px - reach < minX) minX = px - reach;
           if (py - reach < minY) minY = py - reach;
           if (px + reach > maxX) maxX = px + reach;
