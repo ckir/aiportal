@@ -254,3 +254,13 @@ Tools:
   - `undo.py`: `_report` knows the copy step by its function's name.
   - Untested: a front desk whose database folder and file both cannot be written; a database that is a symbolic link; a
     request with a port in its host name in the access-log test; that the folder is synced before the old names go.
+
+## From the portal's first release, 2026-12-31
+
+- [ ] A script outside the fixtures of `tests/conftest.py` that calls the program opens the live database: `AIPORTAL_DB_FILE`
+  of `/etc/aiportal/settings.toml` wins over a temporary `AIPORTAL_DATA_DIR` (`src/aiportal/settings.py`, `load_settings`).
+  Happened twice (2026-12-28 with 48 minutes of 503, 2026-12-30 with no harm). To be closed in the portal's second release.
+- [ ] Control characters in a translated line are stored and stripped only when printed (`src/aiportal/translation_text.py`):
+  the pages and the strokes of the second release must not assume clean text.
+- [ ] A streamed call can outlast its `timeout_s` by up to 95 seconds: the deadline is looked at only when a piece arrives
+  (`src/aiportal/gateway.py`). Accepted for the first release: it fits within the newsroom's 115 minutes.
