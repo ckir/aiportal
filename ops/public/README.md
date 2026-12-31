@@ -224,8 +224,12 @@ old="/etc/caddy/Caddyfile.before-gallery-$(date -u +%Y%m%dT%H%M%SZ)" &&
   rm -rf -- "$new"
 ```
 
-The way back, if the site or the machine's other site does not answer afterwards. `CADDYFILE_COPY` is
-the file named after `kept:` above:
+If the reload fails, the running Caddy keeps its old settings, but the new file already lies on disk and would be
+read at the next start. Put the kept copy back first, with the commands of the way back below, then look at why:
+`sudo journalctl -u caddy -n 50 --no-pager`.
+
+The way back, if the reload fails, or if the site or the machine's other site does not answer afterwards.
+`CADDYFILE_COPY` is the file named after `kept:` above:
 
 ```sh
 sudo install -o root -g root -m 644 CADDYFILE_COPY /etc/caddy/Caddyfile &&

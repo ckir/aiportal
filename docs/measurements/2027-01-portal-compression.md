@@ -84,7 +84,8 @@ The last row is the control: without Caddy the first request waits, so the test 
 eight threads is the likely reason, not verified, and what ended the wait after about 30 seconds was not looked up. The Caddy without `response_buffers` did not stall here, so this
 run does not show what that line adds; probably because the compressed body (67 kB) is small
 enough to wait in buffers (not verified). The plain
-body, 188 kB, is within `response_buffers 4MiB`.
+body, 188 kB, is within `response_buffers 4MiB`. In run 1 through that Caddy only 11 of the 16 readers had a 200
+head when `/el/` was asked; in every other row and run all 16 had one.
 
 ## No visitor's address in a log
 
@@ -92,9 +93,16 @@ Sent with a marker in the path, the query, `User-Agent`, `Referer` and a cookie:
 sheet, two addresses that are not there, five readers who reset the connection after the first bytes, a POST cut
 off in its body, a request that is not HTTP, and a page while gunicorn was stopped (502). In the logs of the three
 Caddies and of gunicorn: 0 lines with `127.0.0.2`, 0 with the marker, 0 with the forwarded addresses used
-(`203.0.113.`), 0 of `http.log.error.aiportal`. The one line about a request, `aborting with incomplete response`,
-came from the Caddy without the line. With the line the compressed body may have been wholly written before the reset,
-so an aborted answer may not have been provoked there. The `encode` module itself has no logging call (searched in
+(`203.0.113.`), 0 of `http.log.error.aiportal`.
+
+In that run the only line about a request, `aborting with incomplete response`, came from the Caddy without the line:
+with the line the compressed body had probably been written whole before the reset (not verified). So the abort was
+provoked again, with and without the line: 200 requests for the largest strokes on one connection, with
+`Accept-Encoding: zstd, gzip` and the same markers, from 127.0.0.2, none of the answers read; after two seconds, with
+the server's send queue full, the reader reset the connection. Three times each. Every time Caddy wrote that one
+warning, three with the line and three without, and its `request` holds only `proto`, `method` and `host`. In the logs
+of those two Caddies and of gunicorn: 0 lines with `127.0.0.2`, 0 with the marker, 0 with the strokes' path. `host`
+is the reader's own `Host` header, which the filter keeps. The `encode` module itself has no logging call (searched in
 `modules/caddyhttp/encode`, tag v2.11.9).
 
 ## What of a request reaches a page that holds a token
@@ -121,6 +129,8 @@ The query string is written into no page.
 
 Tried at gunicorn's socket with a marker in the query, the path, the form fields, the cookies, `Host` and other
 headers, in both languages, 151 answers, 4 of them with a form token (the stop value was not part of the probe: it
-needs a counted reader). One answer held the marker: werkzeug's redirect that merges a double slash inside a path
+needs a counted reader). The form token changes on every load (it carries the time it was issued,
+`identity.py:189-193`), while a counted reader's stop value stays the same, so the privacy page stays safe because it
+writes no text of the request. One answer held the marker: werkzeug's redirect that merges a double slash inside a path
 (`/el//arena?q=...`, 308) repeats path and query in `Location` and body. It holds no token, and Caddy leaves it plain
 at this size.
