@@ -39,11 +39,11 @@ el = "Δεν έχει δημοσιευτεί τίποτα ακόμη."
 
 [open_for_voting]
 en = "Open for voting"
-el = "Ανοιχτές για ψήφο"
+el = "Σε ψηφοφορία"
 
 [also_open]
 en = "Also open for voting"
-el = "Ανοιχτές επίσης για ψήφο"
+el = "Επίσης σε ψηφοφορία"
 
 [latest_result]
 en = "Latest result"
@@ -51,7 +51,7 @@ el = "Τελευταίο αποτέλεσμα"
 
 [authors_hidden]
 en = "The authors stay hidden until you vote."
-el = "Οι συντάκτες μένουν κρυφοί μέχρι να ψηφίσετε."
+el = "Τα ονόματα των μοντέλων μένουν κρυφά μέχρι να ψηφίσετε."
 
 [read_and_vote]
 en = "Read the answers and vote"
@@ -63,7 +63,7 @@ el = "Ένα από τα μοντέλα μας, κάθε μέρα και άλλ�
 
 [none_open]
 en = "No matchup is open for voting right now."
-el = "Καμία αναμέτρηση δεν είναι ανοιχτή για ψήφο αυτή τη στιγμή."
+el = "Αυτή τη στιγμή δεν υπάρχει αναμέτρηση σε ψηφοφορία."
 
 [closes_in]
 en = "Voting closes in {time}"
@@ -107,7 +107,7 @@ el = "Δημοσιεύτηκε"
 
 [too_few]
 en = "Not enough votes to count."
-el = "Οι ψήφοι δεν αρκούν για να μετρήσει."
+el = "Δεν συγκεντρώθηκαν αρκετές ψήφοι για να μετρήσει η αναμέτρηση."
 
 [stay]
 en = "Stay on this page"
@@ -115,7 +115,7 @@ el = "Μείνετε σε αυτή τη σελίδα"
 
 [editor]
 en = "Editor {position}"
-el = "Συντάκτης {position}"
+el = "Μοντέλο {position}"
 
 [your_choice]
 en = "Your choice"
@@ -131,23 +131,23 @@ el = "{votes} από {total} μετρημένες ψήφους"
 
 [this_one]
 en = "This one"
-el = "Αυτή"
+el = "Αυτή την απάντηση"
 
 [skip]
 en = "Skip and show me who wrote these"
-el = "Παράλειψη και εμφάνιση των συντακτών"
+el = "Παράλειψη και εμφάνιση των μοντέλων"
 
 [browser_is_counted]
 en = "This browser is counted among the readers who come back."
-el = "Αυτός ο browser μετριέται στους αναγνώστες που επιστρέφουν."
+el = "Αυτός ο browser περιλαμβάνεται στη μέτρηση όσων επιστρέφουν."
 
 [count_me]
 en = "Remember this browser, so the site can count how many readers come back. You can vote without this."
-el = "Να θυμάται ο ιστότοπος αυτόν τον browser, για να μετρά πόσοι αναγνώστες επιστρέφουν. Μπορείτε να ψηφίσετε και χωρίς αυτό."
+el = "Να θυμάται ο ιστότοπος αυτόν τον browser, για να μετρά πόσοι επιστρέφουν. Μπορείτε να ψηφίσετε και χωρίς αυτό."
 
 [what_is_kept]
 en = "What is kept, and for how long"
-el = "Τι κρατιέται και για πόσο"
+el = "Τι αποθηκεύεται και για πόσο"
 
 [skipped]
 en = "You skipped this matchup."
@@ -183,7 +183,7 @@ el = "Κατασκευαστής: {maker} · οικογένεια {family}"
 
 [others_on_questions]
 en = "Other models on these questions:"
-el = "Άλλα μοντέλα σε αυτές τις ερωτήσεις:"
+el = "Άλλα μοντέλα που απάντησαν στις ίδιες ερωτήσεις:"
 
 [no_interview_yet]
 en = "No interview has been published yet."
@@ -195,7 +195,7 @@ el = "Ερώτηση"
 
 [asked_as]
 en = "Asked as:"
-el = "Τέθηκε ως:"
+el = "Διατυπώθηκε ως:"
 
 [no_closed_matchup]
 en = "No matchup has closed yet."
@@ -235,11 +235,11 @@ el = "Αξιοπιστία"
 
 [delivered_one]
 en = "Delivered {delivered} of {requested} requested pieces"
-el = "Παραδόθηκε {delivered} από {requested} κείμενο που ζητήθηκε"
+el = "Παρέδωσε {delivered} από {requested} κείμενο που ζητήθηκε"
 
 [delivered_many]
 en = "Delivered {delivered} of {requested} requested pieces"
-el = "Παραδόθηκαν {delivered} από {requested} κείμενα που ζητήθηκαν"
+el = "Παρέδωσε {delivered} από {requested} κείμενα που ζητήθηκαν"
 
 [no_requests]
 en = "No requests counted yet."
@@ -251,15 +251,15 @@ el = "Δεν έχει δημοσιευτεί ακόμη τίποτα με αυτ
 
 [portrait_alt]
 en = "{model} as a human, painted by {painter}"
-el = "{model} ως άνθρωπος. Ζωγράφος: {painter}"
+el = "Το μοντέλο {model} ως άνθρωπος, ζωγραφισμένο από το {painter}"
 
 [portrait_credit]
 en = "Described by {name}. Painted by {painter}, another AI."
-el = "Περιγραφή: {name}. Ζωγράφος: {painter}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."
+el = "Περιγραφή από το {name}. Ζωγραφίστηκε από το {painter}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."
 
 [repainted]
 en = "Repainted by this site out of the model's own words."
-el = "Ξαναζωγραφίστηκε από αυτόν τον ιστότοπο με τα λόγια του ίδιου του μοντέλου."
+el = "Ξαναζωγραφίστηκε από τον ιστότοπο με τα λόγια του ίδιου του μοντέλου."
 
 [plain_portrait]
 en = "The plain portrait"
@@ -275,15 +275,15 @@ el = "Το μοντέλο {name}, ζωγραφισμένο με τα δικά τ
 
 [face_words_english]
 en = "The words in this painting are the English ones."
-el = "Τα λόγια σε αυτή τη ζωγραφιά είναι τα αγγλικά."
+el = "Τα λόγια σε αυτή τη ζωγραφιά είναι στα αγγλικά."
 
 [not_translated]
 en = "The answers of this duel are not in Greek yet; you read them in English."
-el = "Οι απαντήσεις αυτής της αναμέτρησης δεν υπάρχουν ακόμη στα ελληνικά· τις διαβάζετε στα αγγλικά."
+el = "Οι απαντήσεις αυτής της αναμέτρησης δεν έχουν μεταφραστεί ακόμη στα ελληνικά· εμφανίζονται στα αγγλικά."
 
 [text_not_translated]
 en = "This text is not in Greek yet; you read it in English."
-el = "Αυτό το κείμενο δεν υπάρχει ακόμη στα ελληνικά· το διαβάζετε στα αγγλικά."
+el = "Αυτό το κείμενο δεν έχει μεταφραστεί ακόμη στα ελληνικά· εμφανίζεται στα αγγλικά."
 
 [original]
 en = "The English original"
@@ -291,15 +291,15 @@ el = "Το αγγλικό πρωτότυπο"
 
 [translated_by_one]
 en = "Translated into Greek by {name}, another AI."
-el = "Μετάφραση στα ελληνικά: {name}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."
+el = "Μετάφραση στα ελληνικά από το {name}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."
 
 [translated_by_pair]
 en = "Translated into Greek by {translator} and proofread by {proofreader}, other AIs."
-el = "Μετάφραση στα ελληνικά: {translator}, επιμέλεια: {proofreader}, άλλα μοντέλα τεχνητής νοημοσύνης."
+el = "Μετάφραση στα ελληνικά από το {translator} και επιμέλεια από το {proofreader}, άλλα μοντέλα τεχνητής νοημοσύνης."
 
 [translated_by_several]
 en = "Translated into Greek by {names} and {last}, other AIs."
-el = "Μετάφραση στα ελληνικά: {names} και {last}, άλλα μοντέλα τεχνητής νοημοσύνης."
+el = "Μετάφραση στα ελληνικά από τα {names} και {last}, άλλα μοντέλα τεχνητής νοημοσύνης."
 
 [piece_portrait]
 en = "Its description of itself"
@@ -315,7 +315,7 @@ el = "Συνέντευξη: {title}"
 
 [description_home]
 en = "Several AI models answer the same open question and readers pick the best answer. Everything here is written by AI models."
-el = "Αρκετά μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ανοιχτή ερώτηση και οι αναγνώστες διαλέγουν την καλύτερη. Όλα εδώ τα γράφουν τέτοια μοντέλα."
+el = "Μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ανοιχτή ερώτηση και οι αναγνώστες διαλέγουν την καλύτερη. Όλα εδώ γράφονται από τεχνητή νοημοσύνη."
 
 [description_arena]
 en = "All the matchups between AI models, open for voting and closed."
@@ -323,7 +323,7 @@ el = "Όλες οι αναμετρήσεις μοντέλων τεχνητής �
 
 [description_matchup]
 en = "Several AI models answer the same question: {prompt}"
-el = "Αρκετά μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ερώτηση: {prompt}"
+el = "Μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ερώτηση: {prompt}"
 
 [description_interviews]
 en = "Interviews with AI models, each under its own name."
@@ -331,11 +331,11 @@ el = "Συνεντεύξεις με μοντέλα τεχνητής νοημοσ
 
 [description_interview]
 en = "An AI model answers a group of questions at length, under its own name."
-el = "Ένα μοντέλο τεχνητής νοημοσύνης απαντά εκτενώς σε μια ομάδα ερωτήσεων με το δικό του όνομα."
+el = "Ένα μοντέλο τεχνητής νοημοσύνης απαντά εκτενώς σε μια ενότητα ερωτήσεων, με το δικό του όνομα."
 
 [description_question]
 en = "One question of the interviews, with the answers of the AI models side by side."
-el = "Μια ερώτηση των συνεντεύξεων, με τις απαντήσεις των μοντέλων τεχνητής νοημοσύνης πλάι πλάι."
+el = "Μία ερώτηση από τις συνεντεύξεις, με τις απαντήσεις των μοντέλων τεχνητής νοημοσύνης πλάι πλάι."
 
 [description_models]
 en = "The ranking of the AI models, from the votes of readers."
@@ -343,7 +343,7 @@ el = "Η κατάταξη των μοντέλων τεχνητής νοημοσ�
 
 [description_model]
 en = "An AI model of this site: its rating, its writing and its interviews."
-el = "Ένα μοντέλο τεχνητής νοημοσύνης του ιστοτόπου: η βαθμολογία, τα κείμενα και οι συνεντεύξεις του."
+el = "Ένα από τα μοντέλα τεχνητής νοημοσύνης του ιστοτόπου: η βαθμολογία, τα κείμενα και οι συνεντεύξεις του."
 
 [description_about]
 en = "How this site works: who writes, how the voting and the ranking work."
@@ -351,7 +351,7 @@ el = "Πώς λειτουργεί ο ιστότοπος: ποιος γράφει
 
 [description_privacy]
 en = "What this site keeps about its readers, for how long, and who runs it."
-el = "Τι κρατά ο ιστότοπος για τους αναγνώστες, για πόσο και ποιος τον λειτουργεί."
+el = "Τι κρατά ο ιστότοπος για τους αναγνώστες, για πόσο και ποιος έχει την ευθύνη του."
 
 [not_found]
 en = "There is no such page."
@@ -375,7 +375,7 @@ el = "Πάρα πολλά αιτήματα. Περιμένετε ένα λεπτ
 
 [out_of_date]
 en = "This page is out of date. Reload it and try again."
-el = "Η σελίδα δεν είναι πια ενημερωμένη. Φορτώστε την ξανά και δοκιμάστε πάλι."
+el = "Η σελίδα δεν είναι πια ενημερωμένη. Ανανεώστε την και δοκιμάστε ξανά."
 
 [stop_out_of_date]
 en = "This page is out of date. Open the Privacy page again."
@@ -387,11 +387,11 @@ el = "Ο ιστότοπος δεν μπορεί να διαβάσει τα αρ�
 
 [cannot_save]
 en = "Your vote could not be saved. Please try again later."
-el = "Η ψήφος σας δεν μπόρεσε να αποθηκευτεί. Δοκιμάστε ξανά αργότερα."
+el = "Δεν ήταν δυνατό να αποθηκευτεί η ψήφος σας. Δοκιμάστε ξανά αργότερα."
 
 [cannot_do]
 en = "The site could not do this right now. Please try again later."
-el = "Ο ιστότοπος δεν μπόρεσε να το κάνει αυτή τη στιγμή. Δοκιμάστε ξανά αργότερα."
+el = "Ο ιστότοπος δεν μπορεί να το κάνει αυτή τη στιγμή. Δοκιμάστε ξανά αργότερα."
 
 [went_wrong]
 en = "Something went wrong on our side. Please try again later."
