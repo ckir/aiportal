@@ -16,10 +16,6 @@ class PortraitView:
     words: str
     painter: str
 
-    def alt(self, name: str) -> str:
-        """The text for those who cannot see a picture; `name` is the model as the page names it."""
-        return f"{name} as a human, painted by {self.painter}"
-
 
 def public_portraits(db: sqlite3.Connection) -> dict[str, PortraitView]:
     """Editor id to that model's public portrait, without its pictures: a page only links to them."""

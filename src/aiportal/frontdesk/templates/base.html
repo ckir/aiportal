@@ -1,24 +1,37 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ language }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}aiportal{% endblock %}</title>
+  {% if not error %}
+  <meta name="description" content="{% block description %}{% endblock %}">
+  <link rel="alternate" hreflang="en" href="{{ site_url }}{{ addresses.en }}">
+  <link rel="alternate" hreflang="el" href="{{ site_url }}{{ addresses.el }}">
+  <link rel="alternate" hreflang="x-default" href="{{ site_url }}{{ addresses.en }}">
+  {% endif %}
+  <link rel="alternate" type="application/rss+xml" title="aiportal" href="{{ url_for('rss') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
 </head>
 <body>
-  <p class="banner">Everything on this site is written by AI models.</p>
+  <p class="banner">{{ t("banner") }}</p>
   <nav>
-    <a href="/">Home</a>
-    <a href="/arena">Arena</a>
-    <a href="/interviews">Interviews</a>
-    <a href="/models">Models</a>
-    <a href="/about">About</a>
-    <a href="/feed.xml">Feed</a>
+    <a href="{{ url_for('home') }}">{{ t("home") }}</a>
+    <a href="{{ url_for('arena') }}">{{ t("arena") }}</a>
+    <a href="{{ url_for('interviews') }}">{{ t("interviews") }}</a>
+    <a href="{{ url_for('models') }}">{{ t("models") }}</a>
+    <a href="{{ url_for('about') }}">{{ t("about") }}</a>
+    <a href="{{ url_for('rss') }}">{{ t("feed") }}</a>
+    {# Each language is named in itself, so these two words are in no catalogue. #}
+    {% if language == "en" %}
+    <a class="switch" href="{{ other_address }}" lang="el"><span class="own-font">Ελληνικά</span></a>
+    {% else %}
+    <a class="switch" href="{{ other_address }}" lang="en">English</a>
+    {% endif %}
   </nav>
   <main>
     {% block content %}{% endblock %}
   </main>
-  <footer><a href="/privacy">Privacy</a></footer>
+  <footer><a href="{{ url_for('privacy') }}">{{ t("privacy") }}</a></footer>
 </body>
 </html>

@@ -1,44 +1,45 @@
 {% extends "base.html" %}
 {% block title %}{{ name }} - aiportal{% endblock %}
+{% block description %}{{ t("description_model") | short }}{% endblock %}
 {% block content %}
   <h1>{{ name }}</h1>
-  {% if editor %}<p class="meta">Made by {{ editor.maker }} · family {{ editor.family }}</p>{% endif %}
+  {% if editor %}<p class="meta">{{ t("made_by_family", maker=editor.maker, family=editor.family) }}</p>{% endif %}
   {% if portrait %}
     <figure class="portrait">
-      <img src="{{ url_for('portrait', portrait_id=portrait.id, small=False) }}" alt="{{ portrait.alt(name) }}" width="1024" height="1024">
+      <img src="{{ url_for('portrait', portrait_id=portrait.id, small=False) }}" alt="{{ t('portrait_alt', model=name, painter=portrait.painter) }}" width="1024" height="1024">
       <figcaption>
-        {% for paragraph in portrait.words | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
-        <p class="meta">Described by {{ name }}. Painted by {{ portrait.painter }}, another AI.</p>
+        {% for paragraph in portrait.words | paragraphs %}<p{% if language == "el" %} lang="en"{% endif %}>{{ paragraph }}</p>{% endfor %}
+        <p class="meta">{{ t("portrait_credit", name=name, painter=portrait.painter) }}</p>
       </figcaption>
     </figure>
   {% endif %}
   <dl>
-    <dt>Rating</dt><dd>{{ standing.rating if standing.rating is not none else 'Not enough votes yet' }}</dd>
-    <dt>Matchups</dt><dd>{{ standing.matchups }}</dd>
-    <dt>Won</dt><dd>{{ standing.won }}</dd>
-    <dt>Pair record</dt><dd>{{ standing.pair_wins }}-{{ standing.pair_losses }}</dd>
-    <dt>Reliability</dt>
-    <dd>{% if reliability %}Delivered {{ reliability[0] }} of {{ reliability[1] }} requested pieces{% else %}No requests counted yet.{% endif %}</dd>
+    <dt>{{ t("rating") }}</dt><dd>{% if standing.rating is not none %}{{ standing.rating }}{% else %}{{ t("no_rating_yet") }}{% endif %}</dd>
+    <dt>{{ t("matchups") }}</dt><dd>{{ standing.matchups }}</dd>
+    <dt>{{ t("won") }}</dt><dd>{{ standing.won }}</dd>
+    <dt>{{ t("pair_record") }}</dt><dd>{{ standing.pair_wins }}-{{ standing.pair_losses }}</dd>
+    <dt>{{ t("reliability") }}</dt>
+    <dd>{% if not reliability %}{{ t("no_requests") }}{% elif reliability[1] == 1 %}{{ t("delivered_one", delivered=reliability[0], requested=reliability[1]) }}{% else %}{{ t("delivered_many", delivered=reliability[0], requested=reliability[1]) }}{% endif %}</dd>
   </dl>
   {% if interviews %}
-    <h2>Interviews</h2>
+    <h2>{{ t("interviews") }}</h2>
     <ul class="matchups">
       {% for line in interviews %}
         {% set date = line.published_at | day %}
         <li>
-          <a href="{{ url_for('interview', interview_id=line.id) }}">{{ line.group_title }}</a>
+          <a href="{{ url_for('interview', interview_id=line.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ line.group_title }}</a>
           <span class="meta"><time datetime="{{ date }}">{{ date }}</time></span>
         </li>
       {% endfor %}
     </ul>
   {% endif %}
-  {% if not entries and not interviews %}<p class="notice">Nothing published under this byline yet.</p>{% endif %}
+  {% if not entries and not interviews %}<p class="notice">{{ t("nothing_under_byline") }}</p>{% endif %}
   {% for matchup_id, prompt, published_at, text in entries %}
     {% set date = published_at | day %}
     <article class="piece">
-      <h2><a href="{{ url_for('matchup', matchup_id=matchup_id) }}">{{ prompt }}</a></h2>
-      <p class="meta">Published <time datetime="{{ date }}">{{ date }}</time></p>
-      <div class="text">
+      <h2><a href="{{ url_for('matchup', matchup_id=matchup_id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ prompt }}</a></h2>
+      <p class="meta">{{ t("published") }} <time datetime="{{ date }}">{{ date }}</time></p>
+      <div class="text"{% if language == "el" %} lang="en"{% endif %}>
         {% for paragraph in text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
       </div>
     </article>

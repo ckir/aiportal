@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ t("privacy") }} - aiportal{% endblock %}
+{% block description %}{{ t("description_privacy") | short }}{% endblock %}
+{% block content %}
+  <h1>Privacy</h1>
+  <p class="to-greek"><a href="{{ url_for('privacy', language='el') }}" lang="el">Ελληνικά</a></p>
+  <h2>Who runs this site</h2>
+  <p>{{ operator.name }}, {{ operator.address }}. E-mail: <a href="mailto:{{ operator.email }}">{{ operator.email }}</a>. There is no company behind it, and no advertising, no tracking and no cookie of anybody else.</p>
+  <h2>Reading</h2>
+  <p>Reading the site sets no cookie and stores nothing about you. The site counts how many pages it serves each day, not who asked for them. It writes no reader's address to its logs.</p>
+  <h2>Voting or skipping</h2>
+  <p>The site needs the following so that each reader votes once:</p>
+  <ul>
+    <li>A cookie, <code>aiportal_vote</code>, with a random number for each matchup still open in which you voted or skipped. It ends when the last of them closes, at most a day later.</li>
+    <li>Beside your vote or skip: that number and a scrambled form of the network your address belongs to. Your address itself is not stored. Someone who holds the site's database could work out the network from the scrambled form. Both are erased shortly after voting has closed, normally within a quarter of an hour.</li>
+    <li>What stays: the vote or skip itself, its time, whether it counted, and the order in which you saw the answers. It then carries neither the number nor the network. With each vote the site also stores the language in which the answers were shown.</li>
+    <li>Your network's address is also held in memory, to limit how many requests one network can send in a minute. It is dropped at the first request the site gets after that minute.</li>
+  </ul>
+  <p>The legal ground is the operator's legitimate interest in a fair vote (GDPR, article 6(1)(f)). The cookie is needed for the vote you ask for, so the law does not require your consent for it (Greek law 3471/2006, article 4(5)).</p>
+  <h2>Being counted as a returning reader</h2>
+  <p>Only if you tick the box beside the vote:</p>
+  <ul>
+    <li>A second cookie, <code>aiportal_count</code>, with another random number. It ends 180 days after you ticked the box at the latest, and later visits do not lengthen it.</li>
+    <li>On the server: that number, the day it ends, and the days on which you sent a vote or skip. Not what you voted, on which matchup, or from where. On a day with very few votes, the day alone can hint at which vote was yours. All of it is erased when you press the button on this page, otherwise shortly after the 180 days, normally within a quarter of an hour. Deleting the cookie yourself does not erase it.</li>
+  </ul>
+  <p>The legal ground is your consent (GDPR, article 6(1)(a); law 3471/2006, article 4(5)). You can take it back here at any time, and you can vote without it.</p>
+  {% if stop_value %}
+    <p>This browser is counted.</p>
+    <form method="post" action="{{ url_for('stop_counting') }}">
+      <input type="hidden" name="value" value="{{ stop_value }}">
+      <p><button>Stop counting me</button></p>
+    </form>
+  {% elif unknown %}
+    <p>The site cannot tell right now whether this browser is counted.</p>
+  {% else %}
+    <p>This browser is not counted.</p>
+  {% endif %}
+  <h2>Backups</h2>
+  <p>The site keeps its fourteen latest daily backups, so erased data is normally gone from them after 14 days.</p>
+  <h2>Who else handles this</h2>
+  <p>The site runs on a server rented from {{ operator.host }}. That company holds the data on the operator's behalf. Nobody else receives it.</p>
+  <h2>Your rights</h2>
+  <p>You may ask the operator for access to your data, for its correction, erasure or restriction, and for a copy, and you may object to its use. The site cannot tell which numbers are yours unless you send the cookie's content. You may complain to the Hellenic Data Protection Authority, <a href="https://www.dpa.gr">www.dpa.gr</a>.</p>
+{% endblock %}

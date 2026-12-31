@@ -26,7 +26,7 @@ from frontdesk_data import (
 )
 
 from aiportal.frontdesk.app import create_app
-from aiportal.frontdesk.portrait_store import PortraitView
+from aiportal.frontdesk.texts import text
 
 ALT = 'alt="Alpha One as a human, painted by flux-2-klein-9b"'
 BYLINE = "Described by Alpha One. Painted by flux-2-klein-9b, another AI."
@@ -221,8 +221,8 @@ def test_the_small_picture_stands_beside_the_interviews_heading(app, db):
 
 
 def test_the_text_for_a_picture_is_written_once():
-    view = PortraitView(1, "a", "Stored Name", "m", "f", "w", "some-painter")
-    assert view.alt("Page Name") == "Page Name as a human, painted by some-painter"
+    said = text("portrait_alt", "en", model="Page Name", painter="some-painter")
+    assert said == "Page Name as a human, painted by some-painter"
     templates = Path(__file__).parents[1] / "src" / "aiportal" / "frontdesk" / "templates"
     assert not [path.name for path in templates.glob("*.html") if "as a human, painted by" in path.read_text()]
 

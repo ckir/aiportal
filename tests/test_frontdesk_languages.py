@@ -1,0 +1,331 @@
+"""Both languages: the addresses, the catalogue and the frame of a page."""
+
+import html
+import re
+from dataclasses import replace
+from datetime import timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+from flask import abort
+from frontdesk_app import (
+    CONFIG,
+    COOKIE,
+    COUNT_COOKIE,
+    OPERATOR,
+    SECRET,
+    SITE,
+    browser,
+    form,
+    page,
+    remove_database,
+    text_of,
+)
+from frontdesk_data import T0, add_interview, add_matchup, add_portrait, add_votes
+
+from aiportal.frontdesk import texts as catalogue
+from aiportal.frontdesk.app import create_app
+from aiportal.frontdesk.texts import LANGUAGES, language_of, load_texts, translated_by
+
+PAGES = ("/", "/arena", "/interviews", "/models", "/about", "/privacy")
+SOURCE = Path(__file__).parents[1] / "src" / "aiportal" / "frontdesk"
+TEXTS = load_texts()
+QUESTIONS = (("q01", "Πρώτη ερώτηση;", "Πρώτη ερώτηση;"), ("q02", "Δεύτερη ερώτηση;", "Δεύτερη ερώτηση;"))
+GREEK_PROMPT = "Τι θα αλλάζατε;"
+
+
+def filled(db, *, prompt=GREEK_PROMPT):
+    """One of everything, its texts in Greek: a closed duel, an open one, two interviews, a portrait."""
+    closed = add_matchup(db, published_at=T0 - timedelta(days=2), prompt=prompt, texts=["Ένα.", "Δύο.", "Τρία."])
+    add_votes(db, closed, {"alpha-1": 1})
+    opened = add_matchup(db, prompt=prompt, texts=["Τέσσερα.", "Πέντε.", "Έξι."])
+    interview = add_interview(db, group_title="Για την ύπαρξη", questions=QUESTIONS, texts=["Ναι.", "Όχι."])
+    reworded = (("q01", "Άλλη διατύπωση;", "Άλλη διατύπωση;"), QUESTIONS[1])
+    add_interview(db, editor_id="beta-2", display_name="Beta Two", group_title="Για την ύπαρξη",
+                  published_at=T0 - timedelta(days=1), questions=reworded, texts=["Ίσως.", "Μπορεί."])
+    add_portrait(db, words="Είμαι εξήντα.")
+    return {"closed": closed, "open": opened, "interview": interview}
+
+
+def pieces(made):
+    return (f"/matchup/{made['open']}", f"/matchup/{made['closed']}", f"/interviews/{made['interview']}",
+            "/questions/q01", "/models/alpha-1", "/models/gamma-3")
+
+
+def greek_pages(db):
+    """Every kind of page under /el/ in the states that show the site's own words."""
+    empty = [page("/el" + path) for path in PAGES]
+    made = filled(db)
+    voter = browser("198.51.100.1")
+    token, _ = form(voter.get(f"/el/matchup/{made['open']}"))
+    assert voter.post(f"/el/matchup/{made['open']}/react",
+                      data={"token": token, "choice": "1", "count": "yes"}).status_code == 303
+    second = browser("198.51.100.2")  # one network: its vote is not counted
+    third = browser("198.51.100.3")
+    for client, choice in ((second, "1"), (third, "skip")):
+        token, _ = form(client.get(f"/el/matchup/{made['open']}"))
+        client.post(f"/el/matchup/{made['open']}/react", data={"token": token, "choice": choice})
+    assert TEXTS["already_voted"]["el"] in html.unescape(page(f"/el/matchup/{made['open']}", second))
+    assert TEXTS["skipped"]["el"] in page(f"/el/matchup/{made['open']}", third)
+    seen = [page("/el" + path) for path in (*PAGES, *pieces(made))]
+    seen += [page(f"/el/matchup/{made['open']}", client) for client in (voter, second, third)]
+    seen.append(page("/el/privacy", voter))
+    seen.append(text_of(browser().get("/el/nothing")))
+    return empty + seen
+
+
+@pytest.mark.parametrize(("path", "language"), [("/", "en"), ("/el", "el"), ("/el/", "el"), ("/el/arena", "el"),
+                                               ("/elephant", "en"), ("/arena/el/", "en")])
+def test_the_address_alone_says_the_language(path, language):
+    assert language_of(path) == language
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_each_page_stands_in_both_languages_and_names_the_other(app, path):
+    for address, language, other in ((path, "en", "/el" + path), ("/el" + path, "el", path)):
+        text = page(address)
+        assert f'<html lang="{language}">' in text
+        assert f'hreflang="el" href="{SITE}/el{path}"' in text and f'hreflang="en" href="{SITE}{path}"' in text
+        assert f'hreflang="x-default" href="{SITE}{path}"' in text
+        assert f'<a class="switch" href="{other}"' in text
+        feed = "/el/feed.xml" if language == "el" else "/feed.xml"
+        assert f'<link rel="alternate" type="application/rss+xml" title="aiportal" href="{feed}">' in text
+
+
+def test_the_switch_names_each_language_in_itself(app):
+    assert '<a class="switch" href="/el/" lang="el"><span class="own-font">Ελληνικά</span></a>' in page("/")
+    assert '<a class="switch" href="/" lang="en">English</a>' in page("/el/")
+
+
+def test_the_address_without_the_slash_leads_to_the_greek_front_page(app):
+    response = browser().get("/el")
+    assert response.status_code == 308 and response.headers["Location"].endswith("/el/")
+
+
+def test_the_banner_says_on_greek_pages_that_the_greek_is_a_translation(app):
+    assert TEXTS["banner"]["en"] == "Everything on this site is written by AI models."
+    assert "Τα ελληνικά είναι μετάφραση από τεχνητή νοημοσύνη." in page("/el/")
+
+
+def links(text):
+    """Every link and form of the page but the hreflang ones, which name both languages."""
+    found = []
+    for tag in re.findall(r"<(?:a|form|link|img)\b[^>]*>", text):
+        if "hreflang=" not in tag:
+            found += [(tag, address) for address in re.findall(r'(?:href|action|src)="([^"]*)"', tag)]
+    return found
+
+
+def test_a_greek_page_links_only_to_greek_pages(app, db):
+    checked = 0
+    for text in greek_pages(db):
+        for tag, address in links(text):
+            internal = address.removeprefix(SITE)
+            if not internal.startswith("/") or 'class="switch"' in tag or 'class="original"' in tag:
+                continue
+            if internal.startswith(("/static/", "/portraits/", "/paintings/")):
+                continue
+            assert internal.startswith("/el/"), tag
+            checked += 1
+    assert checked > 50
+
+
+def test_no_english_of_the_catalogue_stands_on_a_greek_page(app, db):
+    english = set()
+    for entry in TEXTS.values():
+        longest = max(re.split(r"\{\w+\}", entry["en"]), key=len).strip()
+        if len(longest.split()) > 1:
+            english.add(longest)
+    assert len(english) > 40
+    for text in greek_pages(db):
+        read = html.unescape(text)
+        assert not [words for words in english if words in read]
+
+
+def test_a_models_english_is_marked_as_such_on_greek_pages(app, db):
+    made = filled(db)
+    assert '<h1 lang="en">' in page(f"/el/matchup/{made['open']}")
+    assert '<div class="text" lang="en">' in page(f"/el/interviews/{made['interview']}")
+    for path in pieces(made):
+        assert ' lang="en"' not in page(path).replace('<html lang="en">', "")
+
+
+def test_each_piece_names_itself_in_the_other_language(app, db):
+    for path in pieces(filled(db)):
+        for address, other in ((path, "/el" + path), ("/el" + path, path)):
+            text = page(address)
+            assert f'<a class="switch" href="{other}"' in text
+            assert f'hreflang="en" href="{SITE}{path}"' in text and f'hreflang="el" href="{SITE}/el{path}"' in text
+
+
+def refusals(db, made):
+    """(status, response) for wrong addresses and refused requests, all under /el/."""
+    client = browser()
+    return [
+        (404, client.get("/el/nothing")),
+        (404, client.get("/el/matchup/999")),
+        (404, client.get("/el/models/nobody")),
+        (405, client.post("/el/arena", data={"x": "1"})),
+        (400, client.post(f"/el/matchup/{made}/react", data={"token": "x", "choice": "1"})),
+    ]
+
+
+def check_refusal(response, status, language):
+    text = text_of(response)
+    assert response.status_code == status and f'<html lang="{language}">' in text
+    assert "hreflang" not in text and 'name="description"' not in text
+    other = "/" if language == "el" else "/el/"
+    assert f'<a class="switch" href="{other}"' in text
+    return text
+
+
+def test_a_refusal_under_el_is_greek_and_leads_to_greek_pages(app, db):
+    made = add_matchup(db)
+    for status, response in refusals(db, made):
+        text = check_refusal(response, status, "el")
+        assert not [address for tag, address in links(text) if address.startswith("/") and 'class="switch"' not in tag
+                    and not address.startswith(("/el/", "/static/"))]
+    assert TEXTS["not_found"]["el"] in text_of(browser().get("/el/nothing"))
+    refused = text_of(refusals(db, made)[-1][1])
+    assert html.escape(TEXTS["out_of_date"]["el"]) in refused
+    assert f'<a href="/el/matchup/{made}">{TEXTS["back_to_matchup"]["el"]}</a>' in refused
+    assert "GET" in browser().post("/el/arena", data={"x": "1"}).headers["Allow"]
+
+
+def test_an_address_that_only_begins_like_greek_is_english(app):
+    check_refusal(browser().get("/elephant"), 404, "en")
+
+
+@pytest.mark.parametrize("pair", [("/el/nothing", "/el/something-else"), ("/el/matchup/998", "/el/matchup/999"),
+                                  ("/el/models/nobody", "/el/models/somebody"), ("/nothing", "/matchup/999")])
+def test_nothing_of_a_refused_address_is_in_the_answer(app, pair):
+    first, second = (browser().get(path) for path in pair)
+    assert first.status_code == second.status_code == 404 and first.data == second.data
+
+
+def test_an_unreadable_database_on_a_greek_page(app, db):
+    remove_database(db)
+    response = browser().get("/el/arena")
+    text = check_refusal(response, 503, "el")
+    assert TEXTS["cannot_read"]["el"] in text and '<a href="/el/privacy">' in text
+
+
+def test_a_status_the_catalogue_lacks(app, db, monkeypatch):
+    monkeypatch.setattr("aiportal.frontdesk.app.list_matchups", lambda db: abort(418))
+    assert "I&#39;m a teapot" in text_of(browser().get("/arena"))
+    assert TEXTS["cannot_do"]["el"] in text_of(browser().get("/el/arena"))
+
+
+def test_the_stop_form_and_its_cookies_under_el(app, db):
+    made = add_matchup(db)
+    reader = browser()
+    token, _ = form(reader.get(f"/el/matchup/{made}"))
+    voted = reader.post(f"/el/matchup/{made}/react", data={"token": token, "choice": "1", "count": "yes"})
+    assert voted.status_code == 303 and voted.headers["Location"] == f"/el/matchup/{made}"
+    cookies = voted.headers.getlist("Set-Cookie")
+    assert [cookie.split("=")[0] for cookie in cookies] == [COOKIE, COUNT_COOKIE]
+    assert all("Path=/;" in cookie for cookie in cookies)
+    text = page("/el/privacy", reader)
+    assert '<form method="post" action="/el/privacy/stop">' in text
+    value = re.search(r'name="value" value="([^"]*)"', text).group(1)
+    stopped = reader.post("/el/privacy/stop", data={"value": value})
+    assert stopped.status_code == 303 and stopped.headers["Location"] == "/el/privacy"
+    [removed] = stopped.headers.getlist("Set-Cookie")
+    assert removed.startswith(f"{COUNT_COOKIE}=;") and "Path=/" in removed.split("; ")
+    refused = reader.post("/el/privacy/stop", data={"value": value})
+    assert '<a href="/el/privacy">' in check_refusal(refused, 400, "el")
+
+
+def test_both_addresses_are_one_kind_in_the_page_totals(db, tmp_path, clock, roster):
+    counted = []
+    client = create_app(db_file=tmp_path / "a.db", config=CONFIG, roster=roster, secret=SECRET, clock=clock,
+                        timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR, count_page=counted.append).test_client()
+    for path in ("/el/", "/el/arena", "/el/models", "/el/about", "/el/feed.xml", "/el/privacy"):
+        assert client.get(path).status_code == 200
+    assert counted == ["home", "arena", "models", "about", "feed"]
+
+
+def test_the_static_files_have_one_address(app):
+    assert browser().get("/el/static/site.css").status_code == 404
+    assert browser().get("/el/portraits/1").status_code == 404
+
+
+def test_the_address_of_the_site_stands_before_the_alternates(db, tmp_path, clock, roster):
+    client = create_app(db_file=tmp_path / "a.db", config=replace(CONFIG, site_url="https://site.test"),
+                        roster=roster, secret=SECRET, clock=clock, timezone=ZoneInfo("Europe/Athens"),
+                        operator=OPERATOR).test_client()
+    assert 'hreflang="el" href="https://site.test/el/about"' in text_of(client.get("/about"))
+
+
+def description(text):
+    [found] = re.findall(r'<meta name="description" content="([^"]*)">', text)
+    return html.unescape(found)
+
+
+def test_each_page_has_a_description(app, db):
+    made = filled(db)
+    for path in (*PAGES, *pieces(made)):
+        for address in (path, "/el" + path):
+            assert 0 < len(description(page(address))) <= 160, address
+
+
+def test_a_duels_description_holds_its_prompt_cut_at_a_word_and_no_author(app, db):
+    prompt = 'Why "this" & <that>?'
+    short = add_matchup(db, prompt=prompt)
+    assert description(page(f"/matchup/{short}")) == f"Several AI models answer the same question: {prompt}"
+    long = add_matchup(db, prompt="abcdefghi " * 30)
+    for path in (f"/matchup/{long}", f"/el/matchup/{long}"):
+        said = description(page(path))
+        assert 150 < len(said) <= 160 and said.endswith(" abcdefghi")
+        assert not any(name in said for name in ("Alpha One", "Beta Two", "Gamma Three"))
+
+
+@pytest.mark.parametrize("entry", [
+    '[a]\nen = "one"\n', '[a]\nel = "ένα"\n', '[a]\nen = "one"\nel = "ένα"\nfr = "un"\n', '[a]\nen = "one"\nel = ""\n',
+    '[a]\nen = "one"\nel = 1\n', 'a = "one"\n', '[a]\nen = "{x}"\nel = "{y}"\n', '[a]\nen = "{x}"\nel = "ένα"\n',
+])
+def test_a_text_that_is_not_whole_is_refused_at_the_start(tmp_path, entry):
+    path = tmp_path / "texts.toml"
+    path.write_text(entry, encoding="utf-8")
+    with pytest.raises(ValueError, match=": a "):
+        load_texts(path)
+
+
+def test_every_text_asked_for_is_in_the_catalogue_and_every_text_is_asked_for():
+    asked = set()
+    for path in (*SOURCE.glob("*.py"), *SOURCE.glob("templates/*.html")):
+        asked.update(re.findall(r"""\b(?:t|_t|named|text)\(\s*["'](\w+)["']""", path.read_text(encoding="utf-8")))
+    assert asked == set(catalogue.load_texts())
+    assert all(set(entry) == set(LANGUAGES) for entry in TEXTS.values())
+
+
+@pytest.mark.parametrize(("names", "said"), [
+    (["A"], "Translated into Greek by A, another AI."),
+    (["A + B"], "Translated into Greek by A and proofread by B, other AIs."),
+    (["A", "B", "C"], "Translated into Greek by A, B and C, other AIs."),
+    (["A", "B"], "Translated into Greek by A and B, other AIs."),
+    (["A + B", "C"], "Translated into Greek by A, B and C, other AIs."),
+    (["A", "A"], "Translated into Greek by A, another AI."),
+    (["A + B", "A + B"], "Translated into Greek by A and proofread by B, other AIs."),
+    (["A + B", "B + A"], "Translated into Greek by A and B, other AIs."),
+])
+def test_the_credit_of_a_translation(names, said):
+    assert translated_by(names, "en") == said
+    greek = translated_by(names, "el")
+    assert greek != said and all(name in greek for credit in names for name in credit.split(" + "))
+
+
+def test_a_translation_without_a_name_has_no_credit():
+    with pytest.raises(ValueError):
+        translated_by([], "en")
+
+
+@pytest.mark.parametrize("name", ["about", "privacy"])
+def test_the_long_texts_have_the_same_parts_in_both_languages(name):
+    english, greek = ((SOURCE / "templates" / f"{name}_{language}.html").read_text(encoding="utf-8")
+                      for language in LANGUAGES)
+    for part in ("<h1>", "<h2>", "<p", "<ul>", "<li>", "{{", "{%", "<a ", "<form", "<code>"):
+        # The English privacy page alone has the link to the Greek one in its text.
+        extra = 1 if name == "privacy" and part in ("<p", "{{", "<a ") else 0
+        assert english.count(part) == greek.count(part) + extra, part

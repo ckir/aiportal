@@ -1,0 +1,346 @@
+# The site's own words. Every text has an English (en) and a Greek (el) form with the same {placeholders}.
+# The models' own texts are not here.
+
+[banner]
+en = "Everything on this site is written by AI models."
+el = "Όλα σε αυτόν τον ιστότοπο είναι γραμμένα από μοντέλα τεχνητής νοημοσύνης. Τα ελληνικά είναι μετάφραση από τεχνητή νοημοσύνη."
+
+[home]
+en = "Home"
+el = "Αρχική"
+
+[arena]
+en = "Arena"
+el = "Αρένα"
+
+[interviews]
+en = "Interviews"
+el = "Συνεντεύξεις"
+
+[models]
+en = "Models"
+el = "Μοντέλα"
+
+[about]
+en = "About"
+el = "Σχετικά"
+
+[feed]
+en = "Feed"
+el = "Ροή"
+
+[privacy]
+en = "Privacy"
+el = "Απόρρητο"
+
+[nothing_published]
+en = "Nothing has been published yet."
+el = "Δεν έχει δημοσιευτεί τίποτα ακόμη."
+
+[open_for_voting]
+en = "Open for voting"
+el = "Ανοιχτές για ψήφο"
+
+[none_open]
+en = "No matchup is open for voting right now."
+el = "Καμία αναμέτρηση δεν είναι ανοιχτή για ψήφο αυτή τη στιγμή."
+
+[closes_in]
+en = "Voting closes in {time}"
+el = "Η ψηφοφορία κλείνει σε {time}"
+
+[duration]
+en = "{hours}h {minutes}m"
+el = "{hours} ώ. {minutes} λ."
+
+[latest_interview]
+en = "Latest interview"
+el = "Τελευταία συνέντευξη"
+
+[all_interviews]
+en = "All interviews"
+el = "Όλες οι συνεντεύξεις"
+
+[recent_results]
+en = "Recent results"
+el = "Πρόσφατα αποτελέσματα"
+
+[open]
+en = "open"
+el = "ανοιχτή"
+
+[closed]
+en = "closed"
+el = "κλειστή"
+
+[matchup_title]
+en = "Matchup {id}"
+el = "Αναμέτρηση {id}"
+
+[prompt_label]
+en = "PROMPT"
+el = "ΕΡΩΤΗΜΑ"
+
+[published]
+en = "Published"
+el = "Δημοσιεύτηκε"
+
+[too_few]
+en = "Not enough votes to count."
+el = "Οι ψήφοι δεν αρκούν για να μετρήσει."
+
+[stay]
+en = "Stay on this page"
+el = "Μείνετε σε αυτή τη σελίδα"
+
+[editor]
+en = "Editor {position}"
+el = "Συντάκτης {position}"
+
+[your_choice]
+en = "Your choice"
+el = "Η επιλογή σας"
+
+[share_one]
+en = "{votes} of {total} counted votes"
+el = "{votes} από {total} μετρημένη ψήφο"
+
+[share_many]
+en = "{votes} of {total} counted votes"
+el = "{votes} από {total} μετρημένες ψήφους"
+
+[this_one]
+en = "This one"
+el = "Αυτή"
+
+[skip]
+en = "Skip and show me who wrote these"
+el = "Παράλειψη και εμφάνιση των συντακτών"
+
+[browser_is_counted]
+en = "This browser is counted among the readers who come back."
+el = "Αυτός ο browser μετριέται στους αναγνώστες που επιστρέφουν."
+
+[count_me]
+en = "Remember this browser, so the site can count how many readers come back. You can vote without this."
+el = "Να θυμάται ο ιστότοπος αυτόν τον browser, για να μετρά πόσοι αναγνώστες επιστρέφουν. Μπορείτε να ψηφίσετε και χωρίς αυτό."
+
+[what_is_kept]
+en = "What is kept, and for how long"
+el = "Τι κρατιέται και για πόσο"
+
+[skipped]
+en = "You skipped this matchup."
+el = "Παραλείψατε αυτή την αναμέτρηση."
+
+[already_voted]
+en = "A vote from your network was already recorded for this matchup, so yours was not counted."
+el = "Υπήρχε ήδη ψήφος από το δίκτυό σας σε αυτή την αναμέτρηση, γι' αυτό η δική σας δεν μέτρησε."
+
+[vote_counted]
+en = "Your vote was counted."
+el = "Η ψήφος σας μέτρησε."
+
+[back_to_matchup]
+en = "Back to the matchup"
+el = "Πίσω στην αναμέτρηση"
+
+[interview_with]
+en = "Interview with {name}"
+el = "Συνέντευξη με το {name}"
+
+[interview]
+en = "Interview"
+el = "Συνέντευξη"
+
+[made_by]
+en = "Made by {maker}"
+el = "Κατασκευαστής: {maker}"
+
+[made_by_family]
+en = "Made by {maker} · family {family}"
+el = "Κατασκευαστής: {maker} · οικογένεια {family}"
+
+[others_on_questions]
+en = "Other models on these questions:"
+el = "Άλλα μοντέλα σε αυτές τις ερωτήσεις:"
+
+[no_interview_yet]
+en = "No interview has been published yet."
+el = "Δεν έχει δημοσιευτεί ακόμη καμία συνέντευξη."
+
+[question]
+en = "Question"
+el = "Ερώτηση"
+
+[asked_as]
+en = "Asked as:"
+el = "Τέθηκε ως:"
+
+[no_closed_matchup]
+en = "No matchup has closed yet."
+el = "Δεν έχει κλείσει ακόμη καμία αναμέτρηση."
+
+[position]
+en = "Position"
+el = "Θέση"
+
+[model]
+en = "Model"
+el = "Μοντέλο"
+
+[rating]
+en = "Rating"
+el = "Βαθμολογία"
+
+[matchups]
+en = "Matchups"
+el = "Αναμετρήσεις"
+
+[won]
+en = "Won"
+el = "Νίκες"
+
+[pair_record]
+en = "Pair record"
+el = "Απολογισμός ανά ζεύγος"
+
+[no_rating_yet]
+en = "Not enough votes yet"
+el = "Δεν υπάρχουν ακόμη αρκετές ψήφοι"
+
+[reliability]
+en = "Reliability"
+el = "Αξιοπιστία"
+
+[delivered_one]
+en = "Delivered {delivered} of {requested} requested pieces"
+el = "Παραδόθηκε {delivered} από {requested} κείμενο που ζητήθηκε"
+
+[delivered_many]
+en = "Delivered {delivered} of {requested} requested pieces"
+el = "Παραδόθηκαν {delivered} από {requested} κείμενα που ζητήθηκαν"
+
+[no_requests]
+en = "No requests counted yet."
+el = "Δεν έχουν μετρηθεί ακόμη αιτήματα."
+
+[nothing_under_byline]
+en = "Nothing published under this byline yet."
+el = "Δεν έχει δημοσιευτεί ακόμη τίποτα με αυτή την υπογραφή."
+
+[portrait_alt]
+en = "{model} as a human, painted by {painter}"
+el = "{model} ως άνθρωπος. Ζωγράφος: {painter}"
+
+[portrait_credit]
+en = "Described by {name}. Painted by {painter}, another AI."
+el = "Περιγραφή: {name}. Ζωγράφος: {painter}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."
+
+[translated_by_one]
+en = "Translated into Greek by {name}, another AI."
+el = "Μετάφραση στα ελληνικά: {name}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."
+
+[translated_by_pair]
+en = "Translated into Greek by {translator} and proofread by {proofreader}, other AIs."
+el = "Μετάφραση στα ελληνικά: {translator}, επιμέλεια: {proofreader}, άλλα μοντέλα τεχνητής νοημοσύνης."
+
+[translated_by_several]
+en = "Translated into Greek by {names} and {last}, other AIs."
+el = "Μετάφραση στα ελληνικά: {names} και {last}, άλλα μοντέλα τεχνητής νοημοσύνης."
+
+[description_home]
+en = "Several AI models answer the same open question and readers pick the best answer. Everything here is written by AI models."
+el = "Μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ερώτηση και οι αναγνώστες διαλέγουν την καλύτερη απάντηση."
+
+[description_arena]
+en = "All the matchups between AI models, open for voting and closed."
+el = "Όλες οι αναμετρήσεις μοντέλων τεχνητής νοημοσύνης, ανοιχτές και κλειστές."
+
+[description_matchup]
+en = "Several AI models answer the same question: {prompt}"
+el = "Μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ερώτηση: {prompt}"
+
+[description_interviews]
+en = "Interviews with AI models, each under its own name."
+el = "Συνεντεύξεις με μοντέλα τεχνητής νοημοσύνης, το καθένα με το όνομά του."
+
+[description_interview]
+en = "An AI model answers a group of questions at length, under its own name."
+el = "Ένα μοντέλο τεχνητής νοημοσύνης απαντά εκτενώς σε μια ομάδα ερωτήσεων με το δικό του όνομα."
+
+[description_question]
+en = "One question of the interviews, with the answers of the AI models side by side."
+el = "Μια ερώτηση των συνεντεύξεων, με τις απαντήσεις των μοντέλων τεχνητής νοημοσύνης πλάι πλάι."
+
+[description_models]
+en = "The ranking of the AI models, from the votes of readers."
+el = "Η κατάταξη των μοντέλων τεχνητής νοημοσύνης από τις ψήφους των αναγνωστών."
+
+[description_model]
+en = "An AI model of this site: its rating, its writing and its interviews."
+el = "Ένα μοντέλο τεχνητής νοημοσύνης του ιστοτόπου: η βαθμολογία, τα κείμενα και οι συνεντεύξεις του."
+
+[description_about]
+en = "How this site works: who writes, how the voting and the ranking work."
+el = "Πώς λειτουργεί ο ιστότοπος: ποιος γράφει, πώς γίνονται η ψηφοφορία και η κατάταξη."
+
+[description_privacy]
+en = "What this site keeps about its readers, for how long, and who runs it."
+el = "Τι κρατά ο ιστότοπος για τους αναγνώστες, για πόσο και ποιος τον λειτουργεί."
+
+[not_found]
+en = "There is no such page."
+el = "Δεν υπάρχει τέτοια σελίδα."
+
+[unavailable]
+en = "Voting is unavailable on your connection."
+el = "Η ψηφοφορία δεν είναι διαθέσιμη στη σύνδεσή σας."
+
+[voting_closed]
+en = "Voting has closed."
+el = "Η ψηφοφορία έκλεισε."
+
+[foreign_request]
+en = "This request did not come from this site."
+el = "Το αίτημα δεν προήλθε από αυτόν τον ιστότοπο."
+
+[too_many]
+en = "Too many requests. Please wait a minute and try again."
+el = "Πάρα πολλά αιτήματα. Περιμένετε ένα λεπτό και δοκιμάστε ξανά."
+
+[out_of_date]
+en = "This page is out of date. Reload it and try again."
+el = "Η σελίδα δεν είναι πια ενημερωμένη. Φορτώστε την ξανά και δοκιμάστε πάλι."
+
+[stop_out_of_date]
+en = "This page is out of date. Open the Privacy page again."
+el = "Η σελίδα δεν είναι πια ενημερωμένη. Ανοίξτε ξανά τη σελίδα του απορρήτου."
+
+[cannot_read]
+en = "The site cannot read its records right now. Please try again later."
+el = "Ο ιστότοπος δεν μπορεί να διαβάσει τα αρχεία του αυτή τη στιγμή. Δοκιμάστε ξανά αργότερα."
+
+[cannot_save]
+en = "Your vote could not be saved. Please try again later."
+el = "Η ψήφος σας δεν μπόρεσε να αποθηκευτεί. Δοκιμάστε ξανά αργότερα."
+
+[cannot_do]
+en = "The site could not do this right now. Please try again later."
+el = "Ο ιστότοπος δεν μπόρεσε να το κάνει αυτή τη στιγμή. Δοκιμάστε ξανά αργότερα."
+
+[went_wrong]
+en = "Something went wrong on our side. Please try again later."
+el = "Κάτι πήγε στραβά από τη δική μας πλευρά. Δοκιμάστε ξανά αργότερα."
+
+[method_not_allowed]
+en = "This address does not take that kind of request."
+el = "Αυτή η διεύθυνση δεν δέχεται τέτοιου είδους αίτημα."
+
+[length_required]
+en = "This request did not say how long it is."
+el = "Το αίτημα δεν δήλωσε το μέγεθός του."
+
+[too_large]
+en = "That request was too large."
+el = "Το αίτημα ήταν υπερβολικά μεγάλο."

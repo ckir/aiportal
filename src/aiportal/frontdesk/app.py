@@ -56,6 +56,7 @@ from aiportal.frontdesk.store import (
     reactions_in_open,
     record_reaction,
 )
+from aiportal.frontdesk.texts import LANGUAGES, language_of, named, text
 from aiportal.page_totals import KINDS
 from aiportal.roster import Roster
 
@@ -74,26 +75,27 @@ _HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
 }
-_NOT_FOUND = "There is no such page."
-_UNAVAILABLE = "Voting is unavailable on your connection."
-_CLOSED = "Voting has closed."
-_FOREIGN = "This request did not come from this site."
-_TOO_MANY = "Too many requests. Please wait a minute and try again."
-_OUT_OF_DATE = "This page is out of date. Reload it and try again."
+_NOT_FOUND = named("not_found")
+_UNAVAILABLE = named("unavailable")
+_CLOSED = named("voting_closed")
+_FOREIGN = named("foreign_request")
+_TOO_MANY = named("too_many")
+_OUT_OF_DATE = named("out_of_date")
 # Reloading the refused stop form would only send it again.
-_STOP_OUT_OF_DATE = "This page is out of date. Open the Privacy page again."
-_CANNOT_READ = "The site cannot read its records right now. Please try again later."
-_CANNOT_SAVE = "Your vote could not be saved. Please try again later."
-_CANNOT_DO = "The site could not do this right now. Please try again later."
-_WENT_WRONG = "Something went wrong on our side. Please try again later."
+_STOP_OUT_OF_DATE = named("stop_out_of_date")
+_CANNOT_READ = named("cannot_read")
+_CANNOT_SAVE = named("cannot_save")
+_CANNOT_DO = named("cannot_do")
+_WENT_WRONG = named("went_wrong")
 _HTTP_MESSAGES = {
     404: _NOT_FOUND,
-    405: "This address does not take that kind of request.",
-    411: "This request did not say how long it is.",
-    413: "That request was too large.",
+    405: named("method_not_allowed"),
+    411: named("length_required"),
+    413: named("too_large"),
     500: _WENT_WRONG,
 }
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"})
+_LONGEST_DESCRIPTION = 160  # characters
 _LONGEST_ERROR_TEXT = 300  # characters of a database's or a file's own error
 # Control characters but for tab, newline and carriage return.
 _CONTROLS = dict.fromkeys((*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0x7F, 0xA0)))
@@ -192,6 +194,24 @@ def _paragraphs(text: str) -> list[str]:
     return [part for part in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()) if part]
 
 
+def _short(value: str) -> str:
+    """A description on one line, cut at a word."""
+    line = " ".join(value.split())
+    if len(line) <= _LONGEST_DESCRIPTION:
+        return line
+    cut = line[:_LONGEST_DESCRIPTION + 1]  # one more: a word may end just at the limit
+    return cut.rsplit(" ", 1)[0] if " " in cut else cut[:_LONGEST_DESCRIPTION]
+
+
+def _t(name: str, /, **values: object) -> str:
+    """A text of the catalogue in the language of the address asked for."""
+    return text(name, language_of(request.path), **values)
+
+
+def _other_language() -> str:
+    return "en" if language_of(request.path) == "el" else "el"
+
+
 def _visible(view: MatchupView, now: datetime) -> tuple[bool, bool]:
     """(authors shown, shares shown): the reveal rule."""
     closed = view.closed(now)
@@ -220,6 +240,12 @@ def _has_profile(db: sqlite3.Connection, editor_id: str, now: datetime, roster: 
             or editor_id in public_portraits(db))
 
 
+def _share(votes: int, total: int) -> str:
+    if total == 1:
+        return _t("share_one", votes=votes, total=total)
+    return _t("share_many", votes=votes, total=total)
+
+
 def _columns(db: sqlite3.Connection, view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster,
              stored: dict[str, str]) -> list[_Column]:
     authors, shares = _visible(view, now)
@@ -227,11 +253,11 @@ def _columns(db: sqlite3.Connection, view: MatchupView, entries: list[EntryView]
     chosen = None if view.reaction is None else view.reaction.entry_id
     return [
         _Column(
-            heading=display_name(roster, entry.editor_id, stored) if authors else f"Editor {position}",
+            heading=display_name(roster, entry.editor_id, stored) if authors else _t("editor", position=position),
             link=url_for("profile", editor_id=entry.editor_id)
             if authors and _has_profile(db, entry.editor_id, now, roster) else None,
             text=entry.text,
-            share=f"{entry.votes} of {total} counted votes" if shares else None,
+            share=_share(entry.votes, total) if shares else None,
             chosen=entry.id == chosen,
         )
         for position, entry in enumerate(entries, 1)
@@ -242,15 +268,15 @@ def _reaction_line(view: MatchupView) -> str | None:
     if view.reaction is None:
         return None
     if view.reaction.kind == "skip":
-        return "You skipped this matchup."  # counted or not: a skip is not a vote that was lost
+        return _t("skipped")  # counted or not: a skip is not a vote that was lost
     if not view.reaction.counted:
-        return "A vote from your network was already recorded for this matchup, so yours was not counted."
-    return "Your vote was counted."
+        return _t("already_voted")
+    return _t("vote_counted")
 
 
 def _time_left(view: MatchupView, now: datetime) -> str:
     minutes = max(0, int((view.voting_closes_at - now).total_seconds() // 60))
-    return f"{minutes // 60}h {minutes % 60}m"
+    return _t("duration", hours=minutes // 60, minutes=minutes % 60)
 
 
 def _standings(views: list[MatchupView], now: datetime, config: FrontDeskConfig) -> list[Standing]:
@@ -265,12 +291,19 @@ def _standings(views: list[MatchupView], now: datetime, config: FrontDeskConfig)
 
 
 def _page(template: str, **values):
+    """A page answered 200: it names itself in both languages."""
+    addresses = {language: url_for(request.endpoint, language=language, **request.view_args)
+                 for language in LANGUAGES}
+    page = render_template(template, addresses=addresses, other_address=addresses[_other_language()], **values)
     # What a page shows changes when voting closes.
-    return render_template(template, **values), {"Cache-Control": "no-store"}
+    return page, {"Cache-Control": "no-store"}
 
 
 def _message(status: int, message: str, matchup_id: int | None = None, *, to_privacy: bool = False):
-    page = render_template("message.html", message=message, matchup_id=matchup_id, to_privacy=to_privacy)
+    """A refusal or an error. Its switch leads to the other language's front page: nothing of the address
+    asked for may stand in it."""
+    page = render_template("message.html", message=message, matchup_id=matchup_id, to_privacy=to_privacy,
+                           error=True, other_address=url_for("home", language=_other_language()))
     return page, status, {"Cache-Control": "no-store"}
 
 
@@ -316,6 +349,33 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.config["OPERATOR"] = operator
     app.add_template_filter(_paragraphs, "paragraphs")
+    app.add_template_filter(_short, "short")
+    app.add_template_global(_t, "t")
+    translated: set[str] = set()  # the endpoints that have an address in each language
+
+    def page(rule: str, *, method: str = "GET"):
+        """One view at `rule` in English and under /el in Greek."""
+        def add(view):
+            translated.add(view.__name__)
+            for language, prefix in (("en", ""), ("el", "/el")):
+                app.add_url_rule(prefix + rule, view.__name__, view, methods=[method],
+                                 defaults={"language": language})
+            return view
+        return add
+
+    @app.url_value_preprocessor
+    def drop_language(endpoint: str | None, values: dict | None) -> None:
+        if values:
+            values.pop("language", None)  # the address itself says it, also where no view is reached
+
+    @app.url_defaults
+    def keep_language(endpoint: str, values: dict) -> None:
+        if endpoint in translated:
+            values.setdefault("language", language_of(request.path))
+
+    @app.context_processor
+    def of_every_page() -> dict[str, str]:
+        return {"language": language_of(request.path), "site_url": config.site_url}
 
     def day(moment: datetime) -> str:
         """The day of publication, as the site's zone has it."""
@@ -466,7 +526,12 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
 
     @app.errorhandler(HTTPException)
     def http_error(error):
-        page, status, headers = _message(error.code, _HTTP_MESSAGES.get(error.code, error.name), posted_matchup())
+        name = _HTTP_MESSAGES.get(error.code)
+        if name is not None:
+            said = _t(name)
+        else:  # Werkzeug's own name of the status is English only
+            said = error.name if language_of(request.path) == "en" else _t(_CANNOT_DO)
+        page, status, headers = _message(error.code, said, posted_matchup())
         # The error's own headers, such as the methods a 405 allows.
         headers.update((name, value) for name, value in error.get_headers() if name != "Content-Type")
         return page, status, headers
@@ -475,7 +540,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def failed(error):
         # Nobody expected this one, so its text may quote what the reader sent.
         app.logger.error("%s: %s", _asked(), _raised_at(error))
-        return _message(500, _WENT_WRONG, posted_matchup())
+        return _message(500, _t(_WENT_WRONG), posted_matchup())
 
     @app.errorhandler(DatabaseError)
     @app.errorhandler(sqlite3.Error)
@@ -487,14 +552,14 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             message = _CANNOT_DO  # no vote was sent
         else:
             message = _CANNOT_SAVE if request.method == "POST" else _CANNOT_READ
-        return _message(503, message, posted_matchup())
+        return _message(503, _t(message), posted_matchup())
 
     @app.errorhandler(OSError)
     def file_system_failed(error):
         # The database's file can fail as a file (an unsearchable directory); other files are not it.
         return database_failed(error) if g.get("used_database") else failed(error)
 
-    @app.get("/")
+    @page("/")
     def home():
         now = clock()
         views = list_matchups(database())
@@ -513,13 +578,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             ],
         )
 
-    @app.get("/arena")
+    @page("/arena")
     def arena():
         now = clock()
         views = list_matchups(database())
         return _page("arena.html", matchups=[(view, _visible(view, now)[1]) for view in views])
 
-    @app.get("/models")
+    @page("/models")
     def models():
         now = clock()
         table = _standings(list_matchups(database()), now, config)
@@ -527,7 +592,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         rows = [(standing, display_name(roster, standing.editor_id, stored)) for standing in table]
         return _page("models.html", rows=rows, portraits=public_portraits(database()))
 
-    @app.get("/models/<editor_id>")
+    @page("/models/<editor_id>")
     def profile(editor_id: str):
         now = clock()
         views = list_matchups(database())
@@ -552,11 +617,11 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             entries=closed_entries_of(database(), editor_id, now),
         )
 
-    @app.get("/about")
+    @page("/about")
     def about():
-        return _page("about.html", config=config)
+        return _page(f"about_{language_of(request.path)}.html", config=config)
 
-    @app.get("/privacy")
+    @page("/privacy")
     def privacy():
         # Not `shown_as_counted`: a reader whose consent cannot be read must not be told that there is none.
         counted, unknown = None, False
@@ -565,30 +630,30 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         except (DatabaseError, sqlite3.Error, OSError) as error:  # the notice is read all the same
             logging.getLogger("aiportal.frontdesk").warning("could not read a consent: %s", type(error).__name__)
             unknown = True
-        return _page("privacy.html", operator=operator, unknown=unknown,
+        return _page(f"privacy_{language_of(request.path)}.html", operator=operator, unknown=unknown,
                      stop_value=None if counted is None else signer.stop_value(counted.number))
 
-    @app.post("/privacy/stop")
+    @page("/privacy/stop", method="POST")
     def stop_counting():
         origin = request.headers.get("Origin")
         if origin is not None and origin != config.site_url:
-            return _message(403, _FOREIGN)
+            return _message(403, _t(_FOREIGN))
         # Who has no usable address may stop all the same: those share one limit.
         if not limiter.allow(_rate_key(_address())):
-            return _message(429, _TOO_MANY)
+            return _message(429, _t(_TOO_MANY))
         stated = cookie_consent(clock())
         if stated is None or not signer.is_stop_value(request.form.get("value"), stated.number):
-            return _message(400, _STOP_OUT_OF_DATE, to_privacy=True)
+            return _message(400, _t(_STOP_OUT_OF_DATE), to_privacy=True)
         counting.stop(database(), stated.number)
         response = redirect(url_for("privacy"), 303)
         remove_cookie(response, _COUNT_COOKIE)
         return response
 
-    @app.get("/interviews")
+    @page("/interviews")
     def interviews():
         return _page("interviews.html", lines=list_interviews(database()))
 
-    @app.get("/interviews/<int:interview_id>")
+    @page("/interviews/<int:interview_id>")
     def interview(interview_id: int):
         if interview_id > _LARGEST_ID:
             abort(404)
@@ -606,7 +671,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         # Never kept: a withdrawn portrait must be gone at the next request.
         return data, {"Content-Type": "image/jpeg", "Cache-Control": "no-store"}
 
-    @app.get("/questions/<question_id>")
+    @page("/questions/<question_id>")
     def question(question_id: str):
         answers = answers_to(database(), question_id)
         if not answers:
@@ -619,7 +684,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             answers=[(answer, (answer.question, answer.question_el) != wording) for answer in answers],
         )
 
-    @app.get("/feed.xml")
+    @page("/feed.xml")
     def rss():
         now = clock()
         document = feed.build(list_matchups(database()), config=config, roster=roster, now=now,
@@ -628,7 +693,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         headers = {"Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "no-store"}
         return document, headers
 
-    @app.get("/matchup/<int:matchup_id>")
+    @page("/matchup/<int:matchup_id>")
     def matchup(matchup_id: int):
         if matchup_id > _LARGEST_ID:
             abort(404)
@@ -646,7 +711,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
                 order = tuple(entry.id for entry in entries)
                 # Never the old cookie's number: a new vote gets one of its own.
                 token = signer.form_token(FormToken(view.id, order, digest, number or new_reader_id()), now)
-        page = render_template(
+        return _page(
             "matchup.html",
             view=view,
             date=day(view.published_at),
@@ -654,17 +719,16 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             token=token,
             counted=token is not None and shown_as_counted(now),
             time_left=_time_left(view, now) if open_to_reader else None,
-            unavailable=_UNAVAILABLE if open_to_reader and token is None else None,
+            unavailable=_t(_UNAVAILABLE) if open_to_reader and token is None else None,
             reaction_line=_reaction_line(view),
             too_few=_visible(view, now)[1]
             and sum(entry.votes for entry in view.entries) < config.min_votes_per_matchup,
         )
-        return page, {"Cache-Control": "no-store"}
 
-    @app.post("/matchup/<int:matchup_id>/react")
+    @page("/matchup/<int:matchup_id>/react", method="POST")
     def react(matchup_id: int):
         def refuse(status: int, message: str):
-            return _message(status, message, matchup_id)
+            return _message(status, _t(message), matchup_id)
 
         # Enter on the box sends the form by its first button, which is this one: the page stays as it is.
         if request.form.get("choice") == "stay":

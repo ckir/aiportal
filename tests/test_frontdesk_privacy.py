@@ -34,7 +34,8 @@ from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.identity import Signer
 
 SIGNER = Signer(SECRET)
-APPROVED = (Path(__file__).parent / "data" / "privacy.txt").read_text(encoding="utf-8")
+APPROVED, APPROVED_EL = ((Path(__file__).parent / "data" / name).read_text(encoding="utf-8")
+                         for name in ("privacy.txt", "privacy_el.txt"))
 NOT_COUNTED = ("This browser is not counted.\n", "Αυτός ο browser δεν μετριέται.\n")
 COUNTED = ("This browser is counted.\nStop counting me\n", "Αυτός ο browser μετριέται.\nΜη με μετράτε πια\n")
 UNKNOWN = ("The site cannot tell right now whether this browser is counted.\n",
@@ -45,6 +46,14 @@ STALE = "This page is out of date. Open the Privacy page again."
 
 def main_of(response):
     return text_of(response).split("<main>")[1].split("</main>")[0]
+
+
+def approved_but(path, state):
+    """The approved text of the page at `path`, its line about being counted replaced by `state`."""
+    language = 0 if path == "/privacy" else 1
+    expected = (APPROVED, APPROVED_EL)[language]
+    assert NOT_COUNTED[language] in expected
+    return expected.replace(NOT_COUNTED[language], state[language])
 
 
 def counted(db):
@@ -70,35 +79,33 @@ def stop(client, value, **kwargs):
 def test_the_page_says_this(app):
     # A legal notice: any change of it is a change of this file.
     assert text_lines(page("/privacy")) == APPROVED
+    assert text_lines(page("/el/privacy")) == APPROVED_EL
 
 
 def test_a_counted_reader_is_told_so_in_both_languages(app, db, clock):
     reader, _ = a_counted_reader(db, clock)
-    expected = APPROVED
-    for before, after in zip(NOT_COUNTED, COUNTED, strict=True):
-        assert before in expected
-        expected = expected.replace(before, after)
-    assert text_lines(page("/privacy", reader)) == expected
+    for path in ("/privacy", "/el/privacy"):
+        assert text_lines(page(path, reader)) == approved_but(path, COUNTED)
 
 
 def test_the_page_is_built_of_headings_lists_and_links(app, db, clock):
     reader, _ = a_counted_reader(db, clock)
-    text = page("/privacy", reader)
-    assert re.findall(r"<h1>([^<]*)</h1>", text) == ["Privacy"]
-    english, greek = text.split('<section lang="el"')
-    english_parts = ["Who runs this site", "Reading", "Voting or skipping", "Being counted as a returning reader",
-                     "Backups", "Who else handles this", "Your rights"]
-    assert re.findall(r"<h([23])>([^<]*)</h[23]>", english) == [("2", part) for part in english_parts]
-    levels = [level for level, _ in re.findall(r"<h([23])>([^<]*)</h[23]>", greek)]
-    assert levels == ["2"] + ["3"] * 7 and "<h2>Απόρρητο</h2>" in greek
-    assert re.search(r'</h1>\s*<p class="to-greek"><a href="#greek" lang="el">Ελληνικά</a></p>', english)
-    assert greek.startswith(' id="greek">') and "<strong>" not in text
-    for part in (english, greek):
+    english, greek = page("/privacy", reader), page("/el/privacy", reader)
+    parts = ["Who runs this site", "Reading", "Voting or skipping", "Being counted as a returning reader",
+             "Backups", "Who else handles this", "Your rights"]
+    assert re.findall(r"<h1>([^<]*)</h1>", english) == ["Privacy"]
+    assert re.findall(r"<h([23])>([^<]*)</h[23]>", english) == [("2", part) for part in parts]
+    assert re.findall(r"<h1>([^<]*)</h1>", greek) == ["Απόρρητο"]
+    assert [level for level, _ in re.findall(r"<h([23])>([^<]*)</h[23]>", greek)] == ["2"] * 7
+    assert re.search(r'</h1>\s*<p class="to-greek"><a href="/el/privacy" lang="el">Ελληνικά</a></p>', english)
+    for text, action in ((english, "/privacy/stop"), (greek, "/el/privacy/stop")):
+        part = text.split("<main>")[1].split("</main>")[0]
+        assert "<strong>" not in text
         assert part.count("<ul>") == 2 and part.count("<li>") == 6
         assert "<code>aiportal_vote</code>" in part and "<code>aiportal_count</code>" in part
         assert '<a href="mailto:maro@dokimi.test">maro@dokimi.test</a>' in part
         assert '<a href="https://www.dpa.gr">www.dpa.gr</a>' in part
-        assert part.count('<form method="post" action="/privacy/stop">') == 1 and part.count("</form>") == 1
+        assert part.count(f'<form method="post" action="{action}">') == 1 and part.count("</form>") == 1
 
 
 def test_every_page_leads_to_it(app, db):
@@ -116,10 +123,11 @@ def test_the_operator_s_details_are_escaped(db, tmp_path, clock, roster):
                      email='a"<b>@dokimi.test')
     app = create_app(db_file=tmp_path / "a.db", config=CONFIG, roster=roster, secret=SECRET, clock=clock,
                      timezone=ZoneInfo("Europe/Athens"), operator=marked)
-    text = text_of(app.test_client().get("/privacy"))
-    assert "<b>" not in text
-    for value in vars(marked).values():
-        assert value in html.unescape(text)
+    english, greek = (text_of(app.test_client().get(path)) for path in ("/privacy", "/el/privacy"))
+    assert "<b>" not in english and "<b>" not in greek
+    for name, value in vars(marked).items():
+        assert value in html.unescape(greek if name.endswith("_el") else english)
+    assert marked.email in html.unescape(greek)
 
 
 def test_reading_it_sets_no_cookie(app, db, clock):
@@ -133,7 +141,7 @@ def test_only_a_counted_reader_sees_the_button(app, db, clock):
     assert "<button" not in page("/privacy")
     reader, consent = a_counted_reader(db, clock)
     text = page("/privacy", reader)
-    assert text.count("<button") == 2 and values(text) == [SIGNER.stop_value(consent.number)] * 2
+    assert text.count("<button") == 1 and values(text) == [SIGNER.stop_value(consent.number)]
     counting.stop(db, consent.number)  # a valid cookie whose number is no longer stored
     assert "<button" not in page("/privacy", reader)
 
@@ -169,14 +177,13 @@ def test_a_consent_that_cannot_be_read_is_said_to_be_unknown(app, db, clock, mon
             raise PermissionError("private text")
 
         monkeypatch.setattr(counting, "is_counted", fail)
-    expected = APPROVED
-    for before, after in zip(NOT_COUNTED, UNKNOWN, strict=True):
-        expected = expected.replace(before, after)
-    text = page("/privacy", reader)  # 200: the notice is read all the same
-    assert text_lines(text) == expected and "<button" not in text
-    [record] = [record for record in caplog.records if record.levelno >= logging.WARNING]
     error = {"gone": "DatabaseError", "not a database": "DatabaseError", "cannot read": "PermissionError"}[case]
-    assert record.getMessage() == f"could not read a consent: {error}"
+    for path in ("/privacy", "/el/privacy"):
+        caplog.clear()
+        text = page(path, reader)  # 200: the notice is read all the same
+        assert text_lines(text) == approved_but(path, UNKNOWN) and "<button" not in text
+        [record] = [record for record in caplog.records if record.levelno >= logging.WARNING]
+        assert record.getMessage() == f"could not read a consent: {error}"
     # Without a counting cookie nothing is read, so nothing is unknown.
     assert text_lines(page("/privacy")) == APPROVED
 
@@ -198,8 +205,7 @@ def test_stopping_erases_the_number_its_days_and_the_cookie(app, db, clock):
     token, _ = form(reader.get(f"/matchup/{m}"))
     voted = reader.post(f"/matchup/{m}/react", data={"token": token, "choice": "1", "count": "yes"})
     assert voted.status_code == 303 and len(counted(db)[0]) == 2
-    first, second = values(page("/privacy", reader))
-    assert first == second
+    [first] = values(page("/privacy", reader))
 
     response = stop(reader, first, headers={"Origin": SITE})
 

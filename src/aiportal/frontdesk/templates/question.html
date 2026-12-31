@@ -1,19 +1,20 @@
 {% extends "base.html" %}
 {% block title %}{{ newest.question }} - aiportal{% endblock %}
+{% block description %}{{ t("description_question") | short }}{% endblock %}
 {% block content %}
-  <p class="label">Question</p>
-  <h1>{{ newest.question }}</h1>
+  <p class="label">{{ t("question") }}</p>
+  <h1{% if language == "el" %} lang="en"{% endif %}>{{ newest.question }}</h1>
   <p class="greek" lang="el">{{ newest.question_el }}</p>
   {% for answer, reworded in answers %}
     {% set date = answer.line.published_at | day %}
     <article class="piece">
       <h2><a href="{{ url_for('interview', interview_id=answer.line.id) }}">{{ answer.line.display_name }}</a></h2>
-      <p class="meta">{{ answer.line.group_title }} · <time datetime="{{ date }}">{{ date }}</time></p>
+      <p class="meta">{% if language == "el" %}<span lang="en">{{ answer.line.group_title }}</span>{% else %}{{ answer.line.group_title }}{% endif %} · <time datetime="{{ date }}">{{ date }}</time></p>
       {% if reworded %}
-        <p class="meta">Asked as: {{ answer.question }}</p>
+        <p class="meta">{{ t("asked_as") }} {% if language == "el" %}<span lang="en">{{ answer.question }}</span>{% else %}{{ answer.question }}{% endif %}</p>
         <p class="greek" lang="el">{{ answer.question_el }}</p>
       {% endif %}
-      <div class="text">
+      <div class="text"{% if language == "el" %} lang="en"{% endif %}>
         {% for paragraph in answer.text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
       </div>
     </article>

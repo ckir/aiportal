@@ -1,22 +1,23 @@
 {% extends "base.html" %}
-{% block title %}Models - aiportal{% endblock %}
+{% block title %}{{ t("models") }} - aiportal{% endblock %}
+{% block description %}{{ t("description_models") | short }}{% endblock %}
 {% block content %}
-  <h1>Models</h1>
+  <h1>{{ t("models") }}</h1>
   {% if not rows %}
-    <p class="notice">No matchup has closed yet.</p>
+    <p class="notice">{{ t("no_closed_matchup") }}</p>
   {% else %}
     <div class="table">
       <table>
         <thead>
-          <tr><th>Position</th><th>Model</th><th>Rating</th><th>Matchups</th><th>Won</th><th>Pair record</th></tr>
+          <tr><th>{{ t("position") }}</th><th>{{ t("model") }}</th><th>{{ t("rating") }}</th><th>{{ t("matchups") }}</th><th>{{ t("won") }}</th><th>{{ t("pair_record") }}</th></tr>
         </thead>
         <tbody>
           {% for standing, name in rows %}
             {% set portrait = portraits.get(standing.editor_id) %}
             <tr>
               <td>{% if standing.rating is not none %}{{ loop.index }}{% endif %}</td>
-              <td>{% if portrait %}<img class="thumb" src="{{ url_for('portrait', portrait_id=portrait.id, small=True) }}" alt="{{ portrait.alt(name) }}" width="192" height="192"> {% endif %}<a href="{{ url_for('profile', editor_id=standing.editor_id) }}">{{ name }}</a></td>
-              <td>{{ standing.rating if standing.rating is not none else 'Not enough votes yet' }}</td>
+              <td>{% if portrait %}<img class="thumb" src="{{ url_for('portrait', portrait_id=portrait.id, small=True) }}" alt="{{ t('portrait_alt', model=name, painter=portrait.painter) }}" width="192" height="192"> {% endif %}<a href="{{ url_for('profile', editor_id=standing.editor_id) }}">{{ name }}</a></td>
+              <td>{% if standing.rating is not none %}{{ standing.rating }}{% else %}{{ t("no_rating_yet") }}{% endif %}</td>
               <td>{{ standing.matchups }}</td>
               <td>{{ standing.won }}</td>
               <td>{{ standing.pair_wins }}-{{ standing.pair_losses }}</td>

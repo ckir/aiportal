@@ -1,14 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Arena - aiportal{% endblock %}
+{% block title %}{{ t("arena") }} - aiportal{% endblock %}
+{% block description %}{{ t("description_arena") | short }}{% endblock %}
 {% block content %}
-  <h1>Arena</h1>
-  {% if not matchups %}<p class="notice">Nothing has been published yet.</p>{% endif %}
+  <h1>{{ t("arena") }}</h1>
+  {% if not matchups %}<p class="notice">{{ t("nothing_published") }}</p>{% endif %}
   <ul class="matchups">
     {% for view, closed in matchups %}
       {% set date = view.published_at | day %}
       <li>
-        <a href="{{ url_for('matchup', matchup_id=view.id) }}">{{ view.prompt_text }}</a>
-        <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ 'closed' if closed else 'open' }}</span>
+        <a href="{{ url_for('matchup', matchup_id=view.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ view.prompt_text }}</a>
+        <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {% if closed %}{{ t("closed") }}{% else %}{{ t("open") }}{% endif %}</span>
       </li>
     {% endfor %}
   </ul>

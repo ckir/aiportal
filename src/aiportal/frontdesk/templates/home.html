@@ -1,37 +1,38 @@
 {% extends "base.html" %}
+{% block description %}{{ t("description_home") | short }}{% endblock %}
 {% block content %}
   {% if not published %}
-    <p class="notice">Nothing has been published yet.</p>
+    <p class="notice">{{ t("nothing_published") }}</p>
   {% else %}
-    <h1>Open for voting</h1>
-    {% if not open_matchups %}<p class="notice">No matchup is open for voting right now.</p>{% endif %}
+    <h1>{{ t("open_for_voting") }}</h1>
+    {% if not open_matchups %}<p class="notice">{{ t("none_open") }}</p>{% endif %}
     <ul class="matchups">
       {% for view, time_left in open_matchups %}
         {% set date = view.published_at | day %}
         <li>
-          <a href="{{ url_for('matchup', matchup_id=view.id) }}">{{ view.prompt_text }}</a>
-          <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · Voting closes in {{ time_left }}</span>
+          <a href="{{ url_for('matchup', matchup_id=view.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ view.prompt_text }}</a>
+          <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ t("closes_in", time=time_left) }}</span>
         </li>
       {% endfor %}
     </ul>
     {% if latest %}
       {% set date = latest.published_at | day %}
-      <h2>Latest interview</h2>
+      <h2>{{ t("latest_interview") }}</h2>
       <ul class="matchups">
         <li>
-          <a href="{{ url_for('interview', interview_id=latest.id) }}">{{ latest.display_name }}: {{ latest.group_title }}</a>
+          <a href="{{ url_for('interview', interview_id=latest.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ latest.display_name }}: {{ latest.group_title }}</a>
           <span class="meta"><time datetime="{{ date }}">{{ date }}</time></span>
         </li>
       </ul>
-      <p class="meta"><a href="/interviews">All interviews</a></p>
+      <p class="meta"><a href="{{ url_for('interviews') }}">{{ t("all_interviews") }}</a></p>
     {% endif %}
     {% if recent %}
-      <h2>Recent results</h2>
+      <h2>{{ t("recent_results") }}</h2>
       <ul class="matchups">
         {% for view, authors in recent %}
           {% set date = view.published_at | day %}
           <li>
-            <a href="{{ url_for('matchup', matchup_id=view.id) }}">{{ view.prompt_text }}</a>
+            <a href="{{ url_for('matchup', matchup_id=view.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ view.prompt_text }}</a>
             <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ authors | join(', ') }}</span>
           </li>
         {% endfor %}

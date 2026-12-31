@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
   <p class="notice">{{ message }}</p>
-  {% if matchup_id is not none %}<p><a href="/matchup/{{ matchup_id }}">Back to the matchup</a></p>{% endif %}
-  {% if to_privacy %}<p><a href="/privacy">Privacy</a></p>{% endif %}
+  {% if matchup_id is not none %}<p><a href="{{ url_for('matchup', matchup_id=matchup_id) }}">{{ t("back_to_matchup") }}</a></p>{% endif %}
+  {% if to_privacy %}<p><a href="{{ url_for('privacy') }}">{{ t("privacy") }}</a></p>{% endif %}
 {% endblock %}

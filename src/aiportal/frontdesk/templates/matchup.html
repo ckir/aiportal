@@ -1,47 +1,48 @@
 {% extends "base.html" %}
-{% block title %}Matchup {{ view.id }} - aiportal{% endblock %}
+{% block title %}{{ t("matchup_title", id=view.id) }} - aiportal{% endblock %}
+{% block description %}{{ t("description_matchup", prompt=view.prompt_text) | short }}{% endblock %}
 {% block content %}
   <header>
-    <p class="label">PROMPT</p>
-    <h1>{{ view.prompt_text }}</h1>
-    <p class="meta">Published <time datetime="{{ date }}">{{ date }}</time></p>
+    <p class="label">{{ t("prompt_label") }}</p>
+    <h1{% if language == "el" %} lang="en"{% endif %}>{{ view.prompt_text }}</h1>
+    <p class="meta">{{ t("published") }} <time datetime="{{ date }}">{{ date }}</time></p>
   </header>
   {% if reaction_line %}<p class="notice">{{ reaction_line }}</p>{% endif %}
   {% if unavailable %}<p class="notice">{{ unavailable }}</p>{% endif %}
-  {% if too_few %}<p class="notice">Not enough votes to count.</p>{% endif %}
+  {% if too_few %}<p class="notice">{{ t("too_few") }}</p>{% endif %}
   {% if token %}
     <form method="post" action="{{ url_for('react', matchup_id=view.id) }}">
       <input type="hidden" name="token" value="{{ token }}">
       {# First in the form, so that Enter on the box presses this one and not a vote. #}
-      <button class="stay" name="choice" value="stay" tabindex="-1" aria-hidden="true">Stay on this page</button>
+      <button class="stay" name="choice" value="stay" tabindex="-1" aria-hidden="true">{{ t("stay") }}</button>
   {% endif %}
   <div class="columns">
     {% for column in columns %}
       <article{% if column.chosen %} class="chosen"{% endif %}>
         <h2>{% if column.link %}<a href="{{ column.link }}">{{ column.heading }}</a>{% else %}{{ column.heading }}{% endif %}</h2>
-        {% if column.chosen %}<p class="label">Your choice</p>{% endif %}
+        {% if column.chosen %}<p class="label">{{ t("your_choice") }}</p>{% endif %}
         {% if column.share %}<p class="meta">{{ column.share }}</p>{% endif %}
-        <div class="text">
+        <div class="text"{% if language == "el" %} lang="en"{% endif %}>
           {% for paragraph in column.text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
         </div>
-        {% if token %}<button name="choice" value="{{ loop.index }}">This one</button>{% endif %}
+        {% if token %}<button name="choice" value="{{ loop.index }}">{{ t("this_one") }}</button>{% endif %}
       </article>
     {% endfor %}
   </div>
   {% if token %}
-      <p><button class="skip" name="choice" value="skip">Skip and show me who wrote these</button></p>
+      <p><button class="skip" name="choice" value="skip">{{ t("skip") }}</button></p>
       <div class="consent">
         {% if counted %}
-          <p>This browser is counted among the readers who come back.</p>
+          <p>{{ t("browser_is_counted") }}</p>
         {% else %}
           <label>
             <input type="checkbox" name="count" value="yes">
-            <span>Remember this browser, so the site can count how many readers come back. You can vote without this.</span>
+            <span>{{ t("count_me") }}</span>
           </label>
         {% endif %}
-        <p><a href="/privacy">What is kept, and for how long</a></p>
+        <p><a href="{{ url_for('privacy') }}">{{ t("what_is_kept") }}</a></p>
       </div>
     </form>
   {% endif %}
-  {% if time_left %}<p class="meta">Voting closes in {{ time_left }}</p>{% endif %}
+  {% if time_left %}<p class="meta">{{ t("closes_in", time=time_left) }}</p>{% endif %}
 {% endblock %}
