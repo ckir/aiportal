@@ -1,35 +1,44 @@
 {% extends "base.html" %}
 {% block title %}{{ t("matchup_title", id=view.id) }} - aiportal{% endblock %}
 {% block description %}{{ t("description_matchup", prompt=shown.prompt) | short }}{% endblock %}
+{# The same on every card, in two halves for the script to break apart. #}
+{% macro seal() %}<svg class="seal" viewBox="0 0 100 100" aria-hidden="true"><g class="left"><path d="M50 4C38 2 30 9 21 14 11 20 7 30 6 41c-1 9-3 17 3 27 5 9 11 18 21 22 7 3 13 7 20 5l-4-17 8-14-9-15 9-17-7-12z"/></g><g class="right"><path d="M50 4c10-2 19 3 27 9 9 6 15 14 17 25 2 10 2 20-3 29-5 10-12 17-22 22-6 3-12 7-19 6l-4-17 8-14-9-15 9-17-7-12z"/></g><circle cx="50" cy="50" r="31"/><path class="mark" d="M40 41c0-7 5-11 11-11s10 4 10 10c0 8-10 8-10 17m0 8v1"/></svg>{% endmacro %}
 {% block content %}
   {% from "_text.html" import reading with context %}
+  {# Given only while the duel is open and this reader has neither voted nor skipped. #}
+  {% set sealed = time_left is not none %}
   <header>
     <p class="label">{{ t("prompt_label") }}</p>
     <h1{% if shown.prompt_language != language %} lang="{{ shown.prompt_language }}"{% endif %}>{{ shown.prompt }}</h1>
-    <p class="meta">{{ t("published") }} <time datetime="{{ date }}">{{ date }}</time></p>
+    <p class="meta">{{ t("published") }} <time datetime="{{ date }}">{{ date }}</time>{% if sealed %} · {{ t("closes_in", time=time_left) }}{% endif %}</p>
   </header>
-  {% if shown.reaction_line %}<p class="notice">{{ shown.reaction_line }}</p>{% endif %}
+  {% if shown.reaction_line %}<p class="notice reaction" tabindex="-1" role="status">{{ shown.reaction_line }}</p>{% endif %}
   {% if unavailable %}<p class="notice">{{ unavailable }}</p>{% endif %}
   {% if too_few %}<p class="notice">{{ t("too_few") }}</p>{% endif %}
   {% if shown.answers_language != language %}<p class="notice">{{ t("not_translated") }}</p>{% endif %}
   {% if token %}
-    <form method="post" action="{{ url_for('react', matchup_id=view.id) }}">
+    <form method="post" action="{{ url_for('react', matchup_id=view.id) }}" data-vote>
       <input type="hidden" name="token" value="{{ token }}">
       {# First in the form, so that Enter on the box presses this one and not a vote. #}
       <button class="stay" name="choice" value="stay" tabindex="-1" aria-hidden="true">{{ t("stay") }}</button>
   {% endif %}
-  <div class="columns">
+  <div class="cards">
     {% for card in shown.cards %}
-      <article{% if card.chosen %} class="chosen"{% endif %}>
-        <h2>{% if card.link %}<a href="{{ card.link }}">{{ card.heading }}</a>{% else %}{{ card.heading }}{% endif %}</h2>
+      {% set head = "card-head-%d" % loop.index %}
+      <article class="card{% if sealed %} sealed{% endif %}{% if card.chosen %} chosen{% endif %}" id="card-{{ loop.index }}" aria-labelledby="{{ head }}">
+        {# Whoever has a picture has a public portrait, and so a profile to link to. `sizes`: the widest a card can be,
+           beside one other. #}
+        {% with picture = card.picture %}
+        {% if picture %}<div class="{{ picture.kind }}"{% if picture.strokes %} data-strokes="{{ picture.strokes }}"{% endif %}><a href="{{ card.link }}"><img src="{{ picture.source }}"{% if picture.small %} srcset="{{ picture.small }} 240w, {{ picture.source }} 640w" sizes="(min-width: 50rem) 46vw, 100vw"{% endif %} alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}"></a></div>{% endif %}
+        {% endwith %}
+        <div class="card-head">
+          {% if sealed %}{{ seal() }}{% endif %}
+          <h2 id="{{ head }}">{% if card.link %}<a href="{{ card.link }}">{{ card.heading }}</a>{% else %}{{ card.heading }}{% endif %}</h2>
+        </div>
         {% if card.chosen %}<p class="label">{{ t("your_choice") }}</p>{% endif %}
         {% if card.share %}<p class="meta">{{ card.share }}</p>{% endif %}
-        {# Whoever has a picture has a public portrait, and so a profile to link to. #}
-        {% with picture = card.picture %}
-        {% if picture %}<div class="{{ picture.kind }}"{% if picture.strokes %} data-strokes="{{ picture.strokes }}"{% endif %}><a href="{{ card.link }}"><img src="{{ picture.source }}"{% if picture.small %} srcset="{{ picture.small }} 240w, {{ picture.source }} 640w" sizes="(min-width: 45rem) 24rem, 100vw"{% endif %} alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}" loading="lazy"></a></div>{% endif %}
-        {% endwith %}
         {{ reading(card.reading, "a%d-" % loop.index) }}
-        {% if token %}<button name="choice" value="{{ loop.index }}">{{ t("this_one") }}</button>{% endif %}
+        {% if token %}<button name="choice" value="{{ loop.index }}" aria-describedby="{{ head }}">{{ t("this_one") }}</button>{% endif %}
       </article>
     {% endfor %}
   </div>
@@ -48,5 +57,4 @@
       </div>
     </form>
   {% endif %}
-  {% if time_left %}<p class="meta">{{ t("closes_in", time=time_left) }}</p>{% endif %}
 {% endblock %}

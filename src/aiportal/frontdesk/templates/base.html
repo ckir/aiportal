@@ -18,15 +18,15 @@
   {% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
 </head>
-<body>
+{# A refusal or an error is no page of its address, so the endpoint's name would say something untrue. #}
+{% set page = "message" if error else request.endpoint %}
+<body class="{{ page }}">
   <p class="banner">{{ t("banner") }}</p>
   <nav>
-    <a href="{{ url_for('home') }}">{{ t("home") }}</a>
-    <a href="{{ url_for('arena') }}">{{ t("arena") }}</a>
-    <a href="{{ url_for('interviews') }}">{{ t("interviews") }}</a>
-    <a href="{{ url_for('models') }}">{{ t("models") }}</a>
-    <a href="{{ url_for('about') }}">{{ t("about") }}</a>
-    <a href="{{ url_for('rss') }}">{{ t("feed") }}</a>
+    <a class="brand" href="{{ url_for('home') }}" title="{{ t('home') }}">aiportal</a>
+    {% for endpoint, name in (("arena", t("arena")), ("interviews", t("interviews")), ("models", t("models")), ("about", t("about")), ("rss", t("feed"))) %}
+    <a href="{{ url_for(endpoint) }}"{% if endpoint == page %} aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
     {# Each language is named in itself, so these two words are in no catalogue. #}
     {% if language == "en" %}
     <a class="switch" href="{{ other_address }}" lang="el"><span class="own-font">Ελληνικά</span></a>

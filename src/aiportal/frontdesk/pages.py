@@ -141,6 +141,7 @@ class Picture:
     small: str | None = None  # a face's address at 240 pixels
     large: str | None = None  # a face's address at 1120 pixels
     strokes: str | None = None  # the address of a "canvas" painting's strokes
+    language: str | None = None  # of the words in a face on its model's page
 
 
 @dataclass(frozen=True)
@@ -339,7 +340,8 @@ def _whose_words(face: FaceView, words: Callable[..., str], language: str) -> st
 def _large_face(face: FaceView, name: str, words: Callable[..., str], address: Callable[..., str],
                 language: str) -> LargeFace:
     return LargeFace(name, address("profile", editor_id=face.editor_id, language=language), face.near_place,
-                     Picture("face", _face_address(face, "middle", address), 640, words(_FACE_ALT, name=name)),
+                     Picture("face", _face_address(face, "middle", address), 640, words(_FACE_ALT, name=name),
+                             large=_face_address(face, "large", address)),
                      # Without a text: the same face is not announced twice.
                      None if face.near_place is None
                      else Picture("near", _face_address(face, "near", address), 720, ""),
@@ -450,7 +452,8 @@ def _portrait(db: sqlite3.Connection, portrait: PortraitView, face: FaceView | N
     picture = Picture("canvas", _face_address(face, "middle", address), 640, words(_FACE_ALT, name=name),
                       large=_face_address(face, "large", address),
                       strokes=address("face_strokes", editor_id=face.editor_id, shown=face.language,
-                                      language=language))
+                                      language=language),
+                      language=face.language)
     sentences = (credit, words(_REPAINTED), _whose_words(face, words, language))
     return Portrait(picture, " ".join(filter(None, sentences)), plain, reading)
 

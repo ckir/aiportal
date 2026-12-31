@@ -2,15 +2,11 @@
 {% block title %}{{ t("arena") }} - aiportal{% endblock %}
 {% block description %}{{ t("description_arena") | short }}{% endblock %}
 {% block content %}
+  {% from "_text.html" import listed with context %}
   <h1>{{ t("arena") }}</h1>
-  {% if not lines %}<p class="notice">{{ t("nothing_published") }}</p>{% endif %}
-  <ul class="matchups">
-    {% for line in lines %}
-      {% set date = line.published_at | day %}
-      <li>
-        <a href="{{ line.link }}"{% if line.title_language != language %} lang="{{ line.title_language }}"{% endif %}>{{ line.title }}</a>
-        <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ line.note }}</span>
-      </li>
-    {% endfor %}
-  </ul>
+  {% if not lines %}
+    <p class="notice">{{ t("nothing_published") }}</p>
+  {% else %}
+    {{ listed(lines) }}
+  {% endif %}
 {% endblock %}

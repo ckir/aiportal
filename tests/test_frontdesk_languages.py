@@ -250,7 +250,25 @@ def test_the_switch_names_each_language_in_itself(app):
 
 def test_the_banner_says_on_greek_pages_that_the_greek_is_a_translation(app):
     assert TEXTS["banner"]["en"] == "Everything on this site is written by AI models."
-    assert "Τα ελληνικά είναι μετάφραση από τεχνητή νοημοσύνη." in page("/el/")
+    # The questions of the interviews are their owner's own Greek: only the translations are said to be an AI's.
+    assert "γραμμένα από μοντέλα τεχνητής νοημοσύνης. Οι μεταφράσεις στα ελληνικά γίνονται από τεχνητή νοημοσύνη." in page("/el/")
+
+
+@pytest.mark.parametrize(("path", "name"), [("/", "home"), ("/arena", "arena"), ("/about", "about"),
+                                            ("/models/alpha-1", "profile"), ("/privacy", "privacy")])
+def test_the_page_carries_its_name_and_the_head_leads_home(app, path, name):
+    for address, language in ((path, "en"), ("/el" + path, "el")):
+        text = page(address)
+        assert f'<body class="{name}">' in text
+        home = "/" if language == "en" else "/el/"
+        assert f'<a class="brand" href="{home}" title="{TEXTS["home"][language]}">aiportal</a>' in text
+        assert text.count('aria-current="page"') == (name in ("arena", "about"))
+        nav = re.search(r"<nav>(.*?)</nav>", text, re.DOTALL).group(1)
+        assert re.findall(r'<a class="(\w+)"', nav) == ["brand", "switch"]
+        assert nav.index('class="switch"') > nav.rindex("feed.xml")
+    # An error is not the page its address names.
+    assert '<body class="message">' in text_of(browser().get("/matchup/999"))
+    assert '<body class="message">' in text_of(browser().get("/el/nothing"))
 
 
 def links(text):

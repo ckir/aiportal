@@ -13,7 +13,7 @@
   {{ beneath(shown.title) }}
   {{ untranslated(shown.answers_language) }}
   {% for answer in shown.answers %}
-    <article class="piece">
+    <article class="piece sheet">
       <h2>{{ link(answer.link, "%d. %s" % (answer.position, answer.question.text), answer.question.language) }}</h2>
       {{ beneath(answer.question) }}
       {{ reading(answer.reading, "a%d-" % answer.position) }}

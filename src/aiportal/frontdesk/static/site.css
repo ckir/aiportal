@@ -21,155 +21,507 @@
   font-display: swap;
 }
 
+/* The look: white paper on a red gallery wall.
+
+   There are two grounds, the wall and the paper. Each names the same few colours, and every rule below asks for a
+   colour by that name, so a paragraph, a link or a focus mark is right on whichever of the two it stands.
+   One width divides narrow from wide, 50rem, here and in every `sizes` of the templates. */
+
 :root {
-  color-scheme: light dark;
-  --paper: #fbfaf7;
-  --card: #ffffff;
-  --ink: #1c1b22;
-  --muted: #5f5c6b;
-  --line: #dcd9e3;
-  --accent: #5b3fd1;
+  color-scheme: light;
+
+  --wall-light: #8a2a1b;  /* the lightest place of the wall, where a lamp would hang */
+  --wall: #64190f;
+  --wall-deep: #470f08;
+  --rose: #f6cfc2;
+  --paper: #f7f7f5;
+  --ink: #1f1513;
+  --soft: #6d5a56;
+
+  /* The ground is the wall. */
+  --text: var(--rose);
+  --strong: #ffffff;
+  --quiet: var(--rose);
+  --link: var(--rose);
+  --focus: #ffffff;
+  --line: #f6cfc24d;
+
+  --edge: clamp(1rem, 3vw, 2.75rem);  /* from the edge of the window to what hangs on the wall */
+  --measure: 42rem;  /* of long text */
+  --margin: clamp(1.15rem, 3vw, 2.75rem);  /* of a sheet of paper */
+  --sheet: calc(var(--measure) + 2 * var(--margin));
+  --display: 330;  /* the weight of the largest letters */
+  --painting-shadow: 0 0 0 1px #00000066, 0 1.9rem 3.75rem -1.25rem #000000cc;
+  --paper-shadow: 0 1.1rem 2.5rem -1.25rem #000000cc;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #141319;
-    --card: #1d1c24;
-    --ink: #eceaf2;
-    --muted: #a7a3b5;
-    --line: #34323f;
-    --accent: #a993ff;
-  }
+/* The Greek letters of the font are finer than its Latin ones. */
+html[lang="el"] { --display: 370; }
+
+/* The ground is paper. */
+.sheet, .card, .slips article {
+  --text: var(--ink);
+  --strong: var(--ink);
+  --quiet: var(--soft);
+  --link: var(--wall-light);
+  --focus: var(--wall-deep);
+  --line: #1f151326;
+
+  background: var(--paper);
+  color: var(--text);
+  box-shadow: var(--paper-shadow);
 }
 
-* { box-sizing: border-box; }
+
+/* Every page */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+/* What the script has not shown yet stays away, whatever a rule below makes of it. */
+[hidden] { display: none !important; }
+
+html { background: var(--wall-deep); scroll-padding-top: 1rem; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
-  margin: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font: 1rem/1.6 system-ui, sans-serif;
-  overflow-wrap: anywhere;
-}
-
-a { color: var(--accent); }
-
-.banner {
-  margin: 0;
-  padding: 0.5rem 1rem;
-  background: var(--accent);
-  color: var(--paper);
-  font-weight: 600;
-  text-align: center;
-}
-
-nav, main, footer {
-  max-width: 76rem;
-  margin: 0 auto;
-  padding: 1rem;
-}
-
-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1.25rem;
-  border-bottom: 1px solid var(--line);
-}
-
-h1 { margin: 0; font-size: 1.6rem; line-height: 1.3; white-space: pre-line; }
-h2 { margin: 0; font-size: 1.1rem; }
-section[lang] { margin-top: 3rem; }
-/* A heading over each paragraph, close to it and no louder than the words. */
-.to-greek ~ h2, section[lang] > h3 { margin: 1.5rem 0 0; font-size: 1rem; }
-.to-greek ~ h2 + *, section[lang] > h3 + * { margin-top: 0.25rem; }
-section[lang] > h2 { font-size: 1.6rem; line-height: 1.3; }
-footer { border-top: 1px solid var(--line); }
-
-.label {
-  margin: 0;
-  color: var(--accent);
-  font-size: 0.8rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-}
-
-.meta { color: var(--muted); }
-
-.notice {
-  padding: 0.75rem 1rem;
-  border-left: 4px solid var(--accent);
-  background: var(--card);
-}
-
-.columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
-  gap: 1rem;
-  margin: 1.5rem 0;
-}
-
-article {
   display: flex;
   flex-direction: column;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--card);
+  min-height: 100vh;
+  margin: 0;
+  background: radial-gradient(120% 90vh at 70% 0, var(--wall-light) 0, var(--wall) 55%, var(--wall-deep) 100%) no-repeat;
+  color: var(--text);
+  font: 400 1.0625rem/1.5 "Portal Text", Georgia, serif;
+  overflow-wrap: break-word;
 }
 
-article.chosen { border: 2px solid var(--accent); }
+/* Greek on an English page (the switch, the interviews' own questions) is set in the reader's own font: a single
+   letter would fetch the whole Greek file. */
+.own-font, html[lang="en"] [lang="el"] { font-family: system-ui, sans-serif; }
 
-.text { flex: 1; white-space: normal; }
-.text p { white-space: pre-line; }
+h1, h2, h3, p, ul, dl, dd, figure, blockquote { margin: 0; padding: 0; }
+img { display: block; max-width: 100%; height: auto; }
 
-button {
-  padding: 0.6rem 1.2rem;
-  border: 1px solid var(--accent);
-  border-radius: 0.4rem;
-  background: var(--accent);
-  color: var(--paper);
+h1, h2, h3 { color: var(--strong); font-weight: 400; text-wrap: balance; }
+h1 { font-size: clamp(2rem, 4vw, 3.6rem); font-weight: var(--display); line-height: 1.08; letter-spacing: -0.02em; white-space: pre-line; }
+h2 { font-size: 1.6rem; line-height: 1.2; letter-spacing: -0.012em; }
+
+a { color: var(--link); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+h1 a, h2 a { color: inherit; text-decoration-color: var(--line); }
+a:hover { text-decoration-thickness: 2px; text-decoration-color: currentcolor; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+.meta { color: var(--quiet); font-size: 0.95rem; text-wrap: pretty; }
+
+.label { color: var(--quiet); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; }
+
+.notice { max-width: var(--measure); padding-left: 0.9rem; border-left: 3px solid var(--line); text-wrap: pretty; }
+/* A page that says nothing else says it large: a refusal, an error, a site with nothing published yet. */
+main > .notice:first-child, .none > .notice {
+  max-width: 24ch;
+  padding: 0;
+  border: 0;
+  color: var(--strong);
+  font-size: clamp(1.7rem, 3.4vw, 2.9rem);
+  font-weight: var(--display);
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+main > .notice:first-child ~ p { margin-top: 1.25rem; }
+
+/* What is pressed. */
+button, .go, .open {
+  display: inline-block;
+  padding: 0.8rem 1.25rem;
+  border: 0;
+  border-radius: 0;
+  background: #ffffff;
+  color: var(--wall-deep);
   font: inherit;
   font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
   cursor: pointer;
 }
-
-button.skip { background: transparent; color: var(--accent); }
+button:hover, .go:hover, .open:hover { background: var(--rose); }
+.sheet button, .card button { background: var(--wall); color: #ffffff; }
+.sheet button:hover, .card button:hover { background: var(--wall-light); }
+button.skip { background: transparent; box-shadow: inset 0 0 0 1px var(--rose); color: var(--strong); }
+button.skip:hover { background: var(--wall-deep); }
+button:disabled { cursor: default; opacity: 0.6; }
 
 /* Out of sight but still pressed by Enter: browsers pass over a button that is not displayed or visible. */
 .stay { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 
+
+/* The head and the foot */
+
+.banner { padding: 0.7rem var(--edge) 0; font-size: 0.9rem; line-height: 1.3; }
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1.4rem;
+  padding: 0.1rem var(--edge) 0.9rem;
+}
+nav a { padding: 0.25rem 0; text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+nav [aria-current] { color: var(--strong); text-decoration: underline; }
+nav .brand { color: var(--strong); font-size: 1.5rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+nav .switch { margin-left: auto; }
+
+main { flex: 1; width: 100%; max-width: 100rem; margin: 0 auto; padding: 0.6rem var(--edge) 3.5rem; }
+
+/* Pages for reading have one column, as wide as a sheet of paper. */
+.arena main, .interviews main, .interview main, .question main, .about main, .privacy main, .message main {
+  max-width: calc(var(--sheet) + 2 * var(--edge));
+}
+.column { max-width: var(--sheet); margin: 0 auto; }
+
+footer { padding: 1.2rem var(--edge) 1.5rem; font-size: 0.95rem; }
+footer a { display: inline-block; padding: 0.2rem 0; }
+
+
+/* Long text on paper */
+
+.sheet { margin-top: 1.5rem; padding: clamp(1.4rem, 4vw, 2.5rem) var(--margin); }
+.text, .long { font-size: 1.09rem; line-height: 1.58; }
+.text { max-width: var(--measure); }
+.long { max-width: var(--sheet); }
+.text p { white-space: pre-line; text-wrap: pretty; }
+.text p + p { margin-top: 0.85em; }
+
+.sheet > h2 { font-size: 1.6rem; }
+.sheet > h2 + .greek, .sheet > h2 + .meta { margin-top: 0.35rem; }
+.sheet > .notice, .sheet > .text { margin-top: 1rem; }
+
+/* The Greek its author wrote, beneath the English of a question or a title. */
+.greek { color: var(--quiet); font-size: 0.95rem; }
+h1 + .greek { margin-top: 0.6rem; }
+
+/* Who translated a text, and the original one click away. */
+.text + .meta { margin-top: 1.1rem; padding-top: 0.8rem; border-top: 1px solid var(--line); font-size: 0.9rem; }
+summary { width: fit-content; padding: 0.3rem 0; color: var(--link); font-size: 0.95rem; cursor: pointer; }
+details .text { margin-top: 0.5rem; padding-left: 0.9rem; border-left: 3px solid var(--line); }
+
+/* The sentence an address names. */
+.text span:target {
+  background: var(--rose);
+  box-shadow: 0 0 0 0.2em var(--rose);
+  color: var(--ink);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* About and Privacy. */
+.long > * + * { margin-top: 0.85em; }
+.long > h2 { margin-top: 1.9em; font-size: 1.45rem; }
+.long > h2:first-child { margin-top: 0; }
+.long > h2 + * { margin-top: 0.5em; }
+.long ul { padding-left: 1.2em; }
+.long li + li { margin-top: 0.6em; }
+.long code { font-size: 0.9em; }
+.to-greek { margin-top: 0.4rem; }
+
+
+/* Lists of duels and interviews */
+
+.matchups { list-style: none; }
+h1 + .matchups { margin-top: 1.2rem; }
+.matchups li { padding: 0.85rem 0 0.9rem; border-top: 1px solid var(--line); text-wrap: balance; }
+.matchups li > a { color: var(--strong); font-size: 1.2rem; line-height: 1.3; text-decoration-color: var(--line); }
+.matchups li > a:hover { text-decoration-color: currentcolor; }
+.matchups .meta { display: block; margin-top: 0.15rem; }
+
+
+/* Paintings */
+
+/* On a card a painting lies in the paper and throws no shadow. */
+.frame, .sitter .canvas, .plain, .faces img { box-shadow: var(--painting-shadow); }
+
+.frame { overflow: hidden; aspect-ratio: 1; }
+.frame img { width: 100%; }
+
+/* The close view of the large face lies exactly where the painting shows the same strokes. The places are those of
+   `brushwork.py`, in units of a painting 2048 wide, the close view being 640 of them. */
+.near-0 { --x: 644; --y: 80; }
+.near-1 { --x: 704; --y: 80; }
+.near-2 { --x: 764; --y: 80; }
+.near-3 { --x: 644; --y: 192; }
+.near-4 { --x: 704; --y: 192; }
+.near-5 { --x: 764; --y: 192; }
+.near-6 { --x: 644; --y: 304; }
+.near-7 { --x: 704; --y: 304; }
+.near-8 { --x: 764; --y: 304; }
+.zoom { position: relative; }
+.zoom .near {
+  position: absolute;
+  left: calc(var(--x) / 2048 * 100%);
+  top: calc(var(--y) / 2048 * 100%);
+  width: calc(640 / 2048 * 100%);
+  /* Soft edges, so that no square is seen in the painting while the two are drawn back. */
+  -webkit-mask: linear-gradient(90deg, #0000, #000 9% 91%, #0000), linear-gradient(#0000, #000 9% 91%, #0000);
+  -webkit-mask-composite: source-in;
+  mask: linear-gradient(90deg, #0000, #000 9% 91%, #0000) intersect, linear-gradient(#0000, #000 9% 91%, #0000);
+}
+
+/* The opening: words fill the frame, then the painting draws back until a face is seen. */
+@media (prefers-reduced-motion: no-preference) {
+  .zoom[class*="near-"] {
+    transform-origin: calc(var(--x) / (2048 - 640) * 100%) calc(var(--y) / (2048 - 640) * 100%);
+    animation: draw-back 4.2s 0.5s cubic-bezier(0.6, 0, 0.15, 1) backwards;
+  }
+  .zoom .near { animation: fade-out 1.5s 2.5s both; }
+}
+@keyframes draw-back { from { transform: scale(calc(2048 / 640)); } }
+@keyframes fade-out { to { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .zoom .near { display: none; }
+}
+
+
+/* The front page */
+
+.front { display: grid; gap: 1rem; }
+
+.kick { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.9rem; margin-bottom: 0.5rem; }
+.kick h1 { font-size: 1rem; font-weight: 600; line-height: 1.5; letter-spacing: 0; }
+.kick .notice { padding: 0; border: 0; }
+
+.duel > h2 { font-size: clamp(1.6rem, 3.7vw, 3.5rem); font-weight: var(--display); line-height: 1.06; letter-spacing: -0.022em; }
+.duel > h2 a { text-decoration: none; }
+.duel > h2 a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
+.duel > .notice { margin-top: 0.8rem; }
+
+/* Without any duel the site says so large, and the latest interview takes the duel's place. */
+.none > h1 { font-size: 1rem; font-weight: 600; line-height: 1.5; letter-spacing: 0; }
+.none > .notice { margin: 0.4rem 0 0; }
+.none > h2 { margin: 2.2rem 0 0.7rem; font-size: 1.6rem; font-weight: 400; line-height: 1.2; }
+.none > .meta { margin-top: 0.4rem; }
+
+/* Each opening is a slip of paper, and the whole slip is its link. */
+.slips { display: grid; gap: 0.55rem; margin: 1.3rem 0 1rem; }
+.slips article { position: relative; padding: 0.9rem 1.15rem 1rem; text-wrap: pretty; }
+.slips h3 { color: var(--quiet); font-size: 0.9rem; font-weight: 600; }
+.slips .meta { font-size: 0.9rem; }
+.slips a { color: inherit; text-decoration: none; }
+.slips a::after { position: absolute; inset: 0; content: ""; }
+/* Inside the slip, where the mark stands on paper. */
+.slips a:focus-visible { outline: 0; }
+.slips a:focus-visible::after { outline: 3px solid var(--focus); outline-offset: -6px; }
+
+.hidden-authors { margin-bottom: 0.8rem; font-size: 0.95rem; }
+
+.face-of-day > a { display: block; }
+.face-of-day h2 { margin-top: 1rem; font-size: clamp(1.35rem, 2.1vw, 1.9rem); }
+.face-of-day p { margin-top: 0.3rem; }
+.face-of-day p > .meta { display: block; }
+.original { display: inline-block; }
+
+.beside h2 { margin: 1.2rem 0 0.6rem; }
+
+.faces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem 0.8rem; margin-top: 2rem; list-style: none; }
+.faces a { display: block; font-size: 0.95rem; line-height: 1.25; text-decoration: none; }
+.faces a:hover span { text-decoration: underline; }
+.faces img { width: 100%; margin-bottom: 0.55rem; }
+
+.lists { display: grid; gap: 2.5rem; margin-top: 3rem; }
+.lists h2 { margin-bottom: 0.7rem; }
+.lists section > .meta { margin-top: 0.4rem; }
+
+
+/* A duel */
+
+.matchup header { margin-bottom: 1.6rem; }
+.matchup h1 { max-width: 26ch; margin: 0.15rem 0 0.7rem; }
+.matchup main > .notice { margin-bottom: 1.4rem; }
+.reaction { color: var(--strong); font-size: 1.2rem; }
+
+/* Side by side as long as each card keeps a readable line, else one under the other: the factor makes the basis
+   either far below nothing or far wider than the row. So it holds for two cards as for four. */
+.cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: clamp(1rem, 1.6vw, 1.6rem); }
+.card {
+  --inside: clamp(1.1rem, 1.6vw, 1.5rem);
+  flex: 1 1 calc((56rem - 100%) * 999);
+  min-width: 0;
+  max-width: calc(var(--measure) + 2 * var(--inside));
+  padding: var(--inside);
+  scroll-margin-top: 1rem;
+}
+.card > .canvas, .card > .face, .card > .portrait { margin: calc(-1 * var(--inside)) calc(-1 * var(--inside)) 0.9rem; }
+.card > div > a { display: block; }
+.card > div > a > img { width: 100%; aspect-ratio: 1; }
+/* A mark on a painting could have any colour behind it, so the picture makes room for a strip of paper. */
+.card > div > a:focus-visible { outline-offset: -5px; }
+.card > div > a:focus-visible > img { padding: 0.6rem; }
+
+.card-head { display: flex; align-items: center; gap: 0.8rem; min-height: 3.6rem; }
+.card-head h2 { min-width: 0; font-size: 1.4rem; }
+.card .label { color: var(--link); }
+.card .text { margin-top: 0.7rem; }
+.card > button { margin-top: 1.3rem; }
+.chosen { outline: 5px solid #ffffff; }
+
+.seal { flex: none; width: 3.6rem; overflow: visible; }
+.seal g { fill: #9c2413; }
+.seal circle { fill: none; stroke: #6e1408; stroke-width: 3; }
+.seal .mark { fill: none; stroke: #5b0f05; stroke-width: 6; stroke-linecap: round; }
+
+.matchup form > p { margin: 1.6rem 0 1rem; }
 .consent { max-width: 40rem; }
 .consent label { display: flex; gap: 0.75rem; min-height: 2.75rem; padding: 0.5rem 0; cursor: pointer; }
-.consent input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--accent); }
-.consent input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.consent input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--wall-deep); }
 .consent p { margin: 0.5rem 0; }
 
-.matchups { padding: 0; list-style: none; }
-.matchups li { padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
-.matchups .meta { display: block; }
 
-.table { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; overflow-wrap: normal; }
-th, td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); text-align: left; }
+/* A model */
 
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
-dt { color: var(--muted); }
-dd { margin: 0; }
+.sitter header .meta { margin-top: 0.5rem; font-size: 1.0625rem; }
+.sitter .portrait { margin-top: 1.1rem; }
+.sitter .portrait img { width: 100%; }
+.sitter .canvas { position: relative; aspect-ratio: 1; }
+figcaption > .meta { margin-top: 1rem; }
 
-.piece { margin: 1rem 0; }
+/* What the glass reads, beside the painting. */
+.heard { margin-top: 1rem; }
+.hint { margin-bottom: 0.7rem; font-size: 0.95rem; }
+.by-touch { display: none; }
+@media (pointer: coarse) {
+  .by-mouse { display: none; }
+  .by-touch { display: inline; }
+}
+.heard blockquote { font-size: clamp(1.25rem, 1.7vw, 1.6rem); font-weight: 350; line-height: 1.32; }
+.heard mark { background: none; color: var(--strong); }
+.heard .beneath { margin-top: 0.6rem; font-size: 0.95rem; }
+.heard .from { margin: 0.8rem 0 1rem; font-size: 0.98rem; }
 
-.greek { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.85rem; }
+dl { display: flex; flex-wrap: wrap; gap: 1.1rem 2.6rem; margin-top: 2.2rem; }
+dt { color: var(--quiet); font-size: 0.95rem; }
+dd { color: var(--strong); font-size: 1.35rem; line-height: 1.3; }
+.column > h2 { margin: 2.4rem 0 0.7rem; }
+.column > .notice { margin-top: 2rem; }
 
-.portrait { margin: 1rem 0; }
-.portrait img { display: block; width: 100%; max-width: 24rem; height: auto; }
-.portrait p { white-space: pre-line; }
-.canvas img, .face img, .face-of-day img, .faces img { max-width: 100%; height: auto; }
-.thumb { width: 3rem; height: 3rem; vertical-align: middle; }
-.heading { display: flex; align-items: center; gap: 0.4rem; }
+
+/* An interview and a question */
+
+.heading { display: flex; align-items: center; gap: 1.1rem; margin: 0.4rem 0 0.7rem; }
 .heading h1 { min-width: 0; }
-.heading .thumb { flex: none; }
+.heading .thumb { flex: none; width: clamp(4.5rem, 9vw, 7rem); height: auto; }
+.thumb { width: 3.25rem; height: 3.25rem; }
+main > .notice { margin-top: 1rem; }
+.piece ~ .meta { margin-top: 1.6rem; }
 
-@media (min-width: 45rem) {
-  .portrait { display: grid; grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
-  .portrait figcaption > p:first-child { margin-top: 0; }
+
+/* The table of the models */
+
+.table { overflow-x: auto; padding-block: 0.4rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 0.7rem 0.6rem; text-align: left; }
+td[data-name] { font-size: 0.98rem; }
+th { color: var(--quiet); font-size: 0.9rem; font-weight: 400; }
+tbody tr { border-top: 1px solid var(--line); }
+.who a { font-size: 1.15rem; }
+
+
+@media not all and (min-width: 50rem) {
+  /* The whole first view of the front page has to hold the question, an opening and the face. */
+  .banner { padding-top: 0.5rem; font-size: 0.8rem; line-height: 1.25; }
+  /* The name has a line of its own, so that all the links and the switch find room in the next one, Greek too. */
+  nav { gap: 0 0.65rem; padding-bottom: 0.3rem; font-size: clamp(0.8rem, 3.55vw, 0.9rem); line-height: 1.3; }
+  nav a { padding: 0.25rem 0; }
+  nav .brand { flex: 0 0 100%; padding: 0.15rem 0 0; font-size: 1.25rem; line-height: 1.2; }
+
+  .home main { padding-top: 0.2rem; }
+  .front { gap: 0.7rem; }
+  .kick { margin-bottom: 0.2rem; font-size: 0.85rem; }
+  .kick h1, .kick .meta { font-size: 0.85rem; }
+  .slips { gap: 0.4rem; margin: 0.7rem 0 0.6rem; }
+  .slips article { padding: 0.6rem 0.9rem 0.7rem; }
+  /* One opening, cut after three lines; the others are read on the duel's own page. */
+  .slips article:first-child p:last-child { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+  .slips article + article { display: none; }
+  /* Of a result all authors are shown, each with its votes. */
+  .result .slips article + article { display: block; }
+  .result .slips article + article p:last-child { overflow: hidden; height: 0; }
+  .day { display: none; }  /* when it closes matters more here */
+  .hidden-authors { margin-bottom: 0.5rem; font-size: 0.8rem; text-wrap: balance; }
+  .go { display: block; padding: 0.7rem 0.5rem; }
+  .face-of-day > a { width: min(100%, 48vh); margin: 0 auto; }
+
+  .matchup .skip { width: 100%; }
+  .card > button { width: 100%; }
+
+  /* The painting takes the whole width of the screen. */
+  .sitter .canvas, .sitter .plain { margin: 0 calc(-1 * var(--edge)); }
+
+  /* Six columns do not fit: each model becomes a line of its own, its numbers with their names. */
+  thead { display: none; }
+  table, tbody { display: block; }
+  tr { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; padding: 0.9rem 0; }
+  tbody tr:first-child { border-top: 0; }
+  td { padding: 0; font-size: 0.95rem; }
+  td:empty { display: none; }
+  .who { display: flex; flex: 1 1 calc(100% - 3rem); align-items: center; gap: 0.7rem; }
+  td[data-name]::before { color: var(--quiet); content: attr(data-name) " "; }
+}
+
+@media (min-width: 50rem) {
+  .front:not(.no-face) {
+    grid-template-columns: minmax(0, 1fr) min(46vw, 63vh);
+    grid-template-rows: auto 1fr;
+    gap: 1.2rem clamp(1.5rem, 4vw, 4.5rem);
+  }
+  .face-of-day { grid-area: 1 / 2 / span 2; }
+  .no-face .slips { grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: clamp(0.8rem, 1.4vw, 1.4rem); }
+
+  /* Up to eight in one row that fills the wall, more in even rows; a few do not grow over their size. */
+  .faces { grid-template-columns: repeat(auto-fit, minmax(8.75rem, 1fr)); gap: clamp(0.8rem, 1.4vw, 1.4rem); }
+  .faces:not(:has(> :nth-child(6))) { grid-template-columns: repeat(5, minmax(0, 15rem)); }
+  .faces:has(> :nth-child(9)) { grid-template-columns: repeat(5, 1fr); }
+  .faces:has(> :nth-child(11)) { grid-template-columns: repeat(6, 1fr); }
+  .lists { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 3rem clamp(1.5rem, 4vw, 4.5rem); }
+
+  /* The painting at the left; beside it, down at its foot, the name and what is said of it. */
+  .sitter:not(.no-portrait) {
+    display: grid;
+    grid-template-columns: minmax(0, min(86vh, 58vw)) minmax(17rem, 1fr);
+    grid-template-rows: 1fr auto auto;
+    column-gap: clamp(1.5rem, 3.5vw, 3.5rem);
+  }
+  .sitter .portrait, .sitter figcaption { display: contents; }
+  .sitter .canvas, .sitter .plain { grid-area: 1 / 1 / span 3; }
+  .sitter:not(.no-portrait) > header { grid-area: 1 / 2; align-self: end; }
+  .heard { grid-area: 2 / 2; min-height: 17rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
+  figcaption > .meta { grid-area: 3 / 2; }
+  figcaption > .sheet { grid-area: 4 / 1 / auto / span 2; justify-self: center; width: 100%; max-width: var(--sheet); margin-top: 3rem; }
+
+  .who { display: flex; align-items: center; gap: 0.9rem; min-width: 12.5rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .slips article { transition: transform 0.2s; }
+  .slips article:hover { transform: translateX(0.5rem); }
+  .faces img { transition: transform 0.25s; }
+  .faces a:hover img { transform: scale(1.04); }
+}
+
+
+/* On real paper: black on white, without the wall and what only a screen can use. */
+@media print {
+  :root, .sheet, .card, .slips article {
+    --text: #000000;
+    --strong: #000000;
+    --quiet: #000000;
+    --link: #000000;
+    --line: #00000066;
+    --painting-shadow: none;
+    --paper-shadow: none;
+  }
+  html, body, .sheet, .card, .slips article { background: #ffffff; }
+  .sheet, .slips article { padding: 0; }
+  .card { --inside: 0rem; }
+  .card img, .sitter .portrait img { max-width: 20rem; }
+  nav, .seal, button, .consent, .go, .heard, .near { display: none; }
 }

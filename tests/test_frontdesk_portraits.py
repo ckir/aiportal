@@ -89,7 +89,7 @@ def test_the_credit_goes_by_the_picture_shown(app, db, path, faces, painted):
         said += f' <a href="/portraits/{portrait}">{text("plain_portrait", language)}</a>'
     # The description's own translator, where it is read in Greek.
     own = [translated_by(["Delta"], "el")] if language == "el" else []
-    assert [html.unescape(one) for one in credits_of(shown)] == [*own, said]
+    assert [html.unescape(one) for one in credits_of(shown)] == [said, *own]
 
     [picture] = re.findall(r"<img[^>]*>", shown)
     if painted is None:
@@ -97,10 +97,12 @@ def test_the_credit_goes_by_the_picture_shown(app, db, path, faces, painted):
     else:
         base = f"/paintings/alpha-1/{painted}"
         alt = text("face_alt", language, name="Alpha One")
-        assert (f'<div class="canvas" data-strokes="{prefix}{base}/strokes.json"><img src="{base}/middle.webp"'
+        # `data-language` is that of the painting, which on a Greek page may be the English one.
+        assert (f'<div class="canvas" data-strokes="{prefix}{base}/strokes.json" data-glass'
+                f' data-language="{painted}"><img src="{base}/middle.webp"'
                 f' srcset="{base}/middle.webp 640w, {base}/large.webp 1120w"'
-                f' sizes="(min-width: 45rem) 24rem, calc(100vw - 2rem)" alt="{alt}" width="640" height="640"></div>'
-                ) in shown
+                f' sizes="(min-width: 50rem) min(86vh, 58vw), 100vw" alt="{alt}" width="640" height="640"'
+                ' fetchpriority="high"></div>') in shown
 
 
 @pytest.mark.parametrize("prefix", ["", "/el"])
@@ -346,7 +348,44 @@ def test_the_text_for_a_picture_is_written_once():
 
 def test_on_a_wide_screen_the_words_stand_beside_the_picture(app):
     css = browser().get(f"{app.static_url_path}/site.css").get_data(as_text=True)
-    narrow, wide = css.split("@media (min-width: 45rem)")
-    assert ".portrait { margin: 1rem 0; }" in narrow  # the figure itself has no limit: the words run under
-    assert ".portrait img { display: block; width: 100%; max-width: 24rem; height: auto; }" in narrow
-    assert ".portrait { display: grid; grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);" in wide
+    narrow, wide = css.split("@media (min-width: 50rem) {")
+    assert "grid-area" not in narrow  # there the words run under the picture, in the order of the page
+    wide = wide.split("\n}\n")[0]
+    # The width of the picture is the one its `sizes` tells the browser.
+    assert "grid-template-columns: minmax(0, min(86vh, 58vw)) minmax(17rem, 1fr);" in wide
+    assert ".sitter .canvas, .sitter .plain { grid-area: 1 / 1 / span 3; }" in wide
+    for beside in (".sitter:not(.no-portrait) > header { grid-area: 1 / 2;", ".heard { grid-area: 2 / 2;",
+                   "figcaption > .meta { grid-area: 3 / 2; }"):
+        assert beside in wide
+
+
+@pytest.mark.parametrize(("prefix", "language"), [("", "en"), ("/el", "el")])
+def test_the_place_for_what_the_glass_reads(app, db, prefix, language):
+    """Hidden, with its wordings: the script shows and fills it."""
+    add_portrait(db)
+    assert 'class="heard"' not in page(f"{prefix}/models/alpha-1")  # a plain portrait has no strokes to read
+    assert '<div class="plain"><img src="/portraits/' in page(f"{prefix}/models/alpha-1")
+    add_painting(db, editor_id="alpha-1")
+    shown = page(f"{prefix}/models/alpha-1")
+
+    def said(name):
+        return html.escape(text(name, language))
+
+    [figure] = re.findall(r'<figure class="portrait">(.*?)</figure>', shown, re.DOTALL)
+    [heard] = re.findall(r'<div class="canvas"[^>]*><img [^>]*></div>\s*(<div class="heard".*?</a>\s*</div>)', figure,
+                         re.DOTALL)
+    assert re.sub(r">\s+<", "><", heard) == (
+        f'<div class="heard" hidden data-label="{said("glass_label")}" data-handle="{said("glass_handle")}">'
+        f'<p class="hint"><span class="by-mouse">{said("glass_hint_mouse")}</span>'
+        f'<span class="by-touch">{said("glass_hint_touch")}</span></p>'
+        '<div aria-live="polite" aria-atomic="true"><blockquote></blockquote>'
+        '<p class="beneath" lang="en" hidden></p><p class="from"></p></div>'
+        f'<a class="open" href="">{said("open_sentence")}</a></div>')
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+def test_a_model_without_any_picture_leaves_no_place_for_one(app, prefix):
+    shown = page(f"{prefix}/models/alpha-1")
+    assert '<section class="sitter no-portrait">' in shown
+    for mark in ("<figure", "<img", "canvas", "heard", "data-glass"):
+        assert mark not in shown.split("<main>")[1], mark

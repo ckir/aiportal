@@ -7,7 +7,7 @@
   <h1{% if shown.question.language != language %} lang="{{ shown.question.language }}"{% endif %}>{{ shown.question.text }}</h1>
   {{ beneath(shown.question) }}
   {% for answer in shown.answers %}
-    <article class="piece">
+    <article class="piece sheet">
       <h2><a href="{{ url_for('interview', interview_id=answer.line.id) }}">{{ answer.line.display_name }}</a></h2>
       <p class="meta">{{ marked(answer.title.text, answer.title.language) }} · {{ dated(answer.line.published_at) }}</p>
       {% if answer.reworded %}

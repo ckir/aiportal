@@ -6,7 +6,7 @@
   {% if not rows %}
     <p class="notice">{{ t("no_closed_matchup") }}</p>
   {% else %}
-    <div class="table">
+    <div class="table sheet">
       <table>
         <thead>
           <tr><th>{{ t("position") }}</th><th>{{ t("model") }}</th><th>{{ t("rating") }}</th><th>{{ t("matchups") }}</th><th>{{ t("won") }}</th><th>{{ t("pair_record") }}</th></tr>
@@ -14,12 +14,12 @@
         <tbody>
           {% for standing, name, picture in rows %}
             <tr>
-              <td>{% if standing.rating is not none %}{{ loop.index }}{% endif %}</td>
-              <td>{% if picture %}<img class="thumb" src="{{ picture.source }}" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}"> {% endif %}<a href="{{ url_for('profile', editor_id=standing.editor_id) }}">{{ name }}</a></td>
-              <td>{% if standing.rating is not none %}{{ standing.rating }}{% else %}{{ t("no_rating_yet") }}{% endif %}</td>
-              <td>{{ standing.matchups }}</td>
-              <td>{{ standing.won }}</td>
-              <td>{{ standing.pair_wins }}-{{ standing.pair_losses }}</td>
+              <td class="place">{% if standing.rating is not none %}{{ loop.index }}{% endif %}</td>
+              <td class="who">{% if picture %}<img class="thumb" src="{{ picture.source }}" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}"> {% endif %}<a href="{{ url_for('profile', editor_id=standing.editor_id) }}">{{ name }}</a></td>
+              <td data-name="{{ t('rating') }}">{% if standing.rating is not none %}{{ standing.rating }}{% else %}{{ t("no_rating_yet") }}{% endif %}</td>
+              <td data-name="{{ t('matchups') }}">{{ standing.matchups }}</td>
+              <td data-name="{{ t('won') }}">{{ standing.won }}</td>
+              <td data-name="{{ t('pair_record') }}">{{ standing.pair_wins }}-{{ standing.pair_losses }}</td>
             </tr>
           {% endfor %}
         </tbody>

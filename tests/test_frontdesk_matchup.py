@@ -168,7 +168,7 @@ def test_a_skip_that_was_not_counted_is_still_told_as_a_skip(app, db):
     skipper = browser("203.0.113.200")
     assert view_and_react(skipper, m, "skip").status_code == 303
     text = text_of(skipper.get(f"/matchup/{m}"))
-    assert '<p class="notice">You skipped this matchup.</p>' in text
+    assert '<p class="notice reaction" tabindex="-1" role="status">You skipped this matchup.</p>' in text
     assert "already recorded" not in text and "was counted" not in text
     assert [(row["kind"], row["counted"]) for row in reactions(db)] == [("vote", 1), ("skip", 0)]
 
@@ -277,7 +277,7 @@ def test_after_closing_a_voter_is_not_shown_the_choice(app, db, clock):
     for reader in (voter, skipper):
         text = text_of(reader.get(f"/matchup/{m}"))
         assert "1 of 1 counted vote<" in text and "Alpha One" in text
-        for told in ("Your choice", 'class="chosen"', "Your vote was counted.", "You skipped this matchup."):
+        for told in ("Your choice", 'chosen"', "Your vote was counted.", "You skipped this matchup."):
             assert told not in text
     assert [row["reader_id"] is None for row in reactions(db)] == [False, False]  # nothing is erased yet
 
@@ -1151,18 +1151,18 @@ def test_each_picture_has_its_text_its_size_and_a_link_to_the_model(app, db, clo
         card = cards(page(f"{prefix}/matchup/{matchup}", reader))[2]
         base = f"/matchup/{matchup}/answers/3/{language}"
         assert (f'<div class="canvas" data-strokes="{prefix}{base}.json">{link}<img src="{base}.webp"'
-                f' alt="{words("answer_painting_alt", language, name="Alpha One")}" width="720" height="720"'
-                ' loading="lazy"></a></div>') in card
+                f' alt="{words("answer_painting_alt", language, name="Alpha One")}" width="720" height="720"></a></div>'
+                ) in card
     clock.now = T0 + timedelta(hours=24)
     base = "/paintings/alpha-1/en/"
     assert (f'<div class="face"><a href="/models/alpha-1"><img src="{base}middle.webp"'
-            f' srcset="{base}small.webp 240w, {base}middle.webp 640w" sizes="(min-width: 45rem) 24rem, 100vw"'
-            f' alt="{words("face_alt", "en", name="Alpha One")}" width="640" height="640" loading="lazy"></a></div>'
+            f' srcset="{base}small.webp 240w, {base}middle.webp 640w" sizes="(min-width: 50rem) 46vw, 100vw"'
+            f' alt="{words("face_alt", "en", name="Alpha One")}" width="640" height="640"></a></div>'
             ) in page(f"/matchup/{matchup}")
     db.execute("DELETE FROM painting")
     number = db.execute("SELECT id FROM portrait").fetchone()[0]
     assert (f'<div class="portrait"><a href="/models/alpha-1"><img src="/portraits/{number}"'
-            ' alt="Alpha One as a human, painted by flux-2-klein-9b" width="1024" height="1024" loading="lazy"></a></div>'
+            ' alt="Alpha One as a human, painted by flux-2-klein-9b" width="1024" height="1024"></a></div>'
             ) in page(f"/matchup/{matchup}")
 
 
@@ -1195,7 +1195,70 @@ def test_every_id_on_the_page_is_there_once(app, db, clock, prefix, translated):
     clock.now = T0 + timedelta(hours=24)
     for text in (opened, voted, page(f"{prefix}/matchup/{matchup}")):
         ids = re.findall(r'\bid="([^"]*)"', text)
-        assert len(ids) == len(set(ids)) >= 6 and all(re.fullmatch(r"a[123]-[0-9]+", one) for one in ids)
+        assert len(ids) == len(set(ids)) >= 12
+        assert all(re.fullmatch(r"a[123]-[0-9]+|card-[123]|card-head-[123]", one) for one in ids)
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+def test_what_the_script_finds_on_a_duel(app, db, clock, prefix):
+    matchup = add_matchup(db)
+    painted(db, matchup)
+    reader = browser()
+
+    def shown():
+        text = page(f"{prefix}/matchup/{matchup}", reader)
+        for number, card in enumerate(cards(text), 1):
+            assert re.match(rf'<article class="[^"]*" id="card-{number}" aria-labelledby="card-head-{number}">', card)
+            [head] = re.findall(r'<div class="card-head">(.*?)</div>', card, re.DOTALL)
+            assert re.fullmatch(rf'\s*(<svg class="seal" .*</svg>)?\s*<h2 id="card-head-{number}">.*</h2>\s*', head,
+                                re.DOTALL)
+            assert "lazy" not in card  # the flight needs its picture at once
+        return text, [re.match(r'<article class="([^"]*)"', card).group(1) for card in cards(text)]
+
+    text, classes = shown()
+    assert classes == ["card sealed"] * 3 and text.count('<svg class="seal"') == 3 and "reaction" not in text
+    # Each seal is drawn alike: nothing of it tells one card from another.
+    assert len(set(re.findall(r'<svg class="seal" viewBox="0 0 100 100" aria-hidden="true">.*?</svg>', text))) == 1
+    assert re.search(rf'<form method="post" action="{prefix}/matchup/{matchup}/react" data-vote>', text)
+    # All buttons say the same: each is told apart by its card's heading.
+    assert re.findall(r'<button name="choice" value="(\d)" aria-describedby="card-head-(\d)">', text) == [
+        (n, n) for n in "123"]
+    vote_in(reader, prefix, matchup)
+    text, classes = shown()
+    assert classes == ["card chosen", "card", "card"] and "seal" not in text and "data-vote" not in text
+    assert re.search(r'<p class="notice reaction" tabindex="-1" role="status">[^<]+</p>', text)
+    clock.now = T0 + timedelta(hours=24)
+    text, classes = shown()
+    assert classes == ["card"] * 3 and "seal" not in text and "reaction" not in text
+
+
+def test_a_duel_that_a_reader_cannot_vote_in_is_sealed_all_the_same(app, db):
+    matchup = add_matchup(db)
+    text = text_of(browser("2001:db8::1").get(f"/matchup/{matchup}"))
+    assert UNAVAILABLE in text and text.count('class="card sealed"') == text.count('<svg class="seal"') == 3
+    assert "<button" not in text and "data-vote" not in text
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_duel_without_paintings_has_cards_of_words_alone(app, db, clock, prefix, closed):
+    matchup = add_matchup(db)
+    reader = browser()
+    vote_in(reader, prefix, matchup)
+    if closed:
+        clock.now = T0 + timedelta(hours=24)
+    text = page(f"{prefix}/matchup/{matchup}", reader)
+    assert len(cards(text)) == 3 and all(name in text for name in NAMES.values())
+    for card in cards(text):
+        assert re.match(r'<article [^>]*>\s*<div class="card-head">', card)  # nothing stands where a picture would
+        assert "<img" not in card and "seal" not in card
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+def test_a_refusal_can_take_the_focus(app, db, prefix):
+    matchup = add_matchup(db)
+    text = text_of(browser().post(f"{prefix}/matchup/{matchup}/react", data={"token": "x", "choice": "1"}))
+    assert re.search(r'<main>\s*<p class="notice" tabindex="-1">[^<]+</p>', text)
 
 
 def test_the_page_is_of_one_moment(app, db, monkeypatch):

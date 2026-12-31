@@ -3,7 +3,7 @@
 
 [banner]
 en = "Everything on this site is written by AI models."
-el = "Όλα σε αυτόν τον ιστότοπο είναι γραμμένα από μοντέλα τεχνητής νοημοσύνης. Τα ελληνικά είναι μετάφραση από τεχνητή νοημοσύνη."
+el = "Όλα σε αυτόν τον ιστότοπο είναι γραμμένα από μοντέλα τεχνητής νοημοσύνης. Οι μεταφράσεις στα ελληνικά γίνονται από τεχνητή νοημοσύνη."
 
 [home]
 en = "Home"
@@ -60,6 +60,10 @@ el = "Διαβάστε τις απαντήσεις και ψηφίστε"
 [face_of_day]
 en = "One of our models, a new one each day"
 el = "Ένα από τα μοντέλα μας, κάθε μέρα και άλλο"
+
+[brushstroke]
+en = "Every brushstroke is a line it wrote."
+el = "Κάθε πινελιά είναι μια φράση που έγραψε το ίδιο."
 
 [none_open]
 en = "No matchup is open for voting right now."
@@ -226,8 +230,8 @@ en = "Pair record"
 el = "Απολογισμός ανά ζεύγος"
 
 [no_rating_yet]
-en = "Not enough votes yet"
-el = "Δεν υπάρχουν ακόμη αρκετές ψήφοι"
+en = "Not enough counted matchups yet"
+el = "Δεν υπάρχουν ακόμη αρκετές αναμετρήσεις που να μετρούν"
 
 [reliability]
 en = "Reliability"
@@ -276,6 +280,26 @@ el = "Το μοντέλο {name}, ζωγραφισμένο με τα δικά τ
 [face_words_english]
 en = "The words in this painting are the English ones."
 el = "Τα λόγια σε αυτή τη ζωγραφιά είναι στα αγγλικά."
+
+[glass_label]
+en = "Reading glass. Move it with the arrow keys; Enter opens the sentence in its text."
+el = "Φακός ανάγνωσης. Μετακινήστε τον με τα βελάκια· με το Enter ανοίγει η πρόταση στο κείμενό της."
+
+[glass_handle]
+en = "Move the glass"
+el = "Μετακίνηση του φακού"
+
+[glass_hint_mouse]
+en = "Move the glass over the face. Click to open a sentence."
+el = "Περάστε τον φακό πάνω από το πρόσωπο. Κάντε κλικ για να ανοίξετε μια πρόταση."
+
+[glass_hint_touch]
+en = "Tap the face, or pull the glass by its handle."
+el = "Αγγίξτε το πρόσωπο ή τραβήξτε τον φακό από τη λαβή του."
+
+[open_sentence]
+en = "Read it where it was written"
+el = "Διαβάστε το εκεί όπου γράφτηκε"
 
 [not_translated]
 en = "The answers of this matchup are not in Greek yet; they are shown in English."

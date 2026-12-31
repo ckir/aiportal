@@ -3,43 +3,61 @@
 {% block description %}{{ t("description_model") | short }}{% endblock %}
 {% block content %}
   {% from "_text.html" import dated, link, listed, reading, untranslated with context %}
-  <h1>{{ shown.name }}</h1>
-  {% if shown.maker %}<p class="meta">{{ t("made_by_family", maker=shown.maker, family=shown.family) }}</p>{% endif %}
-  {% if shown.portrait %}
+  <section class="sitter{% if not shown.portrait %} no-portrait{% endif %}">
+    <header>
+      <h1>{{ shown.name }}</h1>
+      {% if shown.maker %}<p class="meta">{{ t("made_by_family", maker=shown.maker, family=shown.family) }}</p>{% endif %}
+    </header>
+    {% if shown.portrait %}
     {% set portrait, picture = shown.portrait, shown.portrait.picture %}
     <figure class="portrait">
       {% if picture.strokes %}
-      {# `sizes`: the column beside the words, or on a narrow screen the page without its margins. #}
-      <div class="{{ picture.kind }}" data-strokes="{{ picture.strokes }}"><img src="{{ picture.source }}" srcset="{{ picture.source }} 640w, {{ picture.large }} 1120w" sizes="(min-width: 45rem) 24rem, calc(100vw - 2rem)" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}"></div>
+      <div class="{{ picture.kind }}" data-strokes="{{ picture.strokes }}" data-glass data-language="{{ picture.language }}"><img src="{{ picture.source }}" srcset="{{ picture.source }} 640w, {{ picture.large }} 1120w" sizes="(min-width: 50rem) min(86vh, 58vw), 100vw" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}" fetchpriority="high"></div>
+      {# What the glass reads. Shown by the script, which alone can fill it. #}
+      <div class="heard" hidden data-label="{{ t('glass_label') }}" data-handle="{{ t('glass_handle') }}">
+        <p class="hint"><span class="by-mouse">{{ t("glass_hint_mouse") }}</span><span class="by-touch">{{ t("glass_hint_touch") }}</span></p>
+        <div aria-live="polite" aria-atomic="true">
+          <blockquote></blockquote>
+          <p class="beneath" lang="en" hidden></p>
+          <p class="from"></p>
+        </div>
+        <a class="open" href="">{{ t("open_sentence") }}</a>
+      </div>
       {% else %}
-      <img src="{{ picture.source }}" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}">
+      <div class="plain"><img src="{{ picture.source }}" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}"></div>
       {% endif %}
       <figcaption>
-        {{ untranslated(portrait.reading.language) }}
-        {{ reading(portrait.reading, "w-") }}
         <p class="meta">{{ portrait.credit }}{% if portrait.plain %} <a href="{{ portrait.plain }}">{{ t("plain_portrait") }}</a>{% endif %}</p>
+        <div class="sheet">
+          <h2>{{ t("piece_portrait") }}</h2>
+          {{ untranslated(portrait.reading.language) }}
+          {{ reading(portrait.reading, "w-") }}
+        </div>
       </figcaption>
     </figure>
-  {% endif %}
-  <dl>
-    <dt>{{ t("rating") }}</dt><dd>{% if standing.rating is not none %}{{ standing.rating }}{% else %}{{ t("no_rating_yet") }}{% endif %}</dd>
-    <dt>{{ t("matchups") }}</dt><dd>{{ standing.matchups }}</dd>
-    <dt>{{ t("won") }}</dt><dd>{{ standing.won }}</dd>
-    <dt>{{ t("pair_record") }}</dt><dd>{{ standing.pair_wins }}-{{ standing.pair_losses }}</dd>
-    <dt>{{ t("reliability") }}</dt>
-    <dd>{% if not reliability %}{{ t("no_requests") }}{% elif reliability[1] == 1 %}{{ t("delivered_one", delivered=reliability[0], requested=reliability[1]) }}{% else %}{{ t("delivered_many", delivered=reliability[0], requested=reliability[1]) }}{% endif %}</dd>
-  </dl>
-  {% if shown.interviews %}
+    {% endif %}
+  </section>
+  <div class="column">
+    <dl>
+      <div><dt>{{ t("rating") }}</dt><dd>{% if standing.rating is not none %}{{ standing.rating }}{% else %}{{ t("no_rating_yet") }}{% endif %}</dd></div>
+      <div><dt>{{ t("matchups") }}</dt><dd>{{ standing.matchups }}</dd></div>
+      <div><dt>{{ t("won") }}</dt><dd>{{ standing.won }}</dd></div>
+      <div><dt>{{ t("pair_record") }}</dt><dd>{{ standing.pair_wins }}-{{ standing.pair_losses }}</dd></div>
+      <div><dt>{{ t("reliability") }}</dt>
+      <dd>{% if not reliability %}{{ t("no_requests") }}{% elif reliability[1] == 1 %}{{ t("delivered_one", delivered=reliability[0], requested=reliability[1]) }}{% else %}{{ t("delivered_many", delivered=reliability[0], requested=reliability[1]) }}{% endif %}</dd></div>
+    </dl>
+    {% if shown.interviews %}
     <h2>{{ t("interviews") }}</h2>
     {{ listed(shown.interviews) }}
-  {% endif %}
-  {% if not shown.answers and not shown.interviews %}<p class="notice">{{ t("nothing_under_byline") }}</p>{% endif %}
-  {% for answer in shown.answers %}
-    <article class="piece">
+    {% endif %}
+    {% if not shown.answers and not shown.interviews %}<p class="notice">{{ t("nothing_under_byline") }}</p>{% endif %}
+    {% for answer in shown.answers %}
+    <article class="piece sheet">
       <h2>{{ link(answer.line.link, answer.line.title, answer.line.title_language) }}</h2>
       <p class="meta">{{ t("published") }} {{ dated(answer.line.published_at) }}</p>
       {{ untranslated(answer.reading.language) }}
       {{ reading(answer.reading, answer.prefix) }}
     </article>
-  {% endfor %}
+    {% endfor %}
+  </div>
 {% endblock %}

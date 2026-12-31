@@ -94,7 +94,7 @@ def add_faces(db):
 
 def large_face(text):
     """The large face's block; None without one."""
-    found = re.search(r'<div class="face-of-day">.*?(?=<ul class="faces">|<h2>|</main>)', text, re.DOTALL)
+    found = re.search(r'<section class="face-of-day">.*?</section>', text, re.DOTALL)
     return found and found.group()
 
 
@@ -151,7 +151,7 @@ def test_the_newest_open_duel_is_shown_with_its_openings_and_the_others_are_list
         assert not re.search(r'\bid=|lang=|<img|counted vote', block)
     assert text.count("<h1") == 1 and "/answers/" not in text and "<form" not in text
     assert "The authors stay hidden until you vote." in text
-    assert f'<a href="/matchup/{newest}">Read the answers and vote</a>' in text
+    assert f'<a class="go" href="/matchup/{newest}">Read the answers and vote</a>' in text
     shown, others = text.split("Also open for voting")
     assert "The newest?" in shown and "Voting closes in 23h 0m" in shown and "An older question?" not in shown
     assert "An older question?" in others and f'href="/matchup/{older}"' in others and "The newest?" not in others
@@ -311,7 +311,6 @@ def test_the_heading_says_what_the_front_page_shows(app, db, clock):
         text = page(prefix)
         assert heading(text) == words("open_for_voting", language)
         assert words("none_open", language) not in text and words("latest_result", language) not in text
-        assert f'<p class="label">{words("prompt_label", language)}</p>' in text
     clock.now = LATER
     for prefix, language in (("/", "en"), ("/el/", "el")):
         text = page(prefix)
@@ -341,8 +340,15 @@ def test_the_large_face_and_the_small_ones(app, db):
     assert re.findall(r"<img[^>]*>", block) == [
         (f'<img src="{base}middle.webp" alt="{name}, painted with its own words" width="640" height="640"'
          ' fetchpriority="high">'),
-        f'<img src="{base}near.webp" alt="" width="720" height="720">']
-    assert 'class="near near-7"' in block and "One of our models, a new one each day" in block
+        f'<img class="near" src="{base}near.webp" alt="" width="720" height="720" fetchpriority="high">']
+    # Only a wide screen may take the picture above 640 pixels, whatever its points hold.
+    assert re.findall(r"<source[^>]*>", text) == [
+        (f'<source media="(min-width: 50rem)" srcset="{base}middle.webp 640w, {base}large.webp 1120w"'
+         ' sizes="min(46vw, 63vh)">')]
+    assert text.count("large.webp") == 1 and text.count("srcset") == 1
+    assert re.search(r'<div class="frame">\s*(?:<!--.*?-->\s*)?<div class="zoom near-7">\s*<picture>.*?</picture>\s*<img class="near"',
+                     block, re.DOTALL)
+    assert "<h2>Every brushstroke is a line it wrote.</h2>" in block and "One of our models, a new one each day" in block
     assert block.count(f'<a href="/models/{of_day}">') == 2 and block.count(f">{name}</a>") == 1
     [small] = re.findall(r'<ul class="faces">(.*?)</ul>', text, re.DOTALL)
     others = sorted((shown for editor_id, shown in names.items() if editor_id != of_day), key=str.casefold)
@@ -352,7 +358,6 @@ def test_the_large_face_and_the_small_ones(app, db):
         f'<img src="/paintings/{addresses[shown]}/en/small.webp" alt="" width="240" height="240" loading="lazy">'
         for shown in others]
     assert re.findall(r'href="([^"]*)"', small) == [f"/models/{addresses[shown]}" for shown in others]
-    assert "srcset" not in text
     assert text.index("Read the answers and vote") < text.index("face-of-day") < text.index('class="faces"')
 
 
@@ -366,9 +371,44 @@ def test_a_face_of_another_way_of_painting_has_no_close_view(app, db, clock):
         for path in ("/", "/el/"):
             block = large_face(page(path))
             assert "/paintings/alpha-1/en/middle.webp" in block and "Alpha One" in block, path
-            for mark in ('class="near near-0"', "/paintings/alpha-1/en/near.webp"):
+            assert ('<div class="zoom near-0">' if there else '<div class="zoom">') in block
+            for mark in ('<img class="near"', "/paintings/alpha-1/en/near.webp"):
                 assert (mark in block) is there, (path, way, mark)
             assert ("near" in block) is there and block.count("<img") == (2 if there else 1), (path, way)
+
+
+@pytest.mark.parametrize("prefix", ["/", "/el/"])
+def test_each_state_of_the_front_page_has_its_own_look(app, db, clock, prefix):
+    language = "en" if prefix == "/" else "el"
+
+    def seen():
+        text = page(prefix)
+        return text, re.findall(r'<div class="(front[^"]*)">', text), re.findall(r'<section class="(duel[^"]*)">', text)
+
+    # Nothing at all: one sentence, which the style sheet sets large.
+    text, front, duel = seen()
+    assert (front, duel) == ([], []) and re.search(r'<main>\s*<p class="notice">[^<]+</p>\s*</main>', text)
+    # No duel, no face: the interview takes the duel's place, once.
+    add_interview(db)
+    text, front, duel = seen()
+    assert (front, duel) == (["front no-face"], ["duel none"])
+    assert text.count(words("latest_interview", language)) == 1 and 'class="lists"' not in text
+    # Faces, no duel.
+    add_faces(db)
+    text, front, duel = seen()
+    assert (front, duel) == (["front"], ["duel none"]) and large_face(text) and "<article" not in text
+    # A duel beside a face.
+    add_matchup(db)
+    text, front, duel = seen()
+    assert (front, duel) == (["front"], ["duel"]) and large_face(text) and 'class="lists"' in text
+    # A duel alone takes the width.
+    db.execute("DELETE FROM painting")
+    text, front, duel = seen()
+    assert (front, duel) == (["front no-face"], ["duel"]) and "<img" not in text and "face-of-day" not in text
+    # Closed: its result, and nothing to press.
+    clock.now = LATER
+    text, front, duel = seen()
+    assert (front, duel) == (["front no-face"], ["duel result"]) and 'class="go"' not in text
 
 
 def test_the_large_face_changes_at_the_site_s_midnight(app, db, clock):
@@ -526,7 +566,7 @@ def test_models_before_any_matchup_closes(app, db):
 
 def test_models_ranks_rated_models_and_names_the_unrated(app, db, clock):
     # three closed matchups alpha 5 - beta 0, one closed matchup gamma 5 - alpha 0:
-    # rows in order Alpha One, Beta Two, Gamma Three; Gamma's rating cell is "Not enough votes yet"
+    # rows in order Alpha One, Beta Two, Gamma Three; Gamma's rating cell is "Not enough counted matchups yet"
     for _ in range(3):
         add_votes(db, add_matchup(db, editors=("alpha-1", "beta-2"), published_at=TWO_DAYS_AGO), {"alpha-1": 5})
     add_votes(db, add_matchup(db, editors=("gamma-3", "alpha-1"), published_at=TWO_DAYS_AGO), {"gamma-3": 5})
@@ -534,7 +574,7 @@ def test_models_ranks_rated_models_and_names_the_unrated(app, db, clock):
     alpha, beta, gamma = rows(text)
     assert [alpha[0], alpha[1], *alpha[3:]] == ["1", "Alpha One", "4", "3", "15-5"]
     assert [beta[0], beta[1], *beta[3:]] == ["2", "Beta Two", "3", "0", "0-15"]
-    assert gamma == ["", "Gamma Three", "Not enough votes yet", "1", "1", "5-0"]
+    assert gamma == ["", "Gamma Three", "Not enough counted matchups yet", "1", "1", "5-0"]
     assert int(alpha[2]) > int(beta[2])
     assert '<a href="/models/alpha-1">Alpha One</a>' in text
 
@@ -575,9 +615,15 @@ def test_a_profile_shows_reliability(app, db, clock):
     assert "Delivered 1 of 2 requested pieces" in page("/models/alpha-1")
 
 
+def test_a_profile_with_one_request_says_so_in_the_singular(app, db):
+    add_matchup(db, published_at=TWO_DAYS_AGO)
+    assert "Delivered 1 of 1 requested piece<" in page("/models/alpha-1")
+    assert words("delivered_one", "el", delivered=1, requested=1) + "<" in page("/el/models/alpha-1")
+
+
 def test_a_profile_of_a_roster_model_with_nothing_yet(app):
     text = page("/models/alpha-1")
-    for expected in ("Alpha One", "A maker", "Alpha", "Not enough votes yet", "No requests counted yet.",
+    for expected in ("Alpha One", "A maker", "Alpha", "Not enough counted matchups yet", "No requests counted yet.",
                      "Nothing published under this byline yet."):
         assert expected in text
 

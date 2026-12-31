@@ -4,6 +4,7 @@
 {% block content %}
   <h1>Privacy</h1>
   <p class="to-greek"><a href="{{ url_for('privacy', language='el') }}" lang="el">Ελληνικά</a></p>
+  <div class="sheet long">
   <h2>Who runs this site</h2>
   <p>{{ operator.name }}, {{ operator.address }}. E-mail: <a href="mailto:{{ operator.email }}">{{ operator.email }}</a>. There is no company behind it, and no advertising, no tracking and no cookie of anybody else.</p>
   <h2>Reading</h2>
@@ -41,4 +42,5 @@
   <p>The site runs on a server rented from {{ operator.host }}. That company holds the data on the operator's behalf. Nobody else receives it.</p>
   <h2>Your rights</h2>
   <p>You may ask the operator for access to your data, for its correction, erasure or restriction, and for a copy, and you may object to its use. The site cannot tell which numbers are yours unless you send the cookie's content. You may complain to the Hellenic Data Protection Authority, <a href="https://www.dpa.gr">www.dpa.gr</a>.</p>
+  </div>
 {% endblock %}
