@@ -540,6 +540,126 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
 }
 
 
+/* The reading glass */
+
+.canvas[data-glass] {
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+}
+.canvas[data-glass].glass-ready { cursor: none; }
+
+.glass {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px #ffffff, 0 0 0 4px #00000080, 0 1.1rem 2.5rem -0.4rem #000000cc;
+  cursor: none;
+}
+/* Inside the circle's own area so the painting never clips it, paired with an inner light ring on the canvas. */
+.glass:focus-visible {
+  outline: 4px solid var(--wall-deep);
+  outline-offset: -4px;
+}
+
+.canvas .glass-handle {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  touch-action: none;
+  cursor: grab;
+}
+.canvas .glass-handle::before {
+  display: block;
+  width: 1.75rem;
+  height: 0.35rem;
+  border-radius: 99rem;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--wall-deep), 0 2px 6px #00000099;
+  content: "";
+}
+
+@media (pointer: coarse) {
+  .canvas[data-glass].glass-ready, .glass { cursor: auto; }
+  .canvas .glass-handle {
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    padding-bottom: 0.55rem;
+  }
+}
+
+
+/* The vote: seals breaking, pictures arriving, and words in flight.
+   Animation durations below match SEAL_BREAK_MS (950), PICTURE_ARRIVE_MS (550) and FLIGHT_REVEAL_MS (350) in site.js. */
+
+.card button.sending:disabled {
+  opacity: 1;
+  background: var(--wall-deep);
+  box-shadow: inset 0 2px 4px #00000080;
+  transform: translateY(1px);
+}
+button.skip.sending:disabled {
+  opacity: 1;
+  background: var(--wall-deep);
+  box-shadow: inset 0 0 0 2px var(--strong);
+  transform: translateY(1px);
+}
+
+.card > .canvas { position: relative; }
+.card > .canvas.flight-pending { background: var(--wall-deep); }
+/* Visibility (not opacity) avoids promoting a large composited layer before the final 300 ms fade-in. */
+.card > .canvas.flight-pending img { visibility: hidden; }
+.card > .canvas .flight-paint {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.flight {
+  position: absolute;
+  pointer-events: none;
+  z-index: 9;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 0.45s delay + 0.45s close = 0.90s total; site.js removes .seal at SEAL_BREAK_MS (950 ms). */
+  .card.breaking .seal { animation: seal-close 0.45s 0.45s ease-in forwards; }
+  .card.breaking .seal .left { animation: seal-left 0.6s cubic-bezier(0.3, 0, 0.8, 0.6) forwards; }
+  .card.breaking .seal .right { animation: seal-right 0.6s cubic-bezier(0.3, 0, 0.8, 0.6) forwards; }
+  .card.breaking .seal circle,
+  .card.breaking .seal .mark { animation: seal-fade 0.15s linear forwards; }
+  /* 0.5s arrival; site.js clears .arriving at PICTURE_ARRIVE_MS (550 ms). */
+  .arriving img { animation: picture-arrive 0.5s ease-out both; }
+  /* 0.3s fallback reveal; site.js clears .flight-reveal at FLIGHT_REVEAL_MS (350 ms). */
+  .flight-reveal img { animation: picture-arrive 0.3s ease-out both; }
+  .card .text { transition: opacity 0.4s; }
+  .card.leaving .text { opacity: 0.18; }
+}
+@keyframes seal-close { to { width: 0; margin-right: -0.8rem; } }
+@keyframes seal-left {
+  0% { transform: none; opacity: 1; }
+  25% { opacity: 1; }
+  100% { transform: translate(-30px, 46px) rotate(-38deg); opacity: 0; }
+}
+@keyframes seal-right {
+  0% { transform: none; opacity: 1; }
+  25% { opacity: 1; }
+  100% { transform: translate(34px, 54px) rotate(42deg); opacity: 0; }
+}
+@keyframes seal-fade { to { opacity: 0; } }
+@keyframes picture-arrive { from { opacity: 0; } to { opacity: 1; } }
+
+
 /* On real paper: black on white, without the wall and what only a screen can use. */
 @media print {
   :root, .sheet, .card, .slips article {
@@ -557,5 +677,5 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
   .card img, .sitter .portrait img { max-width: 20rem; }
   /* Printed at once, the face is the whole one. */
   .zoom[class*="near-"] { animation: none; }
-  nav, .seal, button, .consent, .go, .heard, .near { display: none; }
+  nav, .seal, button, .consent, .go, .heard, .near, .glass, .canvas .glass-handle { display: none; }
 }

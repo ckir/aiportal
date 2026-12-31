@@ -50,13 +50,6 @@ WHY_NOT = why_not()
 pytestmark = pytest.mark.skipif(WHY_NOT is not None, reason=str(WHY_NOT))
 
 
-def waits_for(task: int):
-    """The mark of a test whose subject is not built yet; that task takes it off.
-
-    Only a failed assertion is expected: a fault of the browser or of these tools is an error in any case."""
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"Task {task}")
-
-
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
     with browser_site(tmp_path_factory.mktemp("browser-site")) as running:
@@ -260,7 +253,6 @@ def machine_was_busy(seen: dict) -> str | None:
     return "the flight ended early, after four late frames of six" if late and flights(seen)[0] < 1200 else None
 
 
-@waits_for(6)
 def test_the_words_of_the_last_answer_paint_its_author_on_a_phone(site, play):
     for again in (True, False):
         with site.open_duel() as duel:
@@ -294,7 +286,6 @@ def test_the_words_of_the_last_answer_paint_its_author_on_a_phone(site, play):
     assert seen["wide"] <= 360
 
 
-@waits_for(6)
 def test_a_vote_whose_strokes_are_slow_shows_all_else_at_once(site, play):
     with site.open_duel() as duel:
         seen = play("vote-slow-strokes", path=f"/matchup/{duel}")
@@ -306,7 +297,6 @@ def test_a_vote_whose_strokes_are_slow_shows_all_else_at_once(site, play):
         assert seen["focus"]
 
 
-@waits_for(6)
 def test_a_vote_from_a_page_out_of_date_is_refused_in_the_page(site, play):
     with site.open_duel() as duel:
         path = f"/matchup/{duel}"
@@ -318,7 +308,6 @@ def test_a_vote_from_a_page_out_of_date_is_refused_in_the_page(site, play):
     assert seen["reloaded"] == {"path": path, "status": 200}
 
 
-@waits_for(6)
 def test_a_vote_after_the_close_is_refused_in_the_page(site, play):
     with site.open_duel() as duel:
         path = f"/matchup/{duel}"
@@ -332,7 +321,6 @@ def test_a_vote_after_the_close_is_refused_in_the_page(site, play):
     assert seen["reloaded"] == {"path": path, "status": 200}
 
 
-@waits_for(6)
 @pytest.mark.parametrize("fault", ["blocked", "gateway"])
 def test_a_vote_that_gets_no_page_of_the_site_is_sent_again_by_the_browser(site, play, fault):
     with site.open_duel() as duel:
@@ -344,7 +332,6 @@ def test_a_vote_that_gets_no_page_of_the_site_is_sent_again_by_the_browser(site,
         assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
 
 
-@waits_for(6)
 def test_no_overlay_comes_back_with_the_page(site, play):
     with site.open_duel() as duel:
         path = f"/matchup/{duel}"
@@ -355,7 +342,6 @@ def test_no_overlay_comes_back_with_the_page(site, play):
         assert_revealed(seen)
 
 
-@waits_for(6)
 @pytest.mark.parametrize("without", ["strokes", "picture", "canvas", "drawing"])
 def test_a_stored_vote_shows_names_and_pictures_whatever_else_fails(site, play, without):
     with site.open_duel() as duel:
@@ -373,7 +359,6 @@ def test_a_stored_vote_shows_names_and_pictures_whatever_else_fails(site, play, 
         assert seen["faults"] > 0, "nothing has failed in this test"
 
 
-@waits_for(6)
 def test_a_vote_after_one_in_a_second_tab_shows_that_one(site, play):
     with site.open_duel() as duel:
         seen = play("vote-second-tab", path=f"/matchup/{duel}")
@@ -385,7 +370,6 @@ def test_a_vote_after_one_in_a_second_tab_shows_that_one(site, play):
         assert seen["focus"]
 
 
-@waits_for(6)
 def test_a_translation_that_comes_before_the_vote_shows_its_own_cards(site, play):
     with site.open_duel(translated=False) as duel:
         path = f"/el/matchup/{duel}"
@@ -400,7 +384,6 @@ def test_a_translation_that_comes_before_the_vote_shows_its_own_cards(site, play
         assert seen["focus"]
 
 
-@waits_for(6)
 def test_a_skip_breaks_the_seals_and_nothing_flies(site, play):
     with site.open_duel() as duel:
         seen = play("skip", path=f"/matchup/{duel}")
@@ -418,7 +401,6 @@ def test_a_closed_duel_shows_its_authors_without_seal_or_flight(site, play):
     assert seen["overlays"] == 0
 
 
-@waits_for(6)
 def test_a_vote_without_motion_shows_the_chosen_picture_at_once(site, play):
     with site.open_duel() as duel:
         seen = play("vote-calm", path=f"/matchup/{duel}")
@@ -431,13 +413,69 @@ def test_a_vote_without_motion_shows_the_chosen_picture_at_once(site, play):
         assert seen["focus"]
 
 
-@waits_for(6)
 def test_a_flight_whose_frames_come_late_gives_way_to_the_picture(site, play):
     with site.open_duel() as duel:
         seen = play("vote-late-frames", path=f"/matchup/{duel}")
         assert len(flights(seen)) == 1
         assert flights(seen)[0] <= 1200
         assert_revealed(seen)
+
+
+def test_the_flight_moves_with_the_picture_on_scroll_and_hides_canvases_from_assistive_tech(site, play):
+    with site.open_duel() as duel:
+        seen = play("flight-scroll-and-aria", path=f"/matchup/{duel}")
+        assert seen["position"] == "absolute"
+        assert seen["flightAriaHidden"] == "true"
+        assert seen["paintAriaHidden"] == "true"
+        assert seen["scrolled"] > 50
+        assert abs(seen["gapAfter"] - seen["gapBefore"]) <= 1.5
+        assert seen["scrollWidth"] <= seen["clientWidth"]
+        assert seen["docHeightDuring"] <= seen["docHeightAfter"] + 1
+        assert_revealed(seen)
+
+
+def test_a_vote_with_no_answer_for_ten_seconds_is_handed_to_the_browser(site, play):
+    with site.open_duel() as duel:
+        seen = play("vote-timeout", path=f"/matchup/{duel}")
+        pending = seen["pending"]
+        assert pending["ariaBusy"] == "true"
+        assert pending["pressedDisabled"] and pending["otherDisabled"]
+        assert pending["pressedOpacity"] > 0.99
+        assert pending["otherOpacity"] < 0.8
+        assert pending["pressedBg"] != pending["otherBg"]
+        assert [post["type"] for post in seen["posts"]] == ["Fetch", "Document"]
+        assert 9_000 <= seen["handoverMs"] <= 13_000
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
+
+
+@pytest.mark.parametrize("mode", ["pageshow", "stopped"])
+def test_a_vote_form_lives_again_after_a_failed_or_stopped_handover(site, play, mode):
+    with site.open_duel() as duel:
+        seen = play("vote-form-recovers", path=f"/matchup/{duel}", mode=mode)
+        locked = seen["locked"]
+        assert locked["ariaBusy"] == "true"
+        assert locked["disabledCount"] == locked["buttonCount"] > 0
+        assert locked["sendingCount"] == 1
+        recovered = seen["recovered"]
+        assert recovered["ariaBusy"] is None
+        assert recovered["disabledCount"] == 0
+        assert recovered["sendingCount"] == 0
+        if mode == "stopped":
+            assert 9_000 <= seen["recoveredMs"] <= 13_000
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
+
+
+def test_a_vote_form_lives_again_after_both_posts_fail_and_back(site, play):
+    with site.open_duel() as duel:
+        seen = play("vote-form-recovers", path=f"/matchup/{duel}", mode="back")
+        after_back = seen["afterBack"]
+        assert after_back["ariaBusy"] is None
+        assert after_back["disabledCount"] == 0
+        assert after_back["sendingCount"] == 0
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
 
 
 # The reading glass
@@ -477,7 +515,6 @@ def assert_beside_the_face(glass: dict) -> None:
     assert min(math.dist(place, (glass["x"] * unit, glass["y"] * unit)) for place in places) < 12
 
 
-@waits_for(5)
 @pytest.mark.parametrize("language", ["en", "el"])
 def test_the_glass_reads_the_stroke_under_the_mouse_and_a_click_opens_it(play, language):
     greek = language == "el"
@@ -490,7 +527,6 @@ def test_the_glass_reads_the_stroke_under_the_mouse_and_a_click_opens_it(play, l
         assert visit["messages"] == []
 
 
-@waits_for(5)
 @pytest.mark.parametrize("language", ["en", "el"])
 def test_the_glass_is_led_by_arrow_keys_and_enter_opens_the_sentence(play, language):
     greek = language == "el"
@@ -499,7 +535,6 @@ def test_the_glass_is_led_by_arrow_keys_and_enter_opens_the_sentence(play, langu
         assert_hears(visit, greek=greek)
 
 
-@waits_for(5)
 def test_the_glass_on_a_phone_begins_wholly_on_the_painting(play):
     glass = play("glass-phone", path=f"/models/{PAINTED[0].id}")["start"]
     assert_beside_the_face(glass)
@@ -512,7 +547,6 @@ def place_of(glass: dict) -> tuple[float, float]:
     return pytest.approx((glass["x"], glass["y"]), abs=2)
 
 
-@waits_for(5)
 def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere_else(play):
     path = f"/models/{PAINTED[0].id}"
     seen = play("glass-touch", path=path)
@@ -533,14 +567,74 @@ def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere
     assert after["drawing"] == before["drawing"]
 
 
+def test_the_glass_handle_stays_inside_the_painting_at_every_edge(play):
+    seen = play("glass-handle-edges", path=f"/models/{PAINTED[0].id}")
+    assert len(seen["places"]) == 6
+    for place in seen["places"]:
+        handle, side = place["handle"], place["side"]
+        assert min(handle["width"], handle["height"]) >= 44
+        assert handle["left"] >= -0.5
+        assert handle["top"] >= -0.5
+        assert handle["right"] <= side + 0.5
+        assert handle["bottom"] <= side + 0.5
+    top, left, right, bottom, bottom_left, bottom_right = seen["places"]
+    assert top["glassY"] < 10
+    assert left["glassX"] < 10
+    assert right["glassX"] > right["side"] - 10
+    assert bottom["glassY"] > bottom["side"] - 10
+    assert bottom_left["glassX"] < 10 and bottom_left["glassY"] > bottom_left["side"] - 10
+    assert bottom_right["glassX"] > bottom_right["side"] - 10 and bottom_right["glassY"] > bottom_right["side"] - 10
+    pulled = seen["pulled"]
+    assert pulled["after"]["scrolled"] == pulled["before"]["scrolled"]
+    assert pulled["before"]["y"] - pulled["after"]["y"] > 40
+
+
+def test_enter_right_after_arrow_keys_opens_the_stroke_under_the_middle(play):
+    seen = play("glass-keys-burst", path=f"/models/{PAINTED[0].id}")
+    assert seen["wanted"]["sentence"] != seen["start"]
+    assert seen["heardAtEnter"] == seen["wanted"]["sentence"]
+    assert seen["opened"] == {"text": seen["wanted"]["sentence"], "target": True, "onScreen": True}
+
+
+def rgb_contrast(first: tuple[int, int, int], second: tuple[int, int, int]) -> float:
+    def luminance(rgb):
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (part / 255 for part in rgb)]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_keyboard_focus_on_the_glass_is_seen_inside_the_circle_on_light_and_dark(play):
+    seen = play("glass-focus", path=f"/models/{PAINTED[0].id}")
+    assert not seen["unfocused"]["focusVisible"]
+    assert seen["afterMouse"]["hasFocus"]
+    assert not seen["afterMouse"]["focusVisible"]
+    assert seen["afterMouse"]["drawing"]["sum"] == seen["unfocused"]["drawing"]["sum"]
+    focused = seen["focused"]
+    assert focused["hasFocus"]
+    assert focused["focusVisible"]
+    assert focused["outlineStyle"] != "none"
+    assert focused["outlineWidth"] >= 3
+    assert focused["outlineOffset"] <= -focused["outlineWidth"]
+    outline_rgb = tuple(int(part) for part in re.findall(r"\d+", focused["outlineColor"])[:3])
+    inner_rgb = tuple(focused["innerRing"])
+    assert rgb_contrast(outline_rgb, (255, 255, 255)) >= 3.0
+    assert rgb_contrast(inner_rgb, (0, 0, 0)) >= 3.0
+    assert rgb_contrast(outline_rgb, inner_rgb) >= 3.0
+    assert focused["drawing"]["sum"] != seen["unfocused"]["drawing"]["sum"]
+
+
 # The script's pure functions
 
 
 @pytest.mark.parametrize("name", [
-    pytest.param("prepare", marks=waits_for(5)),
-    pytest.param("strokeAt", marks=waits_for(5)),
-    pytest.param("sameCards", marks=waits_for(6)),
-    pytest.param("Pace", marks=waits_for(6)),
+    "prepare",
+    "strokeAt",
+    "findRun",
+    "sameCards",
+    "Pace",
+    "packWordSheet",
 ])
 def test_the_scripts_own_functions(name):
     ran = subprocess.run(

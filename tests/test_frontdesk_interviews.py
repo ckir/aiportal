@@ -150,8 +150,9 @@ def test_the_new_pages_set_no_cookie_are_not_cached_and_carry_the_banner(app, db
         response = browser().get(path)
         assert response.status_code == 200
         assert "Set-Cookie" not in response.headers and response.headers["Cache-Control"] == "no-store"
-        assert BANNER in text_of(response)
-        assert "<form" not in text_of(response) and "<script" not in text_of(response)
+        body = text_of(response)
+        assert BANNER in body
+        assert "<form" not in body and not re.search(r"<script\b(?![^>]*\bsrc=)", body)
 
 @pytest.mark.parametrize("path", ["/interviews", "/interviews/1", "/questions/q01"])
 def test_a_missing_database_says_the_records_cannot_be_read(app, db, path):

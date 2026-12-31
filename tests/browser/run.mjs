@@ -4,6 +4,7 @@
 // Nothing is judged here but that a page lacks what a scenario needs: {"missing": …}. {"error": …} is a
 // fault of these tools. With AIPORTAL_BROWSER_SHOTS=folder every scenario leaves pictures of its pages there.
 
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -167,6 +168,7 @@ const shots = new Map(); // how many of each name
 /** Every scenario ends with one of each page it leaves; these calls are for moments on the way. */
 async function shoot(page, name) {
   if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
   const number = (shots.get(name) ?? 0) + 1;
   shots.set(name, number);
   await page.screenshot(join(SHOTS, `${name}-${number}.png`));
@@ -778,6 +780,294 @@ async function stillness(page) {
   if (!stands) throw new Missing("the page scrolls on for 5000 ms");
 }
 
+/** Places the glass at the painting's edges on a phone and pulls the handle back up from the bottom edge. */
+async function glassHandleEdges(browser, { path }) {
+  const page = await openGlass(browser, path, PHONE);
+  const measureEdge = async (target) => {
+    const point = await pointOn(page, target);
+    await page.tap(point);
+    await page.evaluate(() => eyes.frames(3));
+    return page.evaluate((selector) => {
+      const painting = document.querySelector(selector).getBoundingClientRect();
+      const glass = document.querySelector(".glass").getBoundingClientRect();
+      const handle = document.querySelector(".glass-handle").getBoundingClientRect();
+      return {
+        glassX: glass.left + glass.width / 2 - painting.left,
+        glassY: glass.top + glass.height / 2 - painting.top,
+        side: painting.width,
+        handle: {
+          left: handle.left - painting.left,
+          top: handle.top - painting.top,
+          right: handle.right - painting.left,
+          bottom: handle.bottom - painting.top,
+          width: handle.width,
+          height: handle.height,
+        },
+      };
+    }, BOX);
+  };
+
+  const places = [];
+  for (const target of [
+    { x: PAINTING / 2, y: 12 },
+    { x: 12, y: PAINTING / 2 },
+    { x: PAINTING - 12, y: PAINTING / 2 },
+    { x: PAINTING / 2, y: PAINTING - 12 },
+    { x: 12, y: PAINTING - 12 },
+    { x: PAINTING - 12, y: PAINTING - 12 },
+  ]) {
+    places.push(await measureEdge(target));
+  }
+
+  const handle = await page.box(".glass-handle");
+  const before = await glassNow(page);
+  await page.drag(handle, { x: handle.x, y: handle.y - 60 });
+  await stillness(page);
+  const after = await glassNow(page);
+  return { places, pulled: { before, after } };
+}
+
+/** Dispatches arrow keys and Enter in one task (no frame between them) and reports what opened and what stands beside. */
+async function glassKeysBurst(browser, { path }) {
+  const page = await openGlass(browser, path, DESK);
+  const strokes = await strokesOf(page);
+  for (let step = 0; !(await page.evaluate(() => document.activeElement.matches(".glass"))); step++) {
+    if (step === 60) throw new Missing("Tab never comes to the glass");
+    await page.key("Tab");
+  }
+  const start = await glassNow(page);
+  const place = { x: (start.x * PAINTING) / start.side, y: (start.y * PAINTING) / start.side };
+  const presses = (stroke) => [Math.round((stroke.x - place.x) / PRESS), Math.round((stroke.y - place.y) / PRESS)];
+  const far = (stroke) => presses(stroke).reduce((sum, count) => sum + Math.abs(count), 0);
+  const wanted = strokes
+    .filter((stroke) => stroke.here && stroke.sentence !== start.sentence)
+    .filter((stroke) => presses(stroke).every((count) => count !== 0))
+    .sort((one, other) => far(one) - far(other))[0];
+  const [across, down] = presses(wanted);
+
+  const heardAtEnter = await page.evaluate(
+    (dx, dy) => {
+      const glass = document.querySelector(".glass");
+      const send = (key) => glass.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      for (let step = 0; step < Math.abs(dx); step++) send(dx > 0 ? "ArrowRight" : "ArrowLeft");
+      for (let step = 0; step < Math.abs(dy); step++) send(dy > 0 ? "ArrowDown" : "ArrowUp");
+      send("Enter");
+      return eyes.words(document.querySelector(".heard blockquote"));
+    },
+    across,
+    down,
+  );
+  return { start: start.sentence, wanted, heardAtEnter, opened: await opened(page, wanted.address) };
+}
+
+/** Measures the glass's focus ring unfocused, after a mouse click, and with keyboard focus. */
+async function glassFocus(browser, { path }) {
+  const page = await openGlass(browser, path, DESK);
+  const strokes = await strokesOf(page);
+  const samePage = strokes.find((stroke) => stroke.here && legible(stroke));
+  await page.move(await pointOn(page, samePage));
+  await page.evaluate(() => eyes.frames(3));
+
+  const inspect = () =>
+    page.evaluate(() => {
+      const canvas = document.querySelector(".glass");
+      const style = getComputedStyle(canvas);
+      // Sample the canvas 5.5 CSS px inside its edge along 8 compass points to inspect any inner focus ring.
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const center = canvas.width / 2;
+      const sampleRadius = Math.max(1, center - 5.5 * scale);
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      const count = 8;
+      for (let index = 0; index < count; index++) {
+        const angle = (index * Math.PI * 2) / count;
+        const px = Math.round(center + Math.cos(angle) * sampleRadius);
+        const py = Math.round(center + Math.sin(angle) * sampleRadius);
+        const pixel = context.getImageData(px, py, 1, 1).data;
+        red += pixel[0];
+        green += pixel[1];
+        blue += pixel[2];
+      }
+      return {
+        hasFocus: document.activeElement === canvas,
+        focusVisible: canvas.matches(":focus-visible"),
+        outlineStyle: style.outlineStyle,
+        outlineWidth: parseFloat(style.outlineWidth) || 0,
+        outlineOffset: parseFloat(style.outlineOffset) || 0,
+        outlineColor: style.outlineColor,
+        innerRing: [Math.round(red / count), Math.round(green / count), Math.round(blue / count)],
+        drawing: eyes.drawing(canvas),
+      };
+    });
+
+  const glassBox = await page.box(".glass");
+  await page.move({ x: glassBox.x, y: glassBox.y });
+  await page.evaluate(() => eyes.frames(3));
+  const unfocused = await inspect();
+  // Stop the synthetic click from opening a sentence so the glass keeps mouse focus while inspected.
+  await page.evaluate(() => {
+    window.addEventListener("click", (event) => event.stopPropagation(), { capture: true, once: true });
+  });
+  await page.click({ x: glassBox.x, y: glassBox.y });
+  await page.evaluate(() => eyes.frames(3));
+  const afterMouse = await inspect();
+
+  await page.click("h1");
+  for (let step = 0; !(await page.evaluate(() => document.activeElement.matches(".glass"))); step++) {
+    if (step === 60) throw new Missing("Tab never comes to the glass");
+    await page.key("Tab");
+  }
+  await page.evaluate(() => eyes.frames(3));
+  const focused = await inspect();
+  return { unfocused, afterMouse, focused };
+}
+
+/** Verifies `.flight` scrolls with the picture, never extends page size, and both flight canvases are aria-hidden. */
+async function flightScrollAndAria(browser, { path }) {
+  const page = await open(browser, path, PHONE);
+  await needScript(page);
+  const chosen = await page.evaluate(() => document.querySelectorAll("main article").length);
+  await page.box(button(chosen), true);
+  await page.click(button(chosen));
+  await page.until(() => Boolean(document.querySelector(".flight")), "flying words", 5000);
+  const during = await page.evaluate((number) => {
+    const flight = document.querySelector(".flight");
+    const paint = document.querySelector(".flight-paint");
+    const picture = document.querySelector(`#card-${number} .canvas`);
+    const fRect = flight.getBoundingClientRect();
+    const pRect = picture.getBoundingClientRect();
+    const scrollBefore = window.scrollY;
+    const targetScroll = scrollBefore > 120 ? scrollBefore - 120 : scrollBefore + 120;
+    window.scrollTo({ top: targetScroll, behavior: "instant" });
+    const fAfter = flight.getBoundingClientRect();
+    const pAfter = picture.getBoundingClientRect();
+    return {
+      position: getComputedStyle(flight).position,
+      flightAriaHidden: flight.getAttribute("aria-hidden"),
+      paintAriaHidden: paint?.getAttribute("aria-hidden") ?? null,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+      docHeightDuring: document.documentElement.scrollHeight,
+      scrolled: Math.abs(window.scrollY - scrollBefore),
+      gapBefore: fRect.top - pRect.top,
+      gapAfter: fAfter.top - pAfter.top,
+    };
+  }, chosen);
+  const done = await outcome(page);
+  const docHeightAfter = await page.evaluate(() => document.documentElement.scrollHeight);
+  return { ...done, ...during, docHeightAfter };
+}
+
+/** Delays the first vote POST past 10 s: checks aria-busy, pressed look, handover timing, and browser fallback. */
+async function voteTimeout(browser, { path }) {
+  const page = await open(browser, path, DESK);
+  await page.delay("*/react", 16_000, { once: true, method: "POST" });
+  await press(page, 2);
+  await page.until(() => Boolean(document.querySelector("#card-2 button")?.disabled), "disabled buttons", 2000);
+  const pending = await page.evaluate(() => {
+    const form = document.querySelector("form[data-vote]");
+    const pressed = document.querySelector("#card-2 button");
+    const other = document.querySelector("#card-1 button");
+    const pStyle = getComputedStyle(pressed);
+    const oStyle = getComputedStyle(other);
+    return {
+      ariaBusy: form?.getAttribute("aria-busy") ?? null,
+      pressedDisabled: pressed.disabled,
+      otherDisabled: other.disabled,
+      pressedOpacity: Number(pStyle.opacity),
+      otherOpacity: Number(oStyle.opacity),
+      pressedBg: pStyle.backgroundColor,
+      otherBg: oStyle.backgroundColor,
+    };
+  });
+  await page.until(() => document.querySelector(".reaction"), "the page after the vote", 18_000);
+  const seen = await outcome(page, 10_000);
+  const [firstPost, secondPost] = seen.posts;
+  const handoverMs = firstPost && secondPost ? secondPost.at - firstPost.at : null;
+  return { ...seen, pending, handoverMs };
+}
+
+/** Verifies the vote form lives again after a failed hand-over: via Back/bfcache (`pageshow`) or 10 s stopped POST. */
+async function voteFormRecovers(browser, { path, mode }) {
+  const readForm = (page) =>
+    page.evaluate(() => {
+      const form = document.querySelector("form[data-vote]");
+      const buttons = [...(form?.querySelectorAll("button") ?? [])];
+      return {
+        hasForm: Boolean(form),
+        ariaBusy: form?.getAttribute("aria-busy") ?? null,
+        disabledCount: buttons.filter((button) => button.disabled).length,
+        buttonCount: buttons.length,
+        sendingCount: buttons.filter((button) => button.classList.contains("sending")).length,
+      };
+    });
+
+  const page = await open(browser, path, DESK);
+  await needScript(page);
+
+  if (mode === "back") {
+    await page.evaluate(() => {
+      window.pageShows = [];
+      window.addEventListener("pageshow", (event) => window.pageShows.push(Boolean(event.persisted)));
+    });
+    // Both POSTs fail: first the script's Fetch, then the browser's fallback Document POST.
+    await page.block("*/react", { once: true, method: "POST" });
+    await page.block("*/react", { once: true, method: "POST" });
+    await press(page, 2);
+    await page.until(() => !document.querySelector("form[data-vote]"), "the browser error page", 5000);
+    await page.back();
+    await page.until(() => Boolean(document.querySelector("form[data-vote]")), "the duel form after Back", 5000);
+    const pageShows = await page.evaluate(() => window.pageShows ?? []);
+    const afterBack = await readForm(page);
+    await press(page, 2);
+    const done = await outcome(page);
+    return { ...done, pageShows, afterBack };
+  }
+
+  // First POST (Fetch) fails; second POST (browser handover) is aborted so the page stays where it is.
+  await page.block("*/react", { once: true, method: "POST", reason: "Aborted" });
+  await page.block("*/react", { once: true, method: "POST", reason: "ConnectionFailed" });
+  await press(page, 2);
+  await page.until(
+    () => Boolean(document.querySelector("#card-2 button")?.disabled),
+    "locked form after handover",
+    3000,
+  );
+  // Wait for the browser's handed-over POST to be recorded so we time from hand-over.
+  const handoverDeadline = performance.now() + 3000;
+  let handoverAt = null;
+  while (performance.now() < handoverDeadline) {
+    const docPost = page.requests().find((req) => req.method === "POST" && req.type === "Document");
+    if (docPost) {
+      handoverAt = docPost.at;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const locked = await readForm(page);
+
+  if (mode === "pageshow") {
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    const recovered = await readForm(page);
+    await press(page, 2);
+    const done = await outcome(page);
+    return { ...done, locked, recovered };
+  }
+
+  await page.until(
+    () => [...document.querySelectorAll("form[data-vote] button")].every((button) => !button.disabled),
+    "the vote form to unlock after handover",
+    14_000,
+  );
+  const recoveredMs = handoverAt === null ? null : performance.now() - handoverAt;
+  const recovered = await readForm(page);
+  await press(page, 2);
+  const done = await outcome(page);
+  return { ...done, locked, recovered, recoveredMs };
+}
+
 const SCENARIOS = {
   "sweep": sweep,
   "front-weight": frontWeight,
@@ -800,6 +1090,12 @@ const SCENARIOS = {
   "glass-keys": glassKeys,
   "glass-phone": glassPhone,
   "glass-touch": glassTouch,
+  "glass-handle-edges": glassHandleEdges,
+  "glass-keys-burst": glassKeysBurst,
+  "glass-focus": glassFocus,
+  "flight-scroll-and-aria": flightScrollAndAria,
+  "vote-timeout": voteTimeout,
+  "vote-form-recovers": voteFormRecovers,
 };
 
 async function play(browser, command) {
