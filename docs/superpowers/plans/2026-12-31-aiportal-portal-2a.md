@@ -208,7 +208,7 @@ def face_of_day(faces: Mapping[str, FaceView], day: date) -> FaceView | None   #
 ```
 {"strokes": [[band, size, gap, dark, sentence, text, [x, y, …]], …],
  "sentences": [[text, original or null, piece, "a1-4"], …],
- "pieces": [[label, href], …]}
+ "pieces": [[label, href, language], …]}
 ```
 
   A sentence's last field is the id of its element on the page of `href`: in a face the portrait's words `w-<place>` and a closed duel's answer `d<duel>-<place>`, both on the model's own page, and an interview's `a<answer position>-<place>` on the interview's page; in an answer painting `a<position>-<place>` on the duel's page, in this reader's order. No entry id is sent. Labels come from the catalogue: "Its description of itself", "Duel: <prompt>", "Interview: <title>".
