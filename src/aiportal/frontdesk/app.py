@@ -51,6 +51,7 @@ from aiportal.frontdesk.pages import (
     snapshot,
     stroke_data,
     time_left,
+    too_few,
     visible,
     without_controls,
 )
@@ -511,7 +512,8 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             views = list_matchups(database())
             latest = next(iter(list_interviews(database(), 1)), None)
             front = front_page(database(), views, latest, now=now, day=date.fromisoformat(day(now)), roster=roster,
-                               shuffle=shuffle, words=_t, address=url_for, language=language_of(request.path))
+                               min_votes=config.min_votes_per_matchup, shuffle=shuffle, words=_t,
+                               address=url_for, language=language_of(request.path))
         return _page("home.html", front=front)
 
     @page("/arena")
@@ -716,8 +718,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             counted=token is not None and shown_as_counted(now),
             time_left=time_left(view, now, _t) if open_to_reader else None,
             unavailable=_t(_UNAVAILABLE) if open_to_reader and token is None else None,
-            too_few=visible(view, now)[1]
-            and sum(entry.votes for entry in view.entries) < config.min_votes_per_matchup,
+            too_few=too_few(view, now, config.min_votes_per_matchup),
         )
 
     @page("/matchup/<int:matchup_id>/react", method="POST")

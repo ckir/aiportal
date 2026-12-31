@@ -8,8 +8,8 @@ import sqlite3
 import threading
 import zlib
 from collections import OrderedDict
-from dataclasses import replace
 from contextlib import closing
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo

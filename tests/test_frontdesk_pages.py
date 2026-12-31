@@ -37,9 +37,11 @@ from frontdesk_data import (
 )
 
 from aiportal.db import open_db, open_db_frontdesk, to_db, transaction
+from aiportal.erasure import erase
 from aiportal.frontdesk import pages
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.identity import Signer
+from aiportal.frontdesk.texts import text as words
 
 LATER = T0 + timedelta(hours=25)
 LATE = datetime(2026, 12, 24, 23, 12, tzinfo=UTC)  # already the 25th in the site's zone
@@ -233,6 +235,84 @@ def test_with_no_duel_open_the_newest_closed_one_is_shown_with_its_result(app, d
         assert f"{votes} of 5 counted votes" in block and f'href="/matchup/{m}"' in block
     assert "stay hidden" not in text and "Read the answers and vote" not in text and "Voting closes" not in text
     assert "An old question?" in recent and "Which one?" not in recent
+
+
+def heading(text):
+    [found] = re.findall(r"<h1[^>]*>(.*?)</h1>", text)
+    return found
+
+
+@pytest.mark.parametrize(("votes", "share"), [(0, "0 of 0 counted votes"), (1, "1 of 1 counted votes"),
+                                              (4, "4 of 4 counted votes"), (5, "5 of 5 counted votes")])
+def test_a_closed_duel_says_on_the_front_page_too_that_its_votes_are_too_few(app, db, votes, share):
+    m = add_matchup(db, published_at=TWO_DAYS_AGO)
+    add_votes(db, m, {"alpha-1": votes})
+    for prefix, language in (("", "en"), ("/el", "el")):
+        front, own = page(f"{prefix}/"), page(f"{prefix}/matchup/{m}")
+        said = words("too_few", language)
+        assert front.count(said) == own.count(said) == (votes < CONFIG.min_votes_per_matchup)
+        assert len(openings(front)) == 3
+    assert share in openings(page("/"))[0][1]
+
+
+def test_an_open_duel_does_not_say_that_its_votes_are_too_few(app, db):
+    add_matchup(db)
+    assert words("too_few", "en") not in page("/") and words("too_few", "el") not in page("/el/")
+
+
+def test_a_duel_erased_before_its_closing_time_is_shown_as_closed(app, db, clock):
+    m = add_matchup(db, prompt="Which one?")
+    clock.now = T0 + timedelta(hours=24, microseconds=-1)
+    assert heading(page("/")) == "Open for voting"
+    erase(db, T0 + timedelta(hours=24))
+    assert db.execute("SELECT range_salt FROM matchup WHERE id = ?", (m,)).fetchone()[0] is None
+    text = page("/")
+    assert heading(text) == "Latest result" and "Voting closes in" not in text and "stay hidden" not in text
+    assert [name for name, _ in openings(text)] == list(NAMES) and text.count("Which one?") == 1
+
+
+@pytest.mark.parametrize("hours", [1, 25])
+def test_of_two_duels_published_at_one_instant_the_later_one_is_shown(app, db, clock, hours):
+    add_matchup(db, prompt="The lower?")
+    m = add_matchup(db, prompt="The higher?")
+    clock.now = T0 + timedelta(hours=hours)
+    text = page("/")
+    shown, listed = text.split("Also open for voting" if hours == 1 else "Recent results")
+    assert text.count("The lower?") == text.count("The higher?") == 1
+    assert "The higher?" in shown and "The lower?" in listed
+    assert all(f'href="/matchup/{m}"' in block for _, block in openings(text))
+
+
+def test_a_duel_of_two_answers(app, db, clock):
+    m = add_matchup(db, editors=("alpha-1", "beta-2"), texts=["One.", "Two."])
+    add_votes(db, m, {"beta-2": 5})
+    found = openings(page("/"))
+    assert [(name, opened_with(block)) for name, block in found] == [("Editor 1", "Two."), ("Editor 2", "One.")]
+    clock.now = LATER
+    found = openings(page("/"))
+    assert [(name, opened_with(block)) for name, block in found] == [("Alpha One", "One."), ("Beta Two", "Two.")]
+    assert "0 of 5 counted votes" in found[0][1] and "5 of 5 counted votes" in found[1][1]
+
+
+def test_the_heading_says_what_the_front_page_shows(app, db, clock):
+    add_faces(db)
+    add_interview(db)
+    for prefix, language in (("/", "en"), ("/el/", "el")):  # no duel at all
+        text = page(prefix)
+        assert heading(text) == "aiportal" and words("none_open", language) in text
+        assert words("open_for_voting", language) not in text and words("latest_result", language) not in text
+    add_matchup(db)
+    for prefix, language in (("/", "en"), ("/el/", "el")):
+        text = page(prefix)
+        assert heading(text) == words("open_for_voting", language)
+        assert words("none_open", language) not in text and words("latest_result", language) not in text
+        assert f'<p class="label">{words("prompt_label", language)}</p>' in text
+    clock.now = LATER
+    for prefix, language in (("/", "en"), ("/el/", "el")):
+        text = page(prefix)
+        assert heading(text) == words("latest_result", language) and text.count(words("latest_result", language)) == 1
+        assert re.search(rf'</h1>\s*<p class="notice">{re.escape(words("none_open", language))}</p>', text)
+        assert words("open_for_voting", language) not in text
 
 
 def test_the_closed_duel_shown_is_the_one_that_closed_last(app, db, clock):

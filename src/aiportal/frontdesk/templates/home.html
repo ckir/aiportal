@@ -16,13 +16,15 @@
   {% if not front.published %}
     <p class="notice">{{ t("nothing_published") }}</p>
   {% else %}
-    <h1>{{ t("open_for_voting") }}</h1>
+    {# Without any duel the site's own name, which is in no catalogue. #}
+    <h1>{% if not front.duel %}aiportal{% elif front.duel.open %}{{ t("open_for_voting") }}{% else %}{{ t("latest_result") }}{% endif %}</h1>
     {% if not front.duel or not front.duel.open %}<p class="notice">{{ t("none_open") }}</p>{% endif %}
     {% if front.duel %}
       {% set duel = front.duel %}
-      <p class="label">{% if duel.open %}{{ t("prompt_label") }}{% else %}{{ t("latest_result") }}{% endif %}</p>
+      {% if duel.open %}<p class="label">{{ t("prompt_label") }}</p>{% endif %}
       <h2>{{ title(duel.line) }}</h2>
       <p class="meta">{{ dated(duel.line) }}</p>
+      {% if duel.too_few %}<p class="notice">{{ t("too_few") }}</p>{% endif %}
       {# Every link of the block leads to the duel, none to an answer. #}
       <div class="columns">
         {% for opening in duel.openings %}

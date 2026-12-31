@@ -72,6 +72,11 @@ def visible(view: MatchupView, now: datetime) -> tuple[bool, bool]:
     return closed or view.reaction is not None, closed
 
 
+def too_few(view: MatchupView, now: datetime, min_votes: int) -> bool:
+    """Whether a closed duel has too few counted votes to count."""
+    return visible(view, now)[1] and sum(entry.votes for entry in view.entries) < min_votes
+
+
 def in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], None]) -> list[EntryView]:
     entries = {entry.id: entry for entry in view.entries}
     if view.reaction is not None:
@@ -227,6 +232,7 @@ class FrontDuel:
     open: bool
     openings: tuple[Opening, ...]
     openings_language: str  # of all alike
+    too_few: bool
     credit: str | None  # one for all: a duel is translated whole
     original: str | None  # the address of the English duel, for translated openings
 
@@ -269,7 +275,7 @@ def arena_lines(views: Sequence[MatchupView], *, now: datetime, words: Callable[
     return [_duel_line(view, words(_CLOSED if visible(view, now)[1] else _OPEN), address, language) for view in views]
 
 
-def _front_duel(db: sqlite3.Connection, view: MatchupView, line: Line, *, now: datetime,
+def _front_duel(db: sqlite3.Connection, view: MatchupView, line: Line, *, now: datetime, min_votes: int,
                 shuffle: Callable[[list[int]], None], name_of: Callable[[str], str], words: Callable[..., str],
                 address: Callable[..., str], language: str) -> FrontDuel:
     """`view` without a reader's reaction: a voter sees what everyone sees."""
@@ -284,7 +290,7 @@ def _front_duel(db: sqlite3.Connection, view: MatchupView, line: Line, *, now: d
     )
     first = readings[entries[0].id]
     translated = first.credit is not None
-    return FrontDuel(line, not closed, openings, first.language,
+    return FrontDuel(line, not closed, openings, first.language, too_few(view, now, min_votes),
                      translated_by((first.credit,), language) if translated else None,
                      address("matchup", matchup_id=view.id, language="en") if translated else None)
 
@@ -306,8 +312,8 @@ def _large_face(face: FaceView, name: str, words: Callable[..., str], address: C
 
 
 def front_page(db: sqlite3.Connection, views: Sequence[MatchupView], latest: InterviewLine | None, *, now: datetime,
-               day: date, roster: Roster, shuffle: Callable[[list[int]], None], words: Callable[..., str],
-               address: Callable[..., str], language: str) -> FrontPage:
+               day: date, roster: Roster, min_votes: int, shuffle: Callable[[list[int]], None],
+               words: Callable[..., str], address: Callable[..., str], language: str) -> FrontPage:
     """Inside the snapshot in which `views`, newest first, and `latest` were read. `day`: the site's."""
     stored = names(db)
     faces = face_store.faces(db, language, now)
@@ -327,8 +333,8 @@ def front_page(db: sqlite3.Connection, views: Sequence[MatchupView], latest: Int
     duel = None
     if views:
         # The open one published last; with none open, the one that closed last.
-        duel = _front_duel(db, (opened or closed)[0], (open_lines or closed_lines)[0], now=now, shuffle=shuffle,
-                           name_of=name_of, words=words, address=address, language=language)
+        duel = _front_duel(db, (opened or closed)[0], (open_lines or closed_lines)[0], now=now, min_votes=min_votes,
+                           shuffle=shuffle, name_of=name_of, words=words, address=address, language=language)
     # By the day alone, never by who writes in the open duel.
     large = face_store.face_of_day(faces, day)
     others = sorted((name_of(face.editor_id).casefold(), face.editor_id) for face in faces.values() if face != large)
