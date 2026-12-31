@@ -529,13 +529,13 @@ def test_every_response_carries_the_security_headers(app, db):
         react(reader, m, token, "1"),
         react(reader, m, "nonsense", "1"),
         reader.get("/matchup/99"),
-        reader.get("/static/site.css"),
+        reader.get(f"{app.static_url_path}/site.css"),
     ]
     assert [response.status_code for response in responses] == [200, 303, 400, 404, 200]
     for response in responses:
         assert response.headers["Content-Security-Policy"] == (
-            "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';"
-            " frame-ancestors 'none'; base-uri 'none'"
+            "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; font-src 'self';"
+            " connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
         )
         assert response.headers["X-Content-Type-Options"] == "nosniff"
         assert response.headers["Referrer-Policy"] == "same-origin"
@@ -712,7 +712,7 @@ def test_a_vote_that_does_not_state_its_length_is_refused(app, db, headers, padd
 
 
 def test_another_http_error_is_named_on_the_site_s_own_page(app, db):
-    response = browser().get("/static/site.css", headers={"Range": "bytes=999999-"})
+    response = browser().get(f"{app.static_url_path}/site.css", headers={"Range": "bytes=999999-"})
     assert_error_page(response, 416, "Requested Range Not Satisfiable")
 
 
@@ -756,7 +756,7 @@ def test_a_file_error_away_from_the_database_is_not_blamed_on_it(app, db, monkey
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(app, "send_static_file", fail)
-    assert_error_page(browser().get("/static/site.css"), 500,
+    assert_error_page(browser().get(f"{app.static_url_path}/site.css"), 500,
                       "Something went wrong on our side. Please try again later.")
 
 

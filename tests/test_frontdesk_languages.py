@@ -617,7 +617,7 @@ def test_both_addresses_are_one_kind_in_the_page_totals(db, tmp_path, clock, ros
 
 
 def test_the_static_files_have_one_address(app):
-    assert browser().get("/el/static/site.css").status_code == 404
+    assert browser().get(f"/el{app.static_url_path}/site.css").status_code == 404
     assert browser().get("/el/portraits/1").status_code == 404
 
 

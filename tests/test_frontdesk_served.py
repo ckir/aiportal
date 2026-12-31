@@ -72,10 +72,13 @@ def shared_server(tmp_path_factory):
                                   "/models", "/models/alpha-1", "/about", "/privacy", "/feed.xml",
                                   "/static/site.css"])
 def test_every_page_is_served(shared_server, path):
+    kept = path.startswith("/static/")
+    if kept:  # its address holds a hash, which a page says
+        about = shared_server.client.get("/about").text
+        path = re.search(r'href="(/static/[0-9a-f]{12}/site\.css)"', about).group(1)
     answer = shared_server.client.get(path)
     assert answer.status_code == 200
-    if path != "/static/site.css":
-        assert answer.headers["Cache-Control"] == "no-store"
+    assert answer.headers["Cache-Control"] == ("public, max-age=31536000, immutable" if kept else "no-store")
 
 
 def test_a_vote_with_the_production_origin_and_header(served, tmp_path):

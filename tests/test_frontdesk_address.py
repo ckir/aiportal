@@ -120,10 +120,12 @@ def send_stop(application, address):
                                           environ_base={"REMOTE_ADDR": address}).status_code
 
 
-@pytest.mark.parametrize("path, status", [("/about", 200), ("/static/site.css", 200), ("/feed.xml", 200),
+@pytest.mark.parametrize("path, status", [("/about", 200), ("/static", 200), ("/feed.xml", 200),
                                           ("/nothing-here", 404), ("/privacy/stop", 405)])
 def test_any_request_after_the_minute_drops_the_address(remembered, clock, path, status):
     application, keys = remembered
+    if path == "/static":
+        path = f"{application.static_url_path}/site.css"
     assert send_stop(application, "203.0.113.7") == 400
     clock.advance(seconds=61)
     assert keys() == ["203.0.113.0"]

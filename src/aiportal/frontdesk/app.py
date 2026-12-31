@@ -1,5 +1,6 @@
 """The front desk's web application: requests wired to the rules and to the store."""
 
+import hashlib
 import ipaddress
 import logging
 import random
@@ -83,9 +84,11 @@ _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be
 _WINDOW = timedelta(seconds=60)
 _KIND_OF = {"profile": "model", "rss": "feed"}  # where a page's kind is not its endpoint's name
 _LARGEST_REQUEST = 16 * 1024  # bytes; a vote's form is a few hundred
+_STATIC = Path(__file__).resolve().parent / "static"
+_KEPT = "public, max-age=31536000, immutable"  # a year: a changed file has another address
 _HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';"
-    " frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self';"
+    " font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
 }
@@ -266,11 +269,25 @@ class _NoTraceback(logging.Filter):
 _NO_TRACEBACK = _NoTraceback()
 
 
+def static_hash(folder: Path) -> str:
+    """One name for all the files in `folder` as they are now: a part of their address."""
+    files = {path.relative_to(folder).as_posix(): path for path in folder.rglob("*") if path.is_file()}
+    digest = hashlib.sha256()
+    for name in sorted(files):
+        if any(part.startswith(".") for part in name.split("/")):
+            continue  # an editor's or a system's own file
+        content = files[name].read_bytes()
+        # The length keeps one file's end apart from the next one's name.
+        digest.update(f"{name}\0{len(content)}\0".encode() + content)
+    return digest.hexdigest()[:12]
+
+
 def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret: str,
                clock: Callable[[], datetime], timezone: ZoneInfo, operator: Operator,
                shuffle: Callable[[list[int]], None] = random.shuffle,
                count_page: Callable[[str], None] | None = None) -> Flask:
-    app = Flask(__name__)
+    # Every release's files have their own address, so a browser may keep them and never ask again.
+    app = Flask(__name__, static_url_path=f"/static/{static_hash(_STATIC)}")
     app.url_map.converters["int"] = _AsciiInteger  # before the routes that use it
     app.jinja_env.finalize = without_controls
     app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
@@ -422,6 +439,9 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @app.after_request
     def add_headers(response):
         response.headers.update(_HEADERS)
+        # Only the file itself: a message in its place says `no-store`, as every message.
+        if request.endpoint == "static" and response.status_code in (200, 304):
+            response.headers["Cache-Control"] = _KEPT
         return response
 
     @app.after_request

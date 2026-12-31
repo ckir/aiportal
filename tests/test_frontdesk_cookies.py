@@ -283,7 +283,7 @@ def test_pictures_and_the_feed_leave_the_old_cookie(app, db):
     vote_before(db, m)
     portrait = add_portrait(db)
     reader = returning()
-    for path in (f"/portraits/{portrait}", f"/portraits/{portrait}/small", "/feed.xml", "/static/site.css"):
+    for path in (f"/portraits/{portrait}", f"/portraits/{portrait}/small", "/feed.xml", f"{app.static_url_path}/site.css"):
         with reader.get(path) as response:
             assert response.status_code == 200 and "Set-Cookie" not in response.headers, path
     for response in (reader.head("/about"), reader.get("/nothing-here"), react(reader, m, "nonsense", "1")):
@@ -720,7 +720,7 @@ def test_enter_in_the_form_presses_a_button_that_casts_no_vote(app, db):
 
 
 def test_the_stay_button_is_out_of_sight_in_a_way_a_browser_does_not_pass_over(app):
-    with browser().get("/static/site.css") as response:
+    with browser().get(f"{app.static_url_path}/site.css") as response:
         css = text_of(response)
     [rule] = re.findall(r"(?m)^\.stay \{([^}]*)\}", css)
     assert "position: absolute" in rule and "clip-path: inset(50%)" in rule

@@ -3,3 +3,9 @@ Required Notice: Copyright Costas Kirgoussios (https://github.com/ckir/aiportal)
 The font of the paintings, src/aiportal/fonts/stroke.ttf, is Stroke Serif, one weight cut from Source Serif 4.
 Copyright 2014 - 2021 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
 It is licensed under the SIL Open Font License, Version 1.1: see src/aiportal/fonts/OFL.txt.
+
+The fonts of the site's pages, in src/aiportal/frontdesk/static/, come from Source Serif 4 too: text-latin.woff2
+and text-greek.woff2 are Portal Text, cut and renamed from its release 4.005 by scripts/cut_fonts.py, and
+stroke.woff2 is stroke.ttf repacked.
+Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+They are licensed under the SIL Open Font License, Version 1.1: see src/aiportal/frontdesk/static/OFL.txt.

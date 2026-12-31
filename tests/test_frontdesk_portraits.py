@@ -345,7 +345,7 @@ def test_the_text_for_a_picture_is_written_once():
 
 
 def test_on_a_wide_screen_the_words_stand_beside_the_picture(app):
-    css = browser().get("/static/site.css").get_data(as_text=True)
+    css = browser().get(f"{app.static_url_path}/site.css").get_data(as_text=True)
     narrow, wide = css.split("@media (min-width: 45rem)")
     assert ".portrait { margin: 1rem 0; }" in narrow  # the figure itself has no limit: the words run under
     assert ".portrait img { display: block; width: 100%; max-width: 24rem; height: auto; }" in narrow
