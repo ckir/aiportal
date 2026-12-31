@@ -813,6 +813,7 @@ async function glassHandleEdges(browser, { path }) {
     { x: 12, y: PAINTING / 2 },
     { x: PAINTING - 12, y: PAINTING / 2 },
     { x: PAINTING / 2, y: PAINTING - 12 },
+    { x: 12, y: 12 },
     { x: 12, y: PAINTING - 12 },
     { x: PAINTING - 12, y: PAINTING - 12 },
   ]) {
@@ -922,6 +923,129 @@ async function glassFocus(browser, { path }) {
   await page.evaluate(() => eyes.frames(3));
   const focused = await inspect();
   return { unfocused, afterMouse, focused };
+}
+
+/** Taps a gap between strokes on a phone: verifies the nearest stroke in the glass is read, highlighted white, and opened. */
+async function glassGapTap(browser, { path }) {
+  const page = await openGlass(browser, path, PHONE);
+  const start = await glassNow(page);
+  const found = await page.evaluate(
+    async (selector, startSentence) => {
+      const box = document.querySelector(selector);
+      const data = await (await fetch(box.dataset.strokes)).json();
+      const glass = document.querySelector(".glass").getBoundingClientRect();
+      const radius = glass.width / 2;
+      const halfView = radius / 1.25; // narrow painting (< 600 px) zooms at 1.25
+
+      const segDist = (px, py, ax, ay, bx, by) => {
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+        const nx = ax + t * dx;
+        const ny = ay + t * dy;
+        return { dist: Math.hypot(px - nx, py - ny), nx, ny };
+      };
+
+      const strokeDist = (points, px, py) => {
+        let best = { dist: Infinity, nx: points[0], ny: points[1] };
+        for (let i = 2; i < points.length; i += 2) {
+          const cur = segDist(px, py, points[i - 2], points[i - 1], points[i], points[i + 1]);
+          if (cur.dist < best.dist) best = cur;
+        }
+        return best;
+      };
+
+      const strokes = data.strokes.map(([band, , , , number, run, points]) => {
+        const [sentence, , piece, id] = data.sentences[number];
+        const [, href] = data.pieces[piece];
+        return { band, run, sentence, points, address: `${href}#${id}`, here: href === location.pathname };
+      });
+
+      let picked = null;
+      let pickedScore = -1;
+      for (let gx = 120; gx <= 1928; gx += 24) {
+        for (let gy = 120; gy <= 1928; gy += 24) {
+          let bestEdge = Infinity;
+          let secondEdge = Infinity;
+          let winner = null;
+          let near = null;
+          for (const other of strokes) {
+            if (other.points.length < 4) continue;
+            const hit = strokeDist(other.points, gx, gy);
+            const edge = hit.dist - other.band / 2;
+            if (edge < bestEdge) {
+              secondEdge = bestEdge;
+              bestEdge = edge;
+              winner = other;
+              near = { x: hit.nx, y: hit.ny };
+            } else if (edge < secondEdge) {
+              secondEdge = edge;
+            }
+          }
+          if (!winner || !winner.here || winner.sentence === startSentence) continue;
+          if (bestEdge < 3 || bestEdge > halfView - 8) continue;
+          const margin = secondEdge - bestEdge;
+          if (margin < 4) continue;
+          const score = Math.min(bestEdge, margin);
+          if (score > pickedScore) {
+            pickedScore = score;
+            picked = {
+              gap: { x: gx, y: gy },
+              near,
+              edge: bestEdge,
+              margin,
+              halfView,
+              wanted: { sentence: winner.sentence, run: winner.run, address: winner.address },
+            };
+          }
+        }
+      }
+      return picked;
+    },
+    BOX,
+    start.sentence,
+  );
+  if (!found) throw new Missing("no clean gap found between strokes on the test painting");
+
+  await page.tap(await pointOn(page, found.gap));
+  await page.evaluate(() => eyes.frames(4));
+  const after = await glassNow(page);
+  const beside = await heard(page);
+  const whiteNear = await page.evaluate(
+    (selector, near) => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      const canvas = document.querySelector(".glass");
+      const glass = canvas.getBoundingClientRect();
+      const radius = glass.width / 2;
+      const dpr = canvas.width / glass.width;
+      const zoom = 1.25;
+      const scale = zoom * dpr;
+      const cx = ((glass.left + radius - box.left) * 2048) / box.width;
+      const cy = ((glass.top + radius - box.top) * 2048) / box.height;
+      const px = Math.round((near.x - (cx - radius / zoom)) * scale);
+      const py = Math.round((near.y - (cy - radius / zoom)) * scale);
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const x0 = Math.max(0, px - 10);
+      const y0 = Math.max(0, py - 10);
+      const w = Math.min(canvas.width, px + 11) - x0;
+      const h = Math.min(canvas.height, py + 11) - y0;
+      if (w <= 0 || h <= 0) return 0;
+      const data = ctx.getImageData(x0, y0, w, h).data;
+      let white = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] >= 250 && data[i + 1] >= 250 && data[i + 2] >= 250 && data[i + 3] >= 250) white += 1;
+      }
+      return white;
+    },
+    BOX,
+    found.near,
+  );
+
+  await page.evaluate(() => document.querySelector(".glass").focus());
+  await page.key("Enter");
+  const target = await opened(page, found.wanted.address);
+  return { start: start.sentence, found, after, heard: beside, whiteNear, opened: target };
 }
 
 /** Verifies `.flight` scrolls with the picture, never extends page size, and both flight canvases are aria-hidden. */
@@ -1093,6 +1217,7 @@ const SCENARIOS = {
   "glass-handle-edges": glassHandleEdges,
   "glass-keys-burst": glassKeysBurst,
   "glass-focus": glassFocus,
+  "glass-gap-tap": glassGapTap,
   "flight-scroll-and-aria": flightScrollAndAria,
   "vote-timeout": voteTimeout,
   "vote-form-recovers": voteFormRecovers,

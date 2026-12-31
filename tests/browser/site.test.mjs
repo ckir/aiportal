@@ -91,6 +91,49 @@ test("strokeAt gives null where there is no stroke at all", () => {
   assert.equal(site.strokeAt([], 1024, 1024), null);
 });
 
+// strokeInGlass
+
+const inGlass = (strokes, x, y, radius, currentIndex = null) => {
+  const prepared = site.prepare(strokes);
+  const current = currentIndex === null ? null : prepared[currentIndex];
+  return site.strokeInGlass(prepared, x, y, radius, current)?.text ?? null;
+};
+
+test("strokeInGlass picks the nearest edge over the nearest centerline when the middle is in a gap", () => {
+  const broad = stroke([100, 100, 300, 100], { band: 80, text: "broad" }); // centerline 50 away, edge 10 away
+  const thin = stroke([100, 190, 300, 190], { band: 10, text: "thin" }); // centerline 40 away, edge 35 away
+  for (const strokes of [[broad, thin], [thin, broad]]) {
+    assert.equal(found(strokes, 200, 150), null);
+    assert.equal(inGlass(strokes, 200, 150, 60), "broad");
+  }
+});
+
+test("strokeInGlass agrees with strokeAt when the middle covers a stroke", () => {
+  const broad = stroke([100, 100, 300, 100], { band: 120, text: "broad" });
+  const thin = stroke([100, 160, 300, 160], { band: 10, text: "thin" });
+  assert.equal(found([broad, thin], 200, 156), "thin");
+  assert.equal(inGlass([broad, thin], 200, 156, 60), "thin");
+});
+
+test("strokeInGlass gives null when every stroke's edge lies outside the glass or there are no strokes", () => {
+  const broad = stroke([100, 100, 300, 100], { band: 80, text: "broad" }); // edge 10 away from (200, 150)
+  assert.equal(inGlass([broad], 200, 150, 10), "broad");
+  assert.equal(inGlass([broad], 200, 150, 9.99), null);
+  assert.equal(inGlass([broad], 200, 150, 0), null);
+  assert.equal(site.strokeInGlass([], 1024, 1024, 60), null);
+});
+
+test("strokeInGlass keeps the current stroke steady between equidistant strokes and switches once clearly nearer", () => {
+  const upper = stroke([100, 100, 300, 100], { band: 40, text: "upper" }); // edge at y = 120
+  const lower = stroke([100, 200, 300, 200], { band: 40, text: "lower" }); // edge at y = 180
+  // At y = 150 both edges are 30 away; slight jitter toward upper stays with lower while lower is inside the glass.
+  assert.equal(inGlass([upper, lower], 200, 150, 60, 1), "lower");
+  assert.equal(inGlass([upper, lower], 200, 149.5, 60, 1), "lower");
+  // Moving clearly nearer to upper switches to upper; if lower leaves the glass, upper wins too.
+  assert.equal(inGlass([upper, lower], 200, 145, 60, 1), "upper");
+  assert.equal(inGlass([upper, lower], 200, 145, 28, 1), "upper");
+});
+
 // findRun
 
 test("findRun matches whole words before a part of a longer word, in English and Greek", () => {

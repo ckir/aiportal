@@ -470,6 +470,7 @@ def test_a_vote_form_lives_again_after_a_failed_or_stopped_handover(site, play, 
 def test_a_vote_form_lives_again_after_both_posts_fail_and_back(site, play):
     with site.open_duel() as duel:
         seen = play("vote-form-recovers", path=f"/matchup/{duel}", mode="back")
+        assert True in seen["pageShows"], f"Back did not restore the page from bfcache: {seen['pageShows']}"
         after_back = seen["afterBack"]
         assert after_back["ariaBusy"] is None
         assert after_back["disabledCount"] == 0
@@ -569,7 +570,7 @@ def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere
 
 def test_the_glass_handle_stays_inside_the_painting_at_every_edge(play):
     seen = play("glass-handle-edges", path=f"/models/{PAINTED[0].id}")
-    assert len(seen["places"]) == 6
+    assert len(seen["places"]) == 7
     for place in seen["places"]:
         handle, side = place["handle"], place["side"]
         assert min(handle["width"], handle["height"]) >= 44
@@ -577,16 +578,28 @@ def test_the_glass_handle_stays_inside_the_painting_at_every_edge(play):
         assert handle["top"] >= -0.5
         assert handle["right"] <= side + 0.5
         assert handle["bottom"] <= side + 0.5
-    top, left, right, bottom, bottom_left, bottom_right = seen["places"]
+    top, left, right, bottom, top_left, bottom_left, bottom_right = seen["places"]
     assert top["glassY"] < 10
     assert left["glassX"] < 10
     assert right["glassX"] > right["side"] - 10
     assert bottom["glassY"] > bottom["side"] - 10
+    assert top_left["glassX"] < 10 and top_left["glassY"] < 10
     assert bottom_left["glassX"] < 10 and bottom_left["glassY"] > bottom_left["side"] - 10
     assert bottom_right["glassX"] > bottom_right["side"] - 10 and bottom_right["glassY"] > bottom_right["side"] - 10
     pulled = seen["pulled"]
     assert pulled["after"]["scrolled"] == pulled["before"]["scrolled"]
     assert pulled["before"]["y"] - pulled["after"]["y"] > 40
+
+
+def test_a_tap_in_a_gap_reads_the_nearest_stroke_in_the_glass(play):
+    seen = play("glass-gap-tap", path=f"/models/{PAINTED[0].id}")
+    wanted = seen["found"]["wanted"]
+    assert wanted["sentence"] != seen["start"]
+    assert seen["heard"]["sentence"] == wanted["sentence"]
+    assert seen["heard"]["mark"] == wanted["run"]
+    assert seen["heard"]["open"] == wanted["address"]
+    assert seen["whiteNear"] > 10
+    assert seen["opened"] == {"text": wanted["sentence"], "target": True, "onScreen": True}
 
 
 def test_enter_right_after_arrow_keys_opens_the_stroke_under_the_middle(play):
@@ -631,6 +644,7 @@ def test_keyboard_focus_on_the_glass_is_seen_inside_the_circle_on_light_and_dark
 @pytest.mark.parametrize("name", [
     "prepare",
     "strokeAt",
+    "strokeInGlass",
     "findRun",
     "sameCards",
     "Pace",

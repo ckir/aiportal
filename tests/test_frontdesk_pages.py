@@ -721,7 +721,7 @@ def test_about_tells_of_the_paintings_the_translations_and_the_stored_language(a
 
 def test_the_greek_about_says_what_a_greek_page_shows(app):
     greek = html.unescape(page("/el/about"))
-    for expected in ("Εδώ επικεφαλίδα κάθε ερώτησης είναι το ίδιο το ελληνικό πρωτότυπο.",
+    for expected in ("Εδώ κάθε ερώτηση εμφανίζεται όπως γράφτηκε, στα ελληνικά.",
                      "Τα αγγλικά λόγια ενός πορτρέτου είναι η απάντησή του, χωρίς διορθώσεις.",
                      "Όπου υπάρχει μετάφραση, εδώ τα διαβάζετε μεταφρασμένα, και το πρωτότυπο απέχει ένα κλικ.",
                      "εμφανίζεται στη θέση της το πρόσωπο του μοντέλου που την έγραψε",

@@ -6,7 +6,7 @@ Reading
 Reading the site sets no cookie and stores nothing about you. The site counts how many pages it serves each day, not who asked for them. It writes no reader's address to its logs.
 Voting or skipping
 The site needs the following so that each reader votes once:
-A cookie, aiportal_vote, with a random number for each matchup still open in which you voted or skipped. It ends when the last of them closes, at most a day later.
+A cookie, aiportal_vote, with a random number for each matchup still open in which you voted or skipped. It ends when the last of them closes, at most a day after your vote or skip.
 Beside your vote or skip: that number and a scrambled form of the network your address belongs to. Your address itself is not stored. Someone who holds the site's database could work out the network from the scrambled form. Both are erased shortly after voting has closed, normally within a quarter of an hour.
 What stays: the vote or skip itself, its time, whether it counted, and the order in which you saw the answers. It then carries neither the number nor the network. With each vote or skip the site also stores the language in which the answers were shown.
 Your network's address is also held in memory, to limit how many requests one network can send in a minute. It is dropped at the first request the site gets after that minute.
