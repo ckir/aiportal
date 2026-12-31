@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 
 from aiportal.brushwork import SIZE, WAY, Painted, Stroke, near_place, paint
 from aiportal.pictures import prepare
@@ -277,6 +277,22 @@ def test_greek_is_drawn(greek_painting: Painted):
     assert ";" in all_text or "·" in all_text
     for stroke in greek_painting.strokes:
         assert stroke.text in _GREEK[stroke.sentence]
+
+
+def _sharpness(blob: bytes) -> float:
+    """How far the picture is from its own blur: letters have edges, and all beneath them is soft."""
+    with Image.open(io.BytesIO(blob)) as image:
+        grey = image.convert("L")
+    soft = grey.filter(ImageFilter.GaussianBlur(4))
+    return ImageStat.Stat(ImageChops.difference(grey, soft)).mean[0]
+
+
+def test_the_words_are_on_the_pictures(english_painting: Painted, greek_painting: Painted):
+    """Measured: under 3 everywhere without the letters; with them over 7, and 18 in the close detail."""
+    assert english_painting.near is not None
+    for blob in (english_painting.pictures[640], english_painting.pictures[1120], greek_painting.pictures[720]):
+        assert _sharpness(blob) > 5
+    assert _sharpness(english_painting.near) > 12
 
 
 def test_another_seed_gives_another_painting(

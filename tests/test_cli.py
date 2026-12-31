@@ -1903,6 +1903,16 @@ def translations_cli(monkeypatch, standin_cli, tmp_path):
     return standin_cli
 
 
+def lock_is_held(tmp_path, held):
+    """For a stand-in to call: notes whether the newsroom's lock is held at that moment."""
+
+    def look(*_):
+        with cli._newsroom_lock(tmp_path / "data") as locked:
+            held.append(not locked)
+
+    return look
+
+
 def stored(tmp_path, sql):
     with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
         return db.execute(sql).fetchall()
@@ -1943,6 +1953,35 @@ def test_a_translation_command_for_what_is_not_there(translations_cli, capsys, c
     big = str(2**70)
     assert run(capsys, name, "portrait", big, *files, *options)[2] == f"there is no painted portrait {big}\n"
     assert translations_cli.requests == []
+
+
+def test_a_translation_is_made_under_the_newsrooms_lock(translations_cli, tmp_path, capsys):
+    held = []
+    translations_cli.on_request(ONE, lock_is_held(tmp_path, held))
+    assert run(capsys, "translation-remake", "duel", "1")[0] == 0
+    assert held == [True, True]  # a call for each text
+
+
+def test_a_translation_is_imported_under_the_newsrooms_lock(translations_cli, monkeypatch, tmp_path, capsys):
+    held = []
+    look = lock_is_held(tmp_path, held)
+    monkeypatch.setattr(cli, "import_translation", lambda *_: look() or "imported")
+    file = tmp_path / "greek.txt"
+    file.write_text("x")
+    assert run(capsys, "translation-import", "duel", "1", str(file), "--translator", NEON) == (0, "imported\n", "")
+    assert held == [True]
+
+
+def test_a_remake_that_was_overtaken_is_said_on_stderr_and_exits_1(translations_cli, tmp_path, capsys):
+    def withdrawn_meanwhile(request):
+        with closing(sqlite3.connect(tmp_path / "data" / "aiportal.db")) as db:
+            db.execute("UPDATE interview SET withdrawn_at = published_at")
+            db.commit()
+
+    translations_cli.on_request(ONE, withdrawn_meanwhile)
+    code, out, err = run(capsys, "translation-remake", "interview", "1")
+    assert (code, out) == (1, "")
+    assert err.startswith("translation of interview 1 is kept but not public")
 
 
 def test_translations_takes_a_kind_with_its_number_only(capsys):
@@ -2159,6 +2198,13 @@ def test_faces_repaint_takes_the_newsrooms_lock(faces_cli, tmp_path, capsys):
             1, "", "a newsroom run is in progress; try again when it has finished\n"
         )
     assert faces_cli.calls == []
+
+
+def test_faces_are_painted_under_the_newsrooms_lock(faces_cli, tmp_path, capsys):
+    held = []
+    faces_cli.during = lock_is_held(tmp_path, held)
+    assert run(capsys, "faces-repaint")[0] == 0
+    assert held == [True]
 
 
 def test_faces_repaint_with_unusable_portal_settings_and_export_without_them(faces_cli, monkeypatch, tmp_path, capsys):

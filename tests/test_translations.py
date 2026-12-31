@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
@@ -23,6 +24,7 @@ from newsroom_data import (
     translated,
 )
 
+from aiportal import translations as module
 from aiportal.db import open_db, to_db, transaction
 from aiportal.newsroom import Newsroom, _last_turns, close_interrupted, pick_writers
 from aiportal.newsroom_config import load_newsroom_config, load_prompts
@@ -40,6 +42,7 @@ from aiportal.translations import (
     piece_of,
     public_translation,
     remake_translation,
+    shown,
     texts_of,
     work_translations,
 )
@@ -1218,3 +1221,203 @@ def test_a_number_too_large_for_sqlite_is_unknown(newsroom, kind):
     for number in (2**63, 2**70, -(2**70)):
         with pytest.raises(ValueError, match=f"there is no .* {number}"):
             piece_of(newsroom.db, kind, number)
+
+
+# A write that breaks off, and a text that has changed.
+
+
+def break_off(newsroom, when):
+    newsroom.db.execute(f"CREATE TEMP TRIGGER broken {when} BEGIN SELECT RAISE(ABORT, 'broken'); END")
+
+
+def outcomes(newsroom):
+    return [row["outcome"] for row in rows(newsroom, "SELECT outcome FROM attempt ORDER BY id")]
+
+
+def test_a_remake_that_breaks_off_while_storing_leaves_the_public_one(newsroom, g):
+    duel = add_duel(newsroom, TEXT, OTHER)
+    translates(g)
+    work(newsroom)
+    before = public_translation(newsroom.db, duel)
+    # The first new part is stored, the second is not.
+    break_off(newsroom, "BEFORE INSERT ON translation_part WHEN (SELECT count(*) FROM translation_part) = 3")
+    with pytest.raises(sqlite3.IntegrityError, match="broken"):
+        remade(newsroom, duel, SECOND)
+    assert translations(newsroom, duel) == [(FIRST, "public")]
+    assert public_translation(newsroom.db, duel) == before
+
+
+def test_a_part_that_breaks_off_leaves_no_empty_translation_and_an_open_call(newsroom, g):
+    duel = add_duel(newsroom)
+    translates(g)
+    break_off(newsroom, "BEFORE INSERT ON translation_part")
+    with pytest.raises(sqlite3.IntegrityError, match="broken"):
+        work(newsroom)
+    assert translations(newsroom, duel) == []
+    assert outcomes(newsroom) == [None]
+
+
+@pytest.mark.parametrize("table", ["translation_failure", "translator_rest"])
+def test_a_refusal_is_noted_whole_or_not_at_all(newsroom, g, table):
+    add_duel(newsroom)
+    g._behaviours[ONE] = refusing(newsroom.clock, 3600)
+    break_off(newsroom, f"BEFORE INSERT ON {table}")
+    with pytest.raises(sqlite3.IntegrityError, match="broken"):
+        work(newsroom)
+    assert failures(newsroom) == [] and outcomes(newsroom) == [None]
+
+
+def test_a_commands_failed_call_is_noted_whole_or_not_at_all(newsroom, g):
+    duel = add_duel(newsroom)
+    g.server_error(ONE)
+    break_off(newsroom, "BEFORE INSERT ON translation_failure")
+    with pytest.raises(sqlite3.IntegrityError, match="broken"):
+        remade(newsroom, duel)
+    assert outcomes(newsroom) == [None]
+
+
+def refused_for_a_day(newsroom, g):
+    """An interview of which the first translator has one part, and has refused the other for a day."""
+    interview = timers_part(newsroom, g)
+    g._behaviours[ONE] = refusing(newsroom.clock)
+    work(newsroom, quiet=True)
+    later(newsroom, hours=25)
+    return interview
+
+
+def test_a_give_way_that_breaks_off_leaves_the_unfinished_one(newsroom, g):
+    interview = refused_for_a_day(newsroom, g)
+    break_off(newsroom, "BEFORE INSERT ON translation")
+    with pytest.raises(sqlite3.IntegrityError, match="broken"):
+        work(newsroom, quiet=True)
+    assert translations(newsroom, interview) == [(FIRST, "making")]
+    assert len(rows(newsroom, "SELECT * FROM translation_part")) == 1
+
+
+@pytest.mark.parametrize("change", ["refusal = 0", "made_by = 'command'"])
+def test_only_the_timers_own_refusals_of_a_day_give_way(newsroom, g, change):
+    interview = refused_for_a_day(newsroom, g)
+    newsroom.db.execute(f"UPDATE translation_failure SET {change}")
+    work(newsroom, quiet=True)
+    assert translations(newsroom, interview) == [(FIRST, "making")]
+
+
+@pytest.mark.parametrize("remakes", [False, True], ids=["timer", "command"])
+def test_whether_the_piece_is_shown_is_asked_where_the_translation_becomes_public(
+    newsroom, g, monkeypatch, remakes
+):
+    """No withdrawal can come between the question and the change."""
+    duel = add_duel(newsroom)
+    translates(g)
+    inside = []
+
+    def look(db, piece):
+        inside.append(db.in_transaction)
+        return shown(db, piece)
+
+    monkeypatch.setattr(module, "shown", look)
+    assert remade(newsroom, duel).public if remakes else work(newsroom) == "made"
+    assert inside == [True]
+
+
+@pytest.mark.parametrize("remakes", [False, True], ids=["timer", "command"])
+@pytest.mark.parametrize("how", ["refused", "unreachable"])
+def test_a_call_that_came_to_nothing_is_closed_as_what_it_was(newsroom, g, how, remakes):
+    duel = add_duel(newsroom)
+    for translator in (ONE, TWO):
+        if how == "refused":
+            g._behaviours[translator] = refusing(newsroom.clock)
+        else:
+            g.disconnect(translator)
+    if remakes:
+        remade(newsroom, duel)
+    else:
+        work(newsroom)
+    found = rows(newsroom, "SELECT outcome, accepted FROM attempt")
+    assert {tuple(row) for row in found} == {(how, 0)}
+
+
+def reword(newsroom, piece, text):
+    """The first answer's stored English is no longer what was translated."""
+    newsroom.db.execute(
+        "UPDATE interview_answer SET text = ? WHERE interview_id = ? AND position = 1", (text, piece.id)
+    )
+
+
+def test_a_translation_of_another_wording_is_not_public(newsroom, g):
+    interview = add_interview(newsroom)
+    translates(g)
+    work(newsroom, quiet=True)
+    assert public_translation(newsroom.db, interview) is not None
+    reword(newsroom, interview, "The sea is wild. It waits for me.")  # as many sentences
+    assert public_translation(newsroom.db, interview) is None
+
+
+@pytest.mark.parametrize(
+    "text, parts",
+    [("The sea is wild. It waits for me.", 2), (TEXT + " It is late.", 3)],
+    ids=["another sentence", "one more sentence"],
+)
+def test_kept_parts_of_another_wording_are_made_again(newsroom, g, text, parts):
+    settings(newsroom, translation_sentences=1, translation_older_calls=1)
+    interview = add_interview(newsroom)
+    translates(g)
+    work(newsroom, quiet=True)
+    settings(newsroom, translation_older_calls=9)
+    reword(newsroom, interview, text)
+    assert work(newsroom, quiet=True) == "made"
+    found = public_translation(newsroom.db, interview)
+    assert [pair[1] for lines in found.lines.values() for pair in lines] == [
+        sentence.text for sentence in split(texts_of(newsroom.db, interview)[0].text)
+    ]
+    assert len(completions(g)) == 1 + parts
+
+
+def test_a_repainted_portrait_can_still_be_translated(newsroom, g):
+    first = add_portrait(newsroom, state="replaced")
+    again = add_portrait(newsroom)
+    piece = piece_of(newsroom.db, "portrait", again)
+    assert piece.id == first and shown(newsroom.db, piece)
+    translates(g)
+    assert work(newsroom, quiet=True) == "made"
+    assert translator_of(newsroom, piece) == FIRST
+
+
+def test_a_portrait_with_words_that_were_replaced_is_not_shown(newsroom):
+    old = add_portrait(newsroom, state="replaced")
+    add_portrait(newsroom, words=OTHER)
+    assert not shown(newsroom.db, piece_of(newsroom.db, "portrait", old))
+
+
+def test_what_is_not_published_or_painted_is_no_piece(newsroom):
+    interview = add_interview(newsroom)
+    newsroom.db.execute("UPDATE interview SET state = 'open', published_at = NULL")
+    with pytest.raises(ValueError, match="no published interview"):
+        piece_of(newsroom.db, "interview", interview.id)
+    words = add_portrait(newsroom, state="words")
+    with pytest.raises(ValueError, match="no painted portrait"):
+        piece_of(newsroom.db, "portrait", words)
+    painted = add_portrait(newsroom)
+    assert piece_of(newsroom.db, "portrait", painted).id == painted  # not the words alone
+
+
+def test_what_is_not_published_is_not_shown(newsroom):
+    duel, interview = add_duel(newsroom), add_interview(newsroom)
+    assert shown(newsroom.db, duel) and shown(newsroom.db, interview)
+    newsroom.db.execute("UPDATE matchup SET state = 'returned'")
+    newsroom.db.execute("UPDATE interview SET state = 'open', published_at = NULL")
+    assert not shown(newsroom.db, duel) and not shown(newsroom.db, interview)
+
+
+def test_a_firing_that_made_one_says_so_whatever_comes_after(newsroom, g):
+    add_interview(newsroom)
+    older = add_interview(newsroom, age=10)
+    hides = translated(UP[ONE])
+
+    def answer(request):
+        withdraw_interview(newsroom, older)
+        return hides(request)
+
+    in_turn(g, ONE, translated(UP[ONE]), answer)
+    assert work(newsroom, quiet=True) == "made"
+    assert len(completions(g)) == 2 and public_translation(newsroom.db, older) is None

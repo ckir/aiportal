@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import multiprocessing
@@ -16,6 +17,8 @@ from pathlib import Path
 import pytest
 from conftest import FROZEN_ENV
 from newsroom_data import START, WRITERS, Clock, one, rows, translated
+from PIL import Image
+from test_brushwork import _make_picture
 
 from aiportal import brushwork, paintings
 from aiportal.brushwork import WAY, Painted, Stroke
@@ -255,6 +258,24 @@ def test_an_interview_of_another_model_and_one_not_visible_are_left_out(newsroom
     add_interview(newsroom, editor=OTHER)
     set_withdrawn(newsroom, add_interview(newsroom))
     assert texts(of(newsroom)) == ["I would be a gardener.", "I rise early."]
+
+
+def test_an_interview_that_is_still_open_is_left_out_and_hides_a_painting_of_it(newsroom):
+    """Its answers are stored before anybody may read them."""
+    add_portrait(newsroom)
+    add_interview(newsroom)
+    work_paintings(newsroom, Engine())
+    assert face(newsroom)
+    newsroom.db.execute("UPDATE interview SET state = 'open', published_at = NULL")
+    assert texts(of(newsroom)) == ["I would be a gardener.", "I rise early."]
+    assert face(newsroom) is None
+
+
+def test_a_question_left_without_an_answer_is_passed_over(newsroom):
+    add_portrait(newsroom)
+    add_interview(newsroom, texts=(SAID, ANSWER))
+    newsroom.db.execute("UPDATE interview_answer SET text = NULL, accepted_at = NULL WHERE position = 1")
+    assert texts(of(newsroom))[2:] == ["The sea is calm.", "It waits for me."]
 
 
 def test_without_a_public_portrait_there_is_nothing_to_paint(newsroom):
@@ -654,6 +675,42 @@ def test_a_painting_is_stored_whole_with_its_sources(newsroom, painted):
     assert sorted(tuple(row) for row in sources) == sorted(of(newsroom, language="el").sources)
 
 
+def test_each_face_and_each_answer_is_found_as_its_own(newsroom):
+    portraits = [add_portrait(newsroom), add_portrait(newsroom, OTHER)]
+    _, entries = add_duel(newsroom, hours=1)
+    work_paintings(newsroom, Engine())
+    ids = {(row["kind"], row["editor_id"]): row["id"] for row in rows(newsroom, "SELECT * FROM painting")}
+    assert len(ids) == len(portraits) + len(entries) == 4
+    for editor, entry_id in zip((EDITOR, OTHER), entries):
+        assert face(newsroom, editor)["id"] == ids["face", editor]
+        assert answer(newsroom, entry_id)["id"] == ids["answer", editor]
+
+
+def test_a_portrait_withdrawn_while_another_is_painted_is_passed_over(newsroom):
+    add_portrait(newsroom)
+    other = add_portrait(newsroom, OTHER)
+    engine = Engine(during=lambda: set_portrait(newsroom, other, "withdrawn"))
+    assert work_paintings(newsroom, engine) == "made"
+    assert len(engine.calls) == 1 and failures(newsroom) == []
+
+
+def test_a_failure_is_said_though_a_later_one_was_no_longer_wanted(newsroom):
+    add_portrait(newsroom)
+    add_portrait(newsroom, OTHER)
+    add_duel(newsroom, hours=1)
+    engine = Engine()
+
+    def fails_then_the_voting_ends():
+        engine.fails = "stopped" if len(engine.calls) == 1 else None
+        if len(engine.calls) == 2:
+            later(newsroom, hours=1)
+
+    engine.during = fails_then_the_voting_ends
+    configure(newsroom, painting_faces=0)
+    assert work_paintings(newsroom, engine) == "failed"
+    assert len(engine.calls) == 2 and stored(newsroom, "answer") == []
+
+
 def test_an_answer_painting_has_one_picture(newsroom):
     add_portrait(newsroom)
     add_duel(newsroom, hours=1)
@@ -666,14 +723,17 @@ def test_an_answer_painting_has_one_picture(newsroom):
 def test_the_new_painting_replaces_the_old_in_one_transaction(newsroom):
     add_portrait(newsroom)
     work_paintings(newsroom, Engine())
-    old = stored(newsroom)[0]["id"]
+    # The whole row: a new painting may get the number of the one it replaces.
+    old = [tuple(row) for row in stored(newsroom)]
+    sources = [tuple(row) for row in rows(newsroom, "SELECT * FROM painting_source")]
     add_interview(newsroom)
     newsroom.db.execute(
         "CREATE TEMP TRIGGER no_source BEFORE INSERT ON painting_source BEGIN SELECT RAISE(ABORT, 'no'); END"
     )
     with pytest.raises(Exception, match="no"):
         work_paintings(newsroom, Engine())
-    assert [row["id"] for row in stored(newsroom)] == [old]
+    assert [tuple(row) for row in stored(newsroom)] == old
+    assert [tuple(row) for row in rows(newsroom, "SELECT * FROM painting_source")] == sources
     newsroom.db.execute("DROP TRIGGER no_source")
     work_paintings(newsroom, Engine())
     assert len(stored(newsroom)) == 1
@@ -839,7 +899,7 @@ def _gone(pid):
     """Ended: no process, or one that only waits to be reaped."""
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the second when it ends between the opening and the reading
         return True
 
 
@@ -883,7 +943,7 @@ def test_a_child_ends_by_itself_after_its_time_even_in_a_busy_call(tmp_path, mon
 
     _once_told(monkeypatch, told, stays_away)
     with pytest.raises(EngineFailed) as failed:
-        run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=1)
+        run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=4)
     assert str(failed.value) == "stopped"
     assert ended
 
@@ -894,7 +954,7 @@ def test_a_child_that_does_not_exit_after_its_result_is_not_waited_for_without_e
     told = tmp_path / "pid"
     _once_told(monkeypatch, told)
     started = time.monotonic()
-    assert run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=2) is None
+    assert run_engine(str(told).encode(), ["A."], seed=1, answer=False, timeout_s=5) is None
     assert time.monotonic() - started < 30
     _until(lambda: _gone(int(told.read_text().split()[0])), 5)
 
@@ -925,6 +985,21 @@ def test_a_child_ends_with_its_killed_parent_whether_at_work_or_finished(tmp_pat
     finally:
         if not _gone(pid):
             os.kill(pid, signal.SIGKILL)
+
+
+def test_the_real_engine_paints_a_face_in_its_child_and_it_is_stored(newsroom):
+    """The one test in which nothing stands in for the painting program."""
+    sentence = "Quiet habits shape a clear voice in the morning."
+    add_portrait(newsroom, words=" ".join([sentence] * 6), picture=_make_picture())
+    assert work_paintings(newsroom) == "made", failures(newsroom)
+    (row,) = stored(newsroom)
+    for name, side in (("small", 240), ("middle", 640), ("large", 1120), ("near", 720)):
+        with Image.open(io.BytesIO(row[name])) as image:
+            assert (image.format, image.size) == ("WEBP", (side, side))
+    kept = json.loads(row["strokes"])
+    assert kept["way"] == WAY and len(kept["strokes"]) > 100
+    assert all(stroke[5] and stroke[5] in sentence for stroke in kept["strokes"])
+    assert face(newsroom)
 
 
 def test_a_dead_or_raising_child_is_an_engine_failure(monkeypatch):

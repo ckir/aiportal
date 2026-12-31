@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
@@ -450,3 +451,72 @@ def test_the_timer_does_translate_what_was_not_imported(store, g):
     g._behaviours[ONE] = translated(UP[ONE])
     assert work_translations(store, quiet=True) == "made"
     assert g.requests
+
+
+def test_an_import_that_breaks_off_while_storing_leaves_the_public_one(store):
+    piece = add_duel(store, TEXT, OTHER)
+    put(store, piece)
+    before = everything(store)
+    content = filled(store, piece)
+    # The first new part is stored, the second is not.
+    store.db.execute(
+        "CREATE TEMP TRIGGER broken BEFORE INSERT ON translation_part"
+        " WHEN (SELECT count(*) FROM translation_part) = 3 BEGIN SELECT RAISE(ABORT, 'broken'); END"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="broken"):
+        imported(store, piece, content)
+    assert everything(store) == before
+    assert public_translation(store.db, piece).translator == FIRST
+
+
+@pytest.mark.parametrize("change", [withdraw, restore])
+def test_the_owners_word_is_one_transaction(store, change):
+    """The timer may write at the same time: nothing comes between the question and the change."""
+    piece = add_duel(store)
+    put(store, piece, "public" if change is withdraw else "withdrawn")
+    inside = []
+    store.db.set_trace_callback(
+        lambda statement: inside.append(store.db.in_transaction) if "translation" in statement else None
+    )
+    change(store.db, piece, START)
+    store.db.set_trace_callback(None)
+    assert inside and all(inside)
+
+
+def test_a_withdrawal_leaves_the_replaced_ones_replaced(store):
+    piece = add_duel(store)
+    put(store, piece, "replaced")
+    put(store, piece)
+    withdraw(store.db, piece, START)
+    assert [row[0] for row in store.db.execute("SELECT state FROM translation ORDER BY id")] == [
+        "replaced", "withdrawn"
+    ]
+
+
+@pytest.mark.parametrize(
+    "stored, count", [("The sea is wild. It waits for me.", 1), (TEXT, 2)], ids=["another wording", "another cut"]
+)
+def test_a_stored_part_that_no_longer_fits_counts_for_nothing(store, config, stored, count):
+    piece = add_interview(store, TEXT)
+    number = put(store, piece, "making")
+    add_part(store, number, texts_of(store.db, piece)[0].id, stored, count=count)
+    assert listed(store, config)[0].split("  ")[2] == "unfinished 0 of 1"
+
+
+def test_failed_names_the_timers_last_failure_and_no_later_refusal_or_command(store, config):
+    piece = add_interview(store)
+    fail(store, piece, FIRST)
+    fail(store, piece, SECOND)
+    later = START + timedelta(days=1)
+    fail(store, piece, FIRST, times=1, at=later, refusal=1, reason="refused")
+    fail(store, piece, FIRST, times=1, at=later, made_by="command")
+    assert listed(store, config) == [f"interview  {piece.id}  failed  {SECOND}  2026-12-25"]
+
+
+def test_the_status_names_each_open_duel_without_a_public_translation(store, config):
+    public, withdrawn, bare = add_duel(store), add_duel(store), add_duel(store)
+    put(store, public)
+    put(store, withdrawn, "withdrawn")
+    assert [line for line in status(store, config) if line.startswith("open duel")] == [
+        f"open duel {piece.id} has no Greek translation" for piece in (withdrawn, bare)
+    ]
