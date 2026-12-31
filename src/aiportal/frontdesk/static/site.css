@@ -544,7 +544,7 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
 
 .canvas[data-glass] {
   overflow: hidden;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 .canvas[data-glass].glass-ready { cursor: none; }
 
@@ -555,6 +555,11 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
   border-radius: 50%;
   box-shadow: 0 0 0 3px #ffffff, 0 0 0 4px #00000080, 0 1.1rem 2.5rem -0.4rem #000000cc;
   cursor: none;
+}
+/* Inside the circle's own area so the painting never clips it, paired with an inner light ring on the canvas. */
+.glass:focus-visible {
+  outline: 4px solid var(--wall-deep);
+  outline-offset: -4px;
 }
 
 .canvas .glass-handle {
@@ -585,9 +590,9 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
 @media (pointer: coarse) {
   .canvas[data-glass].glass-ready, .glass { cursor: auto; }
   .canvas .glass-handle {
-    display: grid;
-    justify-items: center;
-    align-items: end;
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
     padding-bottom: 0.55rem;
   }
 }
@@ -610,5 +615,5 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
   .card img, .sitter .portrait img { max-width: 20rem; }
   /* Printed at once, the face is the whole one. */
   .zoom[class*="near-"] { animation: none; }
-  nav, .seal, button, .consent, .go, .heard, .near { display: none; }
+  nav, .seal, button, .consent, .go, .heard, .near, .glass, .canvas .glass-handle { display: none; }
 }

@@ -91,6 +91,23 @@ test("strokeAt gives null where there is no stroke at all", () => {
   assert.equal(site.strokeAt([], 1024, 1024), null);
 });
 
+// findRun
+
+test("findRun matches whole words before a part of a longer word, in English and Greek", () => {
+  assert.equal(site.findRun("An oversized coat hangs over the chair.", "over"), 24);
+  assert.equal(site.findRun("They were moreover over it.", "over"), 19);
+  assert.equal(site.findRun("Μια τεχνητής νοημοσύνης μηχανή είναι τεχνητή.", "τεχνητή"), 37);
+  assert.equal(site.findRun("Είπε «τεχνητή» και όχι τεχνητήρια.", "τεχνητή"), 6);
+});
+
+test("findRun falls back to the first place anywhere only when no word-border match exists", () => {
+  assert.equal(site.findRun("oversized", "over"), 0);
+  assert.equal(site.findRun("τεχνητής", "τεχνητή"), 0);
+  assert.equal(site.findRun("over and over", "over"), 0);
+  assert.equal(site.findRun("nothing here", "absent"), -1);
+  assert.equal(site.findRun("anything", ""), -1);
+});
+
 // sameCards
 
 const cards = (...chosen) =>

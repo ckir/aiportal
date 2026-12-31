@@ -789,6 +789,141 @@ async function stillness(page) {
   if (!stands) throw new Missing("the page scrolls on for 5000 ms");
 }
 
+/** Places the glass at the painting's edges on a phone and pulls the handle back up from the bottom edge. */
+async function glassHandleEdges(browser, { path }) {
+  const page = await openGlass(browser, path, PHONE);
+  const measureEdge = async (target) => {
+    const point = await pointOn(page, target);
+    await page.tap(point);
+    await page.evaluate(() => eyes.frames(3));
+    return page.evaluate((selector) => {
+      const painting = document.querySelector(selector).getBoundingClientRect();
+      const glass = document.querySelector(".glass").getBoundingClientRect();
+      const handle = document.querySelector(".glass-handle").getBoundingClientRect();
+      return {
+        glassX: glass.left + glass.width / 2 - painting.left,
+        glassY: glass.top + glass.height / 2 - painting.top,
+        side: painting.width,
+        handle: {
+          left: handle.left - painting.left,
+          top: handle.top - painting.top,
+          right: handle.right - painting.left,
+          bottom: handle.bottom - painting.top,
+          width: handle.width,
+          height: handle.height,
+        },
+      };
+    }, BOX);
+  };
+
+  const corners = [];
+  for (const target of [
+    { x: 12, y: 12 },
+    { x: PAINTING - 12, y: PAINTING - 12 },
+    { x: PAINTING / 2, y: PAINTING - 12 },
+  ]) {
+    corners.push(await measureEdge(target));
+  }
+
+  const handle = await page.box(".glass-handle");
+  const before = await glassNow(page);
+  await page.drag(handle, { x: handle.x, y: handle.y - 60 });
+  await stillness(page);
+  const after = await glassNow(page);
+  return { corners, pulled: { before, after } };
+}
+
+/** Dispatches arrow keys and Enter in one task (no frame between them) and reports what opened and what stands beside. */
+async function glassKeysBurst(browser, { path }) {
+  const page = await openGlass(browser, path, DESK);
+  const strokes = await strokesOf(page);
+  for (let step = 0; !(await page.evaluate(() => document.activeElement.matches(".glass"))); step++) {
+    if (step === 60) throw new Missing("Tab never comes to the glass");
+    await page.key("Tab");
+  }
+  const start = await glassNow(page);
+  const place = { x: (start.x * PAINTING) / start.side, y: (start.y * PAINTING) / start.side };
+  const presses = (stroke) => [Math.round((stroke.x - place.x) / PRESS), Math.round((stroke.y - place.y) / PRESS)];
+  const far = (stroke) => presses(stroke).reduce((sum, count) => sum + Math.abs(count), 0);
+  const wanted = strokes
+    .filter((stroke) => stroke.here && stroke.sentence !== start.sentence)
+    .filter((stroke) => presses(stroke).every((count) => count !== 0))
+    .sort((one, other) => far(one) - far(other))[0];
+  const [across, down] = presses(wanted);
+
+  const heardAtEnter = await page.evaluate(
+    (dx, dy) => {
+      const glass = document.querySelector(".glass");
+      const send = (key) => glass.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      for (let step = 0; step < Math.abs(dx); step++) send(dx > 0 ? "ArrowRight" : "ArrowLeft");
+      for (let step = 0; step < Math.abs(dy); step++) send(dy > 0 ? "ArrowDown" : "ArrowUp");
+      send("Enter");
+      return eyes.words(document.querySelector(".heard blockquote"));
+    },
+    across,
+    down,
+  );
+  return { start: start.sentence, wanted, heardAtEnter, opened: await opened(page, wanted.address) };
+}
+
+/** Measures the glass's focus ring unfocused, after a mouse click, and with keyboard focus. */
+async function glassFocus(browser, { path }) {
+  const page = await openGlass(browser, path, DESK);
+  const strokes = await strokesOf(page);
+  const samePage = strokes.find((stroke) => stroke.here && legible(stroke));
+  await page.move(await pointOn(page, samePage));
+  await page.evaluate(() => eyes.frames(3));
+
+  const inspect = () =>
+    page.evaluate(() => {
+      const canvas = document.querySelector(".glass");
+      const style = getComputedStyle(canvas);
+      // Sample the canvas 5.5 CSS px inside its edge along 8 compass points to inspect any inner focus ring.
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const center = canvas.width / 2;
+      const sampleRadius = Math.max(1, center - 5.5 * scale);
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      const count = 8;
+      for (let index = 0; index < count; index++) {
+        const angle = (index * Math.PI * 2) / count;
+        const px = Math.round(center + Math.cos(angle) * sampleRadius);
+        const py = Math.round(center + Math.sin(angle) * sampleRadius);
+        const pixel = context.getImageData(px, py, 1, 1).data;
+        red += pixel[0];
+        green += pixel[1];
+        blue += pixel[2];
+      }
+      return {
+        focusVisible: canvas.matches(":focus-visible"),
+        outlineStyle: style.outlineStyle,
+        outlineWidth: parseFloat(style.outlineWidth) || 0,
+        outlineOffset: parseFloat(style.outlineOffset) || 0,
+        outlineColor: style.outlineColor,
+        innerRing: [Math.round(red / count), Math.round(green / count), Math.round(blue / count)],
+        drawing: eyes.drawing(canvas),
+      };
+    });
+
+  const unfocused = await inspect();
+  const point = await pointOn(page, samePage);
+  await page.click(point);
+  await page.evaluate(() => eyes.frames(3));
+  const afterMouse = await inspect();
+
+  await page.evaluate(() => document.querySelector("h1")?.focus?.());
+  await page.click("h1");
+  for (let step = 0; !(await page.evaluate(() => document.activeElement.matches(".glass"))); step++) {
+    if (step === 60) throw new Missing("Tab never comes to the glass");
+    await page.key("Tab");
+  }
+  await page.evaluate(() => eyes.frames(3));
+  const focused = await inspect();
+  return { unfocused, afterMouse, focused };
+}
+
 const SCENARIOS = {
   "sweep": sweep,
   "front-weight": frontWeight,
@@ -811,6 +946,9 @@ const SCENARIOS = {
   "glass-keys": glassKeys,
   "glass-phone": glassPhone,
   "glass-touch": glassTouch,
+  "glass-handle-edges": glassHandleEdges,
+  "glass-keys-burst": glassKeysBurst,
+  "glass-focus": glassFocus,
 };
 
 async function play(browser, command) {

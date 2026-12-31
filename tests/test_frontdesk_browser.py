@@ -529,12 +529,63 @@ def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere
     assert after["drawing"] == before["drawing"]
 
 
+def test_the_glass_handle_stays_inside_the_painting_at_every_edge(play):
+    seen = play("glass-handle-edges", path=f"/models/{PAINTED[0].id}")
+    for edge in seen["corners"]:
+        handle, side = edge["handle"], edge["side"]
+        assert min(handle["width"], handle["height"]) >= 44
+        assert handle["left"] >= -0.5
+        assert handle["top"] >= -0.5
+        assert handle["right"] <= side + 0.5
+        assert handle["bottom"] <= side + 0.5
+    # At the bottom edge the middle of the glass itself still reaches the edge, and pulling the handle moves it up.
+    bottom = seen["corners"][-1]
+    assert bottom["glassY"] > bottom["side"] - 10
+    pulled = seen["pulled"]
+    assert pulled["after"]["scrolled"] == pulled["before"]["scrolled"]
+    assert pulled["before"]["y"] - pulled["after"]["y"] > 40
+
+
+def test_enter_right_after_arrow_keys_opens_the_stroke_under_the_middle(play):
+    seen = play("glass-keys-burst", path=f"/models/{PAINTED[0].id}")
+    assert seen["wanted"]["sentence"] != seen["start"]
+    assert seen["heardAtEnter"] == seen["wanted"]["sentence"]
+    assert seen["opened"] == {"text": seen["wanted"]["sentence"], "target": True, "onScreen": True}
+
+
+def rgb_contrast(first: tuple[int, int, int], second: tuple[int, int, int]) -> float:
+    def luminance(rgb):
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (part / 255 for part in rgb)]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_keyboard_focus_on_the_glass_is_seen_inside_the_circle_on_light_and_dark(play):
+    seen = play("glass-focus", path=f"/models/{PAINTED[0].id}")
+    assert not seen["unfocused"]["focusVisible"]
+    assert not seen["afterMouse"]["focusVisible"]
+    focused = seen["focused"]
+    assert focused["focusVisible"]
+    assert focused["outlineStyle"] != "none"
+    assert focused["outlineWidth"] >= 3
+    assert focused["outlineOffset"] <= -focused["outlineWidth"]
+    outline_rgb = tuple(int(part) for part in re.findall(r"\d+", focused["outlineColor"])[:3])
+    inner_rgb = tuple(focused["innerRing"])
+    assert rgb_contrast(outline_rgb, (255, 255, 255)) >= 3.0
+    assert rgb_contrast(inner_rgb, (0, 0, 0)) >= 3.0
+    assert rgb_contrast(outline_rgb, inner_rgb) >= 3.0
+    assert focused["drawing"]["sum"] != seen["unfocused"]["drawing"]["sum"]
+
+
 # The script's pure functions
 
 
 @pytest.mark.parametrize("name", [
     "prepare",
     "strokeAt",
+    "findRun",
     pytest.param("sameCards", marks=waits_for(6)),
     pytest.param("Pace", marks=waits_for(6)),
 ])
