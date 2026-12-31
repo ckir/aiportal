@@ -218,13 +218,13 @@ The only difference must be one added line, `encode zstd gzip` under `request_he
 `https://kirgoussios.com`. If there is anything else, or nothing, stop here. Otherwise:
 
 ```sh
-old="/etc/caddy/Caddyfile.before-gallery-$(date -u +%Y%m%dT%H%M%SZ)" &&
-  new="$(mktemp -d)" && chmod 755 "$new" && install -m 644 ops/public/Caddyfile "$new/Caddyfile" &&
+(old="/etc/caddy/Caddyfile.before-gallery-$(date -u +%Y%m%dT%H%M%SZ)" &&
+  new="$(mktemp -d)" && trap 'rm -rf -- "$new"' EXIT && chmod 755 "$new" &&
+  install -m 644 ops/public/Caddyfile "$new/Caddyfile" &&
   sudo test ! -e "$old" && sudo cp -p /etc/caddy/Caddyfile "$old" && echo "kept: $old" &&
   sudo -u caddy caddy validate --adapter caddyfile --config "$new/Caddyfile" &&
   sudo install -o root -g root -m 644 "$new/Caddyfile" /etc/caddy/Caddyfile &&
-  sudo systemctl reload caddy &&
-  rm -rf -- "$new"
+  sudo systemctl reload caddy)
 ```
 
 If the reload fails, the running Caddy keeps its old settings, but the new file already lies on disk and would be

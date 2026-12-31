@@ -88,7 +88,7 @@ _DELETIONS = (
     "DELETE FROM counted_reader",
     f"DELETE FROM translation WHERE kind = 'duel' AND piece_id NOT IN {_DUELS}",
     f"DELETE FROM translation_failure WHERE kind = 'duel' AND piece_id NOT IN {_DUELS}",
-    f"DELETE FROM painting WHERE entry_id NOT IN {_ENTRIES}",
+    f"DELETE FROM painting WHERE kind = 'answer' AND entry_id NOT IN {_ENTRIES}",
     # No face is made of an open duel; if one were, its strokes would hold the words.
     f"""DELETE FROM painting WHERE id IN (SELECT painting_id FROM painting_source
         WHERE (kind = 'entry' AND source_id NOT IN {_ENTRIES})

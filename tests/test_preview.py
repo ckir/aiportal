@@ -246,6 +246,24 @@ def test_a_duel_without_a_closing_time_counts_as_open(live, source, target):
     assert MARK.encode() not in target.read_bytes()
 
 
+@pytest.mark.parametrize("open_duel", [False, True])
+def test_without_a_closed_duel_the_faces_stay(live, source, target, open_duel):
+    seed_site(live, closed=0)
+    if open_duel:
+        seed_open_duels(live)
+    sql = "SELECT * FROM painting WHERE kind = 'face' ORDER BY id"
+    faces = rows(live, sql)
+    assert len(faces) == len(NAMES) * 2
+
+    prepare(source, target)
+
+    assert MARK.encode() not in target.read_bytes()
+    with closing(open_db_frontdesk(target)) as db:
+        assert rows(db, sql) == faces
+        assert rows(db, "SELECT count(*) FROM painting WHERE kind = 'answer'") == [(0,)]
+        assert rows(db, "SELECT count(*) FROM matchup") == [(0,)]
+
+
 def test_no_reader_is_in_the_copy(live, source, target):
     """The votes stay as the site keeps them after a closing. Also none of a duel that has closed but has not been erased yet: it still has its salt and its numbers."""
     seed_site(live)
