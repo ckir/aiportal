@@ -261,15 +261,15 @@ def test_the_application_starts_from_the_preview_settings(tmp_path): ... # their
 - [ ] agy reads the new Greek wordings; the owner reads all the Greek (the page given on 2026-12-31 and the additions).
 - [ ] Accessibility pass on five pages: headings in order, names of controls, focus visible on red and on white.
 - [ ] Capstone over part A and part B together (`afdcc32..HEAD`) until green, the owner confirms; ledger, marker. Then the test audit.
-- [ ] **With the owner's yes to the server work:** the preview goes up. The owner tries, on the phone: four votes, one skip, the glass, both languages; the daughter too, if they like. An iPhone if one is at hand, else Safari stays untested and is said so. What they say is mended and the preview renewed.
+- [ ] **With the owner's yes to the server work:** the preview goes up. The owner tries, on the phone: four votes, one skip, the glass, both languages; the daughter too, if they like. An iPhone if one is at hand, else Safari stays untested and is said so. What they say is mended and the preview renewed. Withdrawal is proved there: a portrait withdrawn, its paintings 404 at the next request, restored.
 
 ### Task 9: The release (each step only with the owner's yes to merge, push and release)
 
+- [ ] The preview is taken down as its README says, first of all: the step for Caddy below compares the live file with the shipped one and may find one line of difference only.
 - [ ] Merge, push, the README's Caddy step, `release.py`, in the order of the README; the newsroom at rest before.
 - [ ] At once afterwards, because `release.py` has started the timers and `faces-repaint` gives way to a firing: stop `aiportal-newsroom.timer`, wait until its service is at rest, `aiportal faces-repaint` in the newsroom's checkout (about three minutes; until then faces stand without the close view), start the timer again. Afterwards the database is asked: no face is left of another `WAY`; one that failed shows nowhere else, it would only lack its close view on its day. The open duel's answers are repainted by its next firing; until then the former ones are shown.
-- [ ] Live checks: every address of the sitemap of links; browser rules, `no-store`, a year for static files, compression; an open duel's paintings and strokes 404 without a vote, equal to those of a duel that does not exist; withdrawal is proved on the preview, by a portrait withdrawn and restored there.
+- [ ] Live checks: every address of the sitemap of links; browser rules, `no-store`, a year for static files, compression; an open duel's paintings and strokes 404 without a vote, equal to those of a duel that does not exist; (withdrawal was proved on the preview, in Task 8).
 - [ ] PageSpeed on `/`, `/el/`, `/interviews/1`, `/models/gpt-oss-120b`, phone and desktop, beside release 1's figures (front 100/100/100/90, 0.9 s; model 97/100/100/91, 2.6 s). A figure that got worse is looked into and told.
-- [ ] The preview is taken down as its README says.
 
 ## Going back
 
@@ -307,3 +307,5 @@ Panel round 3 (agy, 2026-12-31, 1 blocker, 2 material, 2 minor), all folded; its
 Panel round 4 (agy, 2026-12-31, no blocker, 4 material, 1 minor), all folded.
 
 Panel round 5 (agy, 2026-12-31, 1 blocker, 2 material, 1 minor, all for readers without eyes or mouse, and the wait before the flight), all folded.
+
+Panel round 6 (agy, 2026-12-31, 1 blocker, about the order of preview and release), folded. The last round by the cap; none was wholly without a finding.
