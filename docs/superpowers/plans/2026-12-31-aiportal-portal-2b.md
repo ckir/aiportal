@@ -38,7 +38,7 @@
 - Ruling 7: a closed duel's card shows the face, else the plain portrait, else nothing.
 - Ruling 8: a face painted another way sends no close view. After the release this lasts until `faces-repaint` is through: 161 s for fourteen faces, measured on a copy.
 - Ruling 9: a stroke piece is `[label, href, language]`; the label is wholly in that language.
-- Ruling 10, **for the owner to confirm**: on duel cards, interview heads and the models' table a Greek face names no translator; it links to the model's page, where the full credit stands. The spec says this of the front page's small faces; its acceptance table says "every Greek face names its translators".
+- Ruling 10, confirmed by the owner on 2026-12-31: on duel cards, interview heads and the models' table a Greek face names no translator; it links to the model's page, where the full credit stands. The spec says this of the front page's small faces; its acceptance table says "every Greek face names its translators".
 - Deferred: no test for the singular line `delivered_one` (Task 3 adds it).
 
 ## Settled with agy (2026-12-31, `.clavity/seams/portal2b-forks-first.md`)
@@ -49,7 +49,7 @@
 | Addresses that change | `static_url_path=f"/static/{hash}"` with one hash over all files, computed at start; an old hash is a 404 with `no-store` |
 | Preview | Units in `/run/systemd/system` with `DynamicUser=yes`, a folder of their own, no way to the live data; Caddy asks for the password on every address |
 | Duels to try in the preview | Copies of closed duels. A closed duel opened again would hide every face painted from it (`paintings.py`, `VISIBLE`) |
-| Who builds | agy the script (it built the strokes); Claude the look, the fonts, the server's side, and the browser tests, written before the script by somebody else than its author. **For the owner to confirm:** the spec gave the vote to Claude |
+| Who builds | agy the script (it built the strokes); Claude the look, the fonts, the server's side, and the browser tests, written before the script by somebody else than its author. Confirmed by the owner on 2026-12-31; the spec had given the vote to Claude |
 
 ## Not carried over from the demo's `app.js`
 
