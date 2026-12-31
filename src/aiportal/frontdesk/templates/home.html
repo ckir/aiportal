@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block description %}{{ t("description_home") | short }}{% endblock %}
 {% block content %}
-  {% from "_text.html" import dated, link, listed with context %}
+  {% from "_text.html" import dated, link, listed, marked with context %}
   {% macro latest() %}
         <h2>{{ t("latest_interview") }}</h2>
         {{ listed([front.latest]) }}
@@ -68,7 +68,11 @@
       {% endif %}
       {% if (duel and duel.credit) or front.others %}
       <div class="beside">
-        {% if duel and duel.credit %}<p class="meta">{{ duel.credit }} <a class="original" href="{{ duel.original }}">{{ t("original") }}</a></p>{% endif %}
+        {% if duel and duel.credit %}
+        {# On a phone this comes after the face, which has a credit of its own: the question says whose this one is. #}
+        <h2 class="whose">{{ marked(duel.line.title, duel.line.title_language) }}</h2>
+        <p class="meta">{{ duel.credit }} <a class="original" href="{{ duel.original }}">{{ t("original") }}</a></p>
+        {% endif %}
         {% if front.others %}
         <h2>{{ t("also_open") }}</h2>
         {{ listed(front.others) }}
@@ -77,6 +81,8 @@
       {% endif %}
     </div>
     {% if front.faces %}
+    {# Seen without a heading, but a screen reader should not take the faces for part of the duel. #}
+    <h2 class="unseen">{{ t("models") }}</h2>
     <ul class="faces">
       {% for face in front.faces %}
       <li><a href="{{ face.link }}"><img src="{{ face.picture.source }}" alt="{{ face.picture.alt }}" width="{{ face.picture.side }}" height="{{ face.picture.side }}" loading="lazy"> <span>{{ face.name }}</span></a></li>

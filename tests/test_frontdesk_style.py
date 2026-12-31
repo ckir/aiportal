@@ -76,7 +76,7 @@ def test_there_are_no_other_places():
 
 def test_nothing_moves_for_a_reader_who_wants_no_motion():
     outside = re.sub(r"@media \(prefers-reduced-motion: no-preference\) \{.*?\n\}", "", CSS, flags=re.DOTALL)
-    assert outside != CSS and not re.search(r"\b(animation|transition)\b", outside)
+    assert outside != CSS and not re.search(r"\b(animation|transition)\b(?!: none)", outside)
 
 
 # The contrasts.
@@ -193,6 +193,23 @@ def test_one_width_divides_narrow_from_wide():
     for path in (FRONTDESK / "templates").glob("*.html"):
         widths += re.findall(r"\((m(?:in|ax)-width: [^)]*)\)", path.read_text(encoding="utf-8"))
     assert set(widths) == {"min-width: 50rem"}
+
+
+def test_no_column_grows_to_its_longest_word():
+    # `1fr` alone means `minmax(auto, 1fr)`, and so does a grid without columns: a long word would widen the page.
+    for selector, declared in RULES:
+        columns = declared.get("grid-template-columns", "")
+        assert "1fr" not in re.sub(r"minmax\([^,]+, 1fr\)", "", columns), selector
+        if declared.get("display") == "grid":
+            assert columns, selector
+
+
+def test_what_is_cut_for_a_phone_is_whole_on_paper():
+    """A sheet of A4 is narrower than 50rem, so the rules of the narrow half are for a screen alone."""
+    [narrow] = re.findall(r"@media screen \{\n  @media not all and \(min-width: 50rem\) \{(.*?)\n  \}\n\}", CSS, re.DOTALL)
+    everywhere = CSS.replace(narrow, "")
+    assert "line-clamp" in narrow and "article + article { display: none; }" in narrow
+    assert "line-clamp" not in everywhere and "article + article" not in everywhere
 
 
 def test_greek_on_an_english_page_is_in_the_reader_s_own_font():

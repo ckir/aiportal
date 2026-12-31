@@ -32,6 +32,7 @@ from frontdesk_data import (
     add_matchup,
     add_painting,
     add_portrait,
+    add_translation,
     add_votes,
     entry_ids,
 )
@@ -375,6 +376,24 @@ def test_a_face_of_another_way_of_painting_has_no_close_view(app, db, clock):
             for mark in ('<img class="near"', "/paintings/alpha-1/en/near.webp"):
                 assert (mark in block) is there, (path, way, mark)
             assert ("near" in block) is there and block.count("<img") == (2 if there else 1), (path, way)
+
+
+def test_the_duels_credit_says_whose_it_is(app, db):
+    """On a phone it comes after the face, which has a credit of its own."""
+    add_faces(db)
+    matchup = add_matchup(db, prompt="A new question?", prompt_el="Μια νέα ερώτηση;")
+    add_translation(db, "duel", matchup)
+    text = page("/el/")
+    [beside] = re.findall(r'<div class="beside">(.*?)</div>', text, re.DOTALL)
+    assert text.index('class="face-of-day"') < text.index('class="beside"')
+    assert re.match(r'\s*<h2 class="whose">Μια νέα ερώτηση;</h2>\s*<p class="meta">Μετάφραση ', beside)
+    assert 'class="whose"' not in page("/")
+
+
+def test_the_small_faces_have_a_heading_for_who_cannot_see_them(app, db):
+    add_faces(db)
+    for prefix, language in (("/", "en"), ("/el/", "el")):
+        assert re.search(rf'<h2 class="unseen">{words("models", language)}</h2>\s*<ul class="faces">', page(prefix))
 
 
 @pytest.mark.parametrize("prefix", ["/", "/el/"])

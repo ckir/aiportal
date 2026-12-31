@@ -38,8 +38,11 @@ from aiportal.roster import Editor, Roster
 NOW = T0 + timedelta(hours=30)
 PROMPT = "What would you keep, if the whole town had to move to the other shore?"
 PROMPT_EL = "Τι θα κρατούσατε, αν ολόκληρη η πόλη έπρεπε να μετακομίσει στην απέναντι ακτή;"
-CLOSED_PROMPT = "Which sound would you miss first?"
-CLOSED_PROMPT_EL = "Ποιος ήχος θα σας έλειπε πρώτος;"
+# As long as a word gets when a model forgets its spaces: no page may be widened by it.
+LONG_WORD = "clang" * 16
+CLOSED_PROMPT = f"Which sound would you miss first, {LONG_WORD}?"
+LONG_WORD_EL = "ντανγκ" * 14
+CLOSED_PROMPT_EL = f"Ποιος ήχος θα σας έλειπε πρώτος, {LONG_WORD_EL};"
 
 
 @dataclass(frozen=True)
@@ -125,7 +128,12 @@ def _portrait_words(model: Model) -> str:
 
 
 def _closed_answer(model: Model) -> str:
-    return _text(model, 6, 3)
+    text = _text(model, 6, 3)
+    if model is UNPAINTED:  # the strokes of the others have no room for such a word
+        last = f"The {model.thing} says {LONG_WORD}."
+        _GREEK[last] = f"Το {model.thing_el} λέει {LONG_WORD_EL}."
+        text += f"\n\n{last}"
+    return text
 
 
 def _open_answer(model: Model) -> str:

@@ -111,7 +111,8 @@ a:hover { text-decoration-thickness: 2px; text-decoration-color: currentcolor; }
 
 .meta { color: var(--quiet); font-size: 0.95rem; text-wrap: pretty; }
 
-.label { color: var(--quiet); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; }
+/* The browser makes the capitals, and in Greek leaves out their accents. */
+.label { color: var(--quiet); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 
 .notice { max-width: var(--measure); padding-left: 0.9rem; border-left: 3px solid var(--line); text-wrap: pretty; }
 /* A page that says nothing else says it large: a refusal, an error, a site with nothing published yet. */
@@ -152,6 +153,9 @@ button:disabled { cursor: default; opacity: 0.6; }
 
 /* Out of sight but still pressed by Enter: browsers pass over a button that is not displayed or visible. */
 .stay { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+
+/* Headings that only a screen reader needs. */
+.unseen, .no-face .whose { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 
 /* The head and the foot */
@@ -284,7 +288,9 @@ h1 + .matchups { margin-top: 1.2rem; }
 
 /* The front page */
 
-.front { display: grid; gap: 1rem; }
+/* Here and in every grid below a column may be narrower than its longest word, which is then broken: a column of
+   `1fr` alone, or none given, grows to the word and pushes the page sideways. */
+.front { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 
 .kick { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.9rem; margin-bottom: 0.5rem; }
 .kick h1 { font-size: 1rem; font-weight: 600; line-height: 1.5; letter-spacing: 0; }
@@ -302,7 +308,7 @@ h1 + .matchups { margin-top: 1.2rem; }
 .none > .meta { margin-top: 0.4rem; }
 
 /* Each opening is a slip of paper, and the whole slip is its link. */
-.slips { display: grid; gap: 0.55rem; margin: 1.3rem 0 1rem; }
+.slips { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; margin: 1.3rem 0 1rem; }
 .slips article { position: relative; padding: 0.9rem 1.15rem 1rem; text-wrap: pretty; }
 .slips h3 { color: var(--quiet); font-size: 0.9rem; font-weight: 600; }
 .slips .meta { font-size: 0.9rem; }
@@ -321,13 +327,16 @@ h1 + .matchups { margin-top: 1.2rem; }
 .original { display: inline-block; }
 
 .beside h2 { margin: 1.2rem 0 0.6rem; }
+/* Where the face comes between, the duel's credit is set apart from the face's and headed by the duel's question. */
+.beside .whose { margin: 0.8rem 0 0.3rem; padding-top: 0.9rem; border-top: 1px solid var(--line); font-size: 1.1rem; }
+.whose + .meta { font-size: 0.9rem; }
 
 .faces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem 0.8rem; margin-top: 2rem; list-style: none; }
 .faces a { display: block; font-size: 0.95rem; line-height: 1.25; text-decoration: none; }
 .faces a:hover span { text-decoration: underline; }
 .faces img { width: 100%; margin-bottom: 0.55rem; }
 
-.lists { display: grid; gap: 2.5rem; margin-top: 3rem; }
+.lists { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.5rem; margin-top: 3rem; }
 .lists h2 { margin-bottom: 0.7rem; }
 .lists section > .meta { margin-top: 0.4rem; }
 
@@ -340,7 +349,8 @@ h1 + .matchups { margin-top: 1.2rem; }
 .reaction { color: var(--strong); font-size: 1.2rem; }
 
 /* Side by side as long as each card keeps a readable line, else one under the other: the factor makes the basis
-   either far below nothing or far wider than the row. So it holds for two cards as for four. */
+   either far below nothing or far wider than the row. Four in one row need a wider one than three; until there is
+   room they stand two and two. */
 .cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: clamp(1rem, 1.6vw, 1.6rem); }
 .card {
   --inside: clamp(1.1rem, 1.6vw, 1.5rem);
@@ -350,6 +360,7 @@ h1 + .matchups { margin-top: 1.2rem; }
   padding: var(--inside);
   scroll-margin-top: 1rem;
 }
+.cards:has(> :nth-child(4)) > .card { flex-basis: max((40rem - 100%) * 999, min((76rem - 100%) * 999, 45%)); }
 .card > .canvas, .card > .face, .card > .portrait { margin: calc(-1 * var(--inside)) calc(-1 * var(--inside)) 0.9rem; }
 .card > div > a { display: block; }
 .card > div > a > img { width: 100%; aspect-ratio: 1; }
@@ -372,6 +383,7 @@ h1 + .matchups { margin-top: 1.2rem; }
 .matchup form > p { margin: 1.6rem 0 1rem; }
 .consent { max-width: 40rem; }
 .consent label { display: flex; gap: 0.75rem; min-height: 2.75rem; padding: 0.5rem 0; cursor: pointer; }
+.consent span { min-width: 0; }
 .consent input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--rose); }  /* ticked, it must not sink into the wall */
 .consent p { margin: 0.5rem 0; }
 
@@ -393,11 +405,20 @@ figcaption > .meta { margin-top: 1rem; }
   .by-touch { display: inline; }
 }
 .heard blockquote { font-size: clamp(1.25rem, 1.7vw, 1.6rem); font-weight: 350; line-height: 1.32; }
-.heard mark { background: none; color: var(--strong); }
+/* The words of the stroke under the glass, on a strip of paper. */
+.heard mark {
+  padding: 0.05em 0.25em;
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 500;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 .heard .beneath { margin-top: 0.6rem; font-size: 0.95rem; }
 .heard .from { margin: 0.8rem 0 1rem; font-size: 0.98rem; }
 
 dl { display: flex; flex-wrap: wrap; gap: 1.1rem 2.6rem; margin-top: 2.2rem; }
+dl > div { min-width: 0; }
 dt { color: var(--quiet); font-size: 0.95rem; }
 dd { color: var(--strong); font-size: 1.35rem; line-height: 1.3; }
 .column > h2 { margin: 2.4rem 0 0.7rem; }
@@ -422,49 +443,58 @@ th, td { padding: 0.7rem 0.6rem; text-align: left; }
 td[data-name] { font-size: 0.98rem; }
 th { color: var(--quiet); font-size: 0.9rem; font-weight: 400; }
 tbody tr { border-top: 1px solid var(--line); }
-.who a { font-size: 1.15rem; }
+/* The names stand under each other, whether a model has a face or not. */
+.who { position: relative; min-width: 12.5rem; }
+table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
+.who .thumb { position: absolute; inset-block: 0; left: 0.6rem; margin-block: auto; }
+.who a { min-width: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 
 
-@media not all and (min-width: 50rem) {
-  /* The whole first view of the front page has to hold the question, an opening and the face. */
-  .banner { padding-top: 0.5rem; font-size: 0.8rem; line-height: 1.25; }
-  /* The name has a line of its own, so that all the links and the switch find room in the next one, Greek too. */
-  nav { gap: 0 0.65rem; padding-bottom: 0.3rem; font-size: clamp(0.8rem, 3.55vw, 0.9rem); line-height: 1.3; }
-  nav a { padding: 0.25rem 0; }
-  nav .brand { flex: 0 0 100%; padding: 0.15rem 0 0; font-size: 1.25rem; line-height: 1.2; }
+/* Of a screen alone: a sheet of A4 is as narrow, and on it nothing is cut or left out. */
+@media screen {
+  @media not all and (min-width: 50rem) {
+    /* The whole first view of the front page has to hold the question, an opening and the face. */
+    .banner { padding-top: 0.5rem; font-size: 0.8rem; line-height: 1.25; }
+    /* The name has a line of its own, so that all the links and the switch find room in the next one, Greek too. */
+    nav { gap: 0 0.65rem; padding-bottom: 0.3rem; font-size: clamp(0.8rem, 3.55vw, 0.9rem); line-height: 1.3; }
+    nav a { padding: 0.25rem 0; }
+    nav .brand { flex: 0 0 100%; padding: 0.15rem 0 0; font-size: 1.25rem; line-height: 1.2; }
 
-  .home main { padding-top: 0.2rem; }
-  .front { gap: 0.7rem; }
-  .kick { margin-bottom: 0.2rem; font-size: 0.85rem; }
-  .kick h1, .kick .meta { font-size: 0.85rem; }
-  .slips { gap: 0.4rem; margin: 0.7rem 0 0.6rem; }
-  .slips article { padding: 0.6rem 0.9rem 0.7rem; }
-  /* One opening, cut after three lines; the others are read on the duel's own page. */
-  .slips article:first-child p:last-child { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
-  .slips article + article { display: none; }
-  /* Of a result all authors are shown, each with its votes. */
-  .result .slips article + article { display: block; }
-  .result .slips article + article p:last-child { overflow: hidden; height: 0; }
-  .day { display: none; }  /* when it closes matters more here */
-  .hidden-authors { margin-bottom: 0.5rem; font-size: 0.8rem; text-wrap: balance; }
-  .go { display: block; padding: 0.7rem 0.5rem; }
-  .face-of-day > a { width: min(100%, 48vh); margin: 0 auto; }
+    .home main { padding-top: 0.2rem; }
+    .front { gap: 0.7rem; }
+    .kick { margin-bottom: 0.2rem; font-size: 0.85rem; }
+    .kick h1, .kick .meta { font-size: 0.85rem; }
+    .slips { gap: 0.4rem; margin: 0.7rem 0 0.6rem; }
+    .slips article { padding: 0.6rem 0.9rem 0.7rem; }
+    /* One opening, cut after three lines; the others are read on the duel's own page. */
+    .slips article:first-child p:last-child { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+    .slips article + article { display: none; }
+    /* Of a result all authors are shown, each with its votes. */
+    .result .slips article + article { display: block; }
+    .result .slips article + article p:last-child { overflow: hidden; height: 0; }
+    .day { display: none; }  /* when it closes matters more here */
+    .hidden-authors { margin-bottom: 0.5rem; font-size: 0.8rem; text-wrap: balance; }
+    .go { display: block; padding: 0.7rem 0.5rem; }
+    .face-of-day > a { width: min(100%, 48vh); margin: 0 auto; }
 
-  .matchup .skip { width: 100%; }
-  .card > button { width: 100%; }
+    .matchup .skip { width: 100%; }
+    .card > button { width: 100%; }
 
-  /* The painting takes the whole width of the screen. */
-  .sitter .canvas, .sitter .plain { margin: 0 calc(-1 * var(--edge)); }
+    /* The painting takes the whole width of the screen. */
+    .sitter .canvas, .sitter .plain { margin: 0 calc(-1 * var(--edge)); }
 
-  /* Six columns do not fit: each model becomes a line of its own, its numbers with their names. */
-  thead { display: none; }
-  table, tbody { display: block; }
-  tr { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; padding: 0.9rem 0; }
-  tbody tr:first-child { border-top: 0; }
-  td { padding: 0; font-size: 0.95rem; }
-  td:empty { display: none; }
-  .who { display: flex; flex: 1 1 calc(100% - 3rem); align-items: center; gap: 0.7rem; }
-  td[data-name]::before { color: var(--quiet); content: attr(data-name) " "; }
+    /* Six columns do not fit: each model becomes a line of its own, its numbers with their names. */
+    thead { display: none; }
+    table, tbody { display: block; }
+    tr { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; padding: 0.9rem 0; }
+    tbody tr:first-child { border-top: 0; }
+    td { padding: 0; font-size: 0.95rem; }
+    td:empty { display: none; }
+    .who { display: flex; flex: 1 1 calc(100% - 3rem); align-items: center; min-width: 0; }
+    table:has(.thumb) .who { height: auto; min-height: 3.25rem; padding-left: 3.95rem; }
+    .who .thumb { left: 0; }
+    td[data-name]::before { color: var(--quiet); content: attr(data-name) " "; }
+  }
 }
 
 @media (min-width: 50rem) {
@@ -474,14 +504,16 @@ tbody tr { border-top: 1px solid var(--line); }
     gap: 1.2rem clamp(1.5rem, 4vw, 4.5rem);
   }
   .face-of-day { grid-area: 1 / 2 / span 2; }
+  /* The credit stands right under its duel: only a screen reader still needs the heading. */
+  .beside .whose { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   .no-face .slips { grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: clamp(0.8rem, 1.4vw, 1.4rem); }
 
   /* Up to eight in one row that fills the wall, more in even rows; a few do not grow over their size. */
   .faces { grid-template-columns: repeat(auto-fit, minmax(8.75rem, 1fr)); gap: clamp(0.8rem, 1.4vw, 1.4rem); }
   .faces:not(:has(> :nth-child(6))) { grid-template-columns: repeat(5, minmax(0, 15rem)); }
-  .faces:has(> :nth-child(6):last-child) { grid-template-columns: repeat(6, 1fr); }  /* never five and one */
-  .faces:has(> :nth-child(9)) { grid-template-columns: repeat(5, 1fr); }
-  .faces:has(> :nth-child(11)) { grid-template-columns: repeat(6, 1fr); }
+  .faces:has(> :nth-child(6):last-child) { grid-template-columns: repeat(6, minmax(0, 1fr)); }  /* never five and one */
+  .faces:has(> :nth-child(9)) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .faces:has(> :nth-child(11)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .lists { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 3rem clamp(1.5rem, 4vw, 4.5rem); }
 
   /* The painting at the left; beside it, down at its foot, the name and what is said of it. */
@@ -498,7 +530,6 @@ tbody tr { border-top: 1px solid var(--line); }
   figcaption > .meta { grid-area: 3 / 2; }
   figcaption > .sheet { grid-area: 4 / 1 / auto / span 2; justify-self: center; width: 100%; max-width: var(--sheet); margin-top: 3rem; }
 
-  .who { display: flex; align-items: center; gap: 0.9rem; min-width: 12.5rem; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -577,5 +608,7 @@ tbody tr { border-top: 1px solid var(--line); }
   .sheet, .slips article { padding: 0; }
   .card { --inside: 0rem; }
   .card img, .sitter .portrait img { max-width: 20rem; }
+  /* Printed at once, the face is the whole one. */
+  .zoom[class*="near-"] { animation: none; }
   nav, .seal, button, .consent, .go, .heard, .near { display: none; }
 }
