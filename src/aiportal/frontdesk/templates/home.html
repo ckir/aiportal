@@ -1,42 +1,78 @@
 {% extends "base.html" %}
 {% block description %}{{ t("description_home") | short }}{% endblock %}
+{% macro title(line) %}<a href="{{ line.link }}"{% if line.title_language != language %} lang="{{ line.title_language }}"{% endif %}>{{ line.title }}</a>{% endmacro %}
+{% macro dated(line) %}{% set date = line.published_at | day %}<time datetime="{{ date }}">{{ date }}</time>{% if line.note %} · {{ line.note }}{% endif %}{% endmacro %}
+{% macro listed(lines) %}
+<ul class="matchups">
+  {% for line in lines %}
+  <li>
+    {{ title(line) }}
+    <span class="meta">{{ dated(line) }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
 {% block content %}
-  {% if not published %}
+  {% if not front.published %}
     <p class="notice">{{ t("nothing_published") }}</p>
   {% else %}
     <h1>{{ t("open_for_voting") }}</h1>
-    {% if not open_matchups %}<p class="notice">{{ t("none_open") }}</p>{% endif %}
-    <ul class="matchups">
-      {% for view, time_left in open_matchups %}
-        {% set date = view.published_at | day %}
-        <li>
-          <a href="{{ url_for('matchup', matchup_id=view.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ view.prompt_text }}</a>
-          <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ t("closes_in", time=time_left) }}</span>
-        </li>
-      {% endfor %}
-    </ul>
-    {% if latest %}
-      {% set date = latest.published_at | day %}
-      <h2>{{ t("latest_interview") }}</h2>
-      <ul class="matchups">
-        <li>
-          <a href="{{ url_for('interview', interview_id=latest.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ latest.display_name }}: {{ latest.group_title }}</a>
-          <span class="meta"><time datetime="{{ date }}">{{ date }}</time></span>
-        </li>
-      </ul>
-      <p class="meta"><a href="{{ url_for('interviews') }}">{{ t("all_interviews") }}</a></p>
+    {% if not front.duel or not front.duel.open %}<p class="notice">{{ t("none_open") }}</p>{% endif %}
+    {% if front.duel %}
+      {% set duel = front.duel %}
+      <p class="label">{% if duel.open %}{{ t("prompt_label") }}{% else %}{{ t("latest_result") }}{% endif %}</p>
+      <h2>{{ title(duel.line) }}</h2>
+      <p class="meta">{{ dated(duel.line) }}</p>
+      {# Every link of the block leads to the duel, none to an answer. #}
+      <div class="columns">
+        {% for opening in duel.openings %}
+          <article>
+            <h3>{{ opening.heading }}</h3>
+            {% if opening.share %}<p class="meta">{{ opening.share }}</p>{% endif %}
+            <p{% if duel.openings_language != language %} lang="{{ duel.openings_language }}"{% endif %}><a href="{{ duel.line.link }}">{{ opening.text }}</a></p>
+          </article>
+        {% endfor %}
+      </div>
+      {% if duel.credit %}<p class="meta">{{ duel.credit }} <a class="original" href="{{ duel.original }}">{{ t("original") }}</a></p>{% endif %}
+      {% if duel.open %}
+        <p>{{ t("authors_hidden") }}</p>
+        <p><a href="{{ duel.line.link }}">{{ t("read_and_vote") }}</a></p>
+      {% endif %}
     {% endif %}
-    {% if recent %}
-      <h2>{{ t("recent_results") }}</h2>
-      <ul class="matchups">
-        {% for view, authors in recent %}
-          {% set date = view.published_at | day %}
-          <li>
-            <a href="{{ url_for('matchup', matchup_id=view.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ view.prompt_text }}</a>
-            <span class="meta"><time datetime="{{ date }}">{{ date }}</time> · {{ authors | join(', ') }}</span>
-          </li>
+    {% if front.others %}
+      <h2>{{ t("also_open") }}</h2>
+      {{ listed(front.others) }}
+    {% endif %}
+    {% if front.large %}
+      {% set face = front.large %}
+      {# A heading of its own, so that no face seems to belong to the duel above. #}
+      <h2>{{ t("models") }}</h2>
+      <div class="face-of-day">
+        <a href="{{ face.link }}">
+          <div class="frame">
+            <img src="{{ face.picture.source }}" alt="{{ face.picture.alt }}" width="{{ face.picture.side }}" height="{{ face.picture.side }}" fetchpriority="high">
+            <div class="near near-{{ face.place }}"><img src="{{ face.near.source }}" alt="{{ face.near.alt }}" width="{{ face.near.side }}" height="{{ face.near.side }}"></div>
+          </div>
+        </a>
+        <p><a href="{{ face.link }}">{{ face.name }}</a> <span class="meta">{{ t("face_of_day") }}</span></p>
+        {% if face.credit %}<p class="meta">{{ face.credit }}</p>{% endif %}
+      </div>
+    {% endif %}
+    {% if front.faces %}
+      <ul class="faces">
+        {% for face in front.faces %}
+          <li><a href="{{ face.link }}"><img src="{{ face.picture.source }}" alt="{{ face.picture.alt }}" width="{{ face.picture.side }}" height="{{ face.picture.side }}" loading="lazy"> <span>{{ face.name }}</span></a></li>
         {% endfor %}
       </ul>
+    {% endif %}
+    {% if front.latest %}
+      <h2>{{ t("latest_interview") }}</h2>
+      {{ listed([front.latest]) }}
+      <p class="meta"><a href="{{ url_for('interviews') }}">{{ t("all_interviews") }}</a></p>
+    {% endif %}
+    {% if front.recent %}
+      <h2>{{ t("recent_results") }}</h2>
+      {{ listed(front.recent) }}
     {% endif %}
   {% endif %}
 {% endblock %}

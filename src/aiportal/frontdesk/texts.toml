@@ -41,6 +41,26 @@ el = "Δεν έχει δημοσιευτεί τίποτα ακόμη."
 en = "Open for voting"
 el = "Ανοιχτές για ψήφο"
 
+[also_open]
+en = "Also open for voting"
+el = "Ανοιχτές επίσης για ψήφο"
+
+[latest_result]
+en = "Latest result"
+el = "Τελευταίο αποτέλεσμα"
+
+[authors_hidden]
+en = "The authors stay hidden until you vote."
+el = "Οι συντάκτες μένουν κρυφοί μέχρι να ψηφίσετε."
+
+[read_and_vote]
+en = "Read the answers and vote"
+el = "Διαβάστε τις απαντήσεις και ψηφίστε"
+
+[face_of_day]
+en = "One of our models, a new one each day"
+el = "Ένα από τα μοντέλα μας, κάθε μέρα και άλλο"
+
 [none_open]
 en = "No matchup is open for voting right now."
 el = "Καμία αναμέτρηση δεν είναι ανοιχτή για ψήφο αυτή τη στιγμή."
@@ -244,6 +264,10 @@ el = "Το μοντέλο {name}, ζωγραφισμένο με τα λόγια 
 [face_alt]
 en = "{name}, painted with its own words"
 el = "Το μοντέλο {name}, ζωγραφισμένο με τα δικά του λόγια"
+
+[face_words_english]
+en = "The words in this painting are the English ones."
+el = "Τα λόγια σε αυτή τη ζωγραφιά είναι τα αγγλικά."
 
 [not_translated]
 en = "The answers of this duel are not in Greek yet; you read them in English."

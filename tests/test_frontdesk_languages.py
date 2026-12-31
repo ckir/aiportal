@@ -23,7 +23,15 @@ from frontdesk_app import (
     remove_database,
     text_of,
 )
-from frontdesk_data import T0, add_interview, add_matchup, add_portrait, add_votes
+from frontdesk_data import (
+    T0,
+    add_interview,
+    add_matchup,
+    add_painting,
+    add_portrait,
+    add_translation,
+    add_votes,
+)
 
 from aiportal.frontdesk import texts as catalogue
 from aiportal.frontdesk.app import create_app
@@ -133,8 +141,19 @@ def greek_pages(db, clock, monkeypatch, roster):
     assert delivered in seen[-1]
     with monkeypatch.context() as patch:
         seen += refused_requests(made, patch)
+    # The front page and the list of models with an English face, then with a Greek one and Greek openings.
+    add_painting(db, editor_id="alpha-1")
+    seen += [says(browser().get("/el/"), "face_words_english"), page("/el/models")]
+    portrait = db.execute("SELECT id FROM portrait").fetchone()[0]
+    add_painting(db, editor_id="alpha-1", language="el",
+                 sources=[("translation", add_translation(db, "portrait", portrait, translator="Epsilon"))])
+    for number in (made["open"], made["closed"]):
+        add_translation(db, "duel", number)
+    seen += [says(browser().get("/el/"), "authors_hidden"), page("/el/models")]
+    assert seen[-2].count('class="original"') == 1 and "/paintings/alpha-1/el/middle.webp" in seen[-2]
     clock.advance(days=2)
     seen.append(says(browser().get("/el/"), "none_open"))
+    assert seen[-1].count('class="original"') == 1
     for name in ("no_requests", "nothing_under_byline"):
         says(browser().get("/el" + bare), name)  # the page is among those above
     return seen
@@ -209,6 +228,88 @@ def test_a_models_english_is_marked_as_such_on_greek_pages(app, db):
     assert '<div class="text" lang="en">' in page(f"/el/interviews/{made['interview']}")
     for path in pieces(made):
         assert ' lang="en"' not in page(path).replace('<html lang="en">', "")
+
+
+def blocks(text):
+    """The answers on the front page."""
+    return re.findall(r"<article>(.*?)</article>", text, re.DOTALL)
+
+
+def test_a_greek_front_with_a_translated_duel_names_the_translator_once(app, db):
+    made = add_matchup(db, texts=["One.", "Two.", "Three."])
+    add_translation(db, "duel", made, translator="Delta + Epsilon")
+    text = page("/el/")
+    found = blocks(text)
+    assert len(found) == 3 and all("Ελληνικά: " in block and "lang=" not in block for block in found)
+    credit = translated_by(["Delta + Epsilon"], "el")
+    link = f'<a class="original" href="/matchup/{made}">{TEXTS["original"]["el"]}</a>'
+    assert text.count(credit) == text.count(link) == text.count('class="original"') == 1
+    assert not any(credit in block or link in block for block in found)
+    assert found[-1] in text.split(credit)[0]
+    english = page("/")
+    assert 'class="original"' not in english and "Delta" not in english and "Ελληνικά: " not in english
+
+
+@pytest.mark.parametrize("how", ["making", "withdrawn", "a text is missing", "none"])
+def test_a_greek_front_with_a_duel_not_wholly_translated_shows_marked_english(app, db, how):
+    made = add_matchup(db, texts=["One.", "Two.", "Three."])
+    if how != "none":
+        translation = add_translation(db, "duel", made, state="public" if how == "a text is missing" else how)
+        if how == "a text is missing":
+            db.execute("DELETE FROM translation_part WHERE translation_id = ? AND text_id ="
+                       " (SELECT max(id) FROM entry)", (translation,))
+    text = page("/el/")
+    found = blocks(text)
+    assert [re.search(r'<p lang="en"><a [^>]*>(.*?)</a></p>', block).group(1) for block in found] == [
+        "Three.", "Two.", "One."]
+    assert "Ελληνικά: " not in text and 'class="original"' not in text and "Delta" not in text
+    assert 'lang="en"' not in "".join(blocks(page("/")))
+
+
+@pytest.mark.parametrize("hours", [1, 25])
+def test_prompts_and_titles_are_greek_where_they_are_stored_and_else_marked_english(app, db, clock, hours):
+    """The duel shown, the lists of the front page and the arena; open and closed."""
+    for days, greek in ((0, None), (0.01, "Πρώτο;"), (3, None), (4, "Δεύτερο;")):
+        made = add_matchup(db, published_at=T0 - timedelta(days=days), prompt=f"Prompt {days}?")
+        db.execute("UPDATE matchup SET prompt_text_el = ? WHERE id = ?", (greek, made))
+    add_interview(db, group_title="On memory", group_title_el="Για τη μνήμη")
+    clock.now = T0 + timedelta(hours=hours)
+    for path in ("/el/", "/el/arena"):
+        text = page(path)
+        for prompt in ("Prompt 0?", "Prompt 3?"):
+            assert re.search(rf'<a href="/el/matchup/\d+" lang="en">{re.escape(prompt)}</a>', text), prompt
+        for prompt in ("Πρώτο;", "Δεύτερο;"):
+            assert re.search(rf'<a href="/el/matchup/\d+">{prompt}</a>', text), prompt
+        assert "Prompt 0.01?" not in text and "Prompt 4?" not in text
+    for path in ("/", "/arena"):
+        text = page(path)
+        assert "Πρώτο;" not in text and "Prompt 0.01?" in text and "Prompt 4?" in text
+        assert ' lang="en"' not in text.replace('<html lang="en">', "")
+    assert re.search(r'<a href="/el/interviews/\d+">Alpha One: Για τη μνήμη</a>', page("/el/"))
+    assert re.search(r'<a href="/interviews/\d+">Alpha One: On memory</a>', page("/"))
+
+
+def test_an_interview_without_a_greek_title_is_marked_english(app, db):
+    add_interview(db, group_title="On memory", group_title_el="")
+    assert re.search(r'<a href="/el/interviews/\d+" lang="en">Alpha One: On memory</a>', page("/el/"))
+
+
+def test_the_large_face_says_on_the_greek_front_whose_words_it_holds(app, db):
+    portrait = add_portrait(db)
+    add_painting(db, editor_id="alpha-1")
+    english_words = TEXTS["face_words_english"]["el"]
+    text = page("/el/")
+    assert text.count(english_words) == 1 and "/paintings/alpha-1/en/middle.webp" in text
+    first = add_translation(db, "portrait", portrait, translator="Delta")
+    second = add_translation(db, "interview", add_interview(db), translator="Epsilon")
+    add_painting(db, editor_id="alpha-1", language="el", sources=[("translation", first), ("translation", second)])
+    text = page("/el/")
+    assert text.count(translated_by(["Delta", "Epsilon"], "el")) == 1 and english_words not in text
+    assert "/paintings/alpha-1/el/middle.webp" in text and "/paintings/alpha-1/el/near.webp" in text
+    assert TEXTS["face_alt"]["el"].format(name="Alpha One") in text
+    english = page("/")
+    assert "/paintings/alpha-1/en/middle.webp" in english
+    assert "Delta" not in english and TEXTS["face_words_english"]["en"] not in english
 
 
 def test_each_piece_names_itself_in_the_other_language(app, db):

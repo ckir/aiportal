@@ -5,16 +5,20 @@ import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from aiportal.frontdesk import face_store
 from aiportal.frontdesk.face_store import FaceView
 from aiportal.frontdesk.feed import display_name
-from aiportal.frontdesk.interview_store import interviews_of, stored_names
+from aiportal.frontdesk.interview_store import (
+    InterviewLine,
+    interviews_of,
+    stored_names,
+)
 from aiportal.frontdesk.portrait_store import PortraitView, public_portraits
-from aiportal.frontdesk.reading import Reading, duel_readings
+from aiportal.frontdesk.reading import Reading, duel_readings, opening
 from aiportal.frontdesk.store import EntryView, MatchupView, closed_entries_of
-from aiportal.frontdesk.texts import named
+from aiportal.frontdesk.texts import named, translated_by
 from aiportal.roster import Roster
 from aiportal.translations import Piece, shown
 
@@ -31,6 +35,11 @@ _DURATION = named("duration")
 _ANSWER_PAINTING_ALT = named("answer_painting_alt")
 _FACE_ALT = named("face_alt")
 _PORTRAIT_ALT = named("portrait_alt")
+_FACE_WORDS_ENGLISH = named("face_words_english")
+_CLOSES_IN = named("closes_in")
+_OPEN = named("open")
+_CLOSED = named("closed")
+_RECENT_RESULTS = 10
 # Control characters but for tab, newline and carriage return.
 _CONTROLS = dict.fromkeys((*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0x7F, 0xA0)))
 
@@ -144,8 +153,7 @@ def _author_picture(editor_id: str, name: str, faces: dict[str, FaceView], portr
     """The face, else the plain portrait, else none."""
     face, portrait = faces.get(editor_id), portraits.get(editor_id)
     if face is not None:
-        middle, small = (address("face_picture", editor_id=editor_id, shown=face.language, size=size)
-                         for size in ("middle", "small"))
+        middle, small = (_face_address(face, size, address) for size in ("middle", "small"))
         return Picture("face", middle, 640, words(_FACE_ALT, name=name), small=small)
     if portrait is not None:
         return Picture("portrait", address("portrait", portrait_id=portrait.id, small=False), 1024,
@@ -181,6 +189,170 @@ def duel_page(db: sqlite3.Connection, view: MatchupView, entries: Sequence[Entry
                           _share(entry.votes, total, words) if shares else None, entry.id == chosen))
     return DuelPage(*said(view.prompt_text, view.prompt_text_el, language), answers_language, tuple(cards),
                     _reaction_line(view, words))
+
+
+def small_picture(editor_id: str, name: str, faces: dict[str, FaceView], portraits: dict[str, PortraitView],
+                  words: Callable[..., str], address: Callable[..., str]) -> Picture | None:
+    """For a list of models: the small face, else the small plain portrait, else none."""
+    face, portrait = faces.get(editor_id), portraits.get(editor_id)
+    if face is not None:
+        return Picture("face", _face_address(face, "small", address), 240, words(_FACE_ALT, name=name))
+    if portrait is not None:
+        return Picture("portrait", address("portrait", portrait_id=portrait.id, small=True), 192,
+                       words(_PORTRAIT_ALT, model=name, painter=portrait.painter))
+    return None
+
+
+@dataclass(frozen=True)
+class Line:
+    """A duel or an interview in a list."""
+    link: str
+    title: str
+    title_language: str
+    published_at: datetime
+    note: str | None  # what stands after the date
+
+
+@dataclass(frozen=True)
+class Opening:
+    """The beginning of an answer. It holds nothing else, so that nothing about an author can be sent."""
+    heading: str  # "Editor n"; the author's name once the duel is closed
+    text: str
+    share: str | None
+
+
+@dataclass(frozen=True)
+class FrontDuel:
+    line: Line
+    open: bool
+    openings: tuple[Opening, ...]
+    openings_language: str  # of all alike
+    credit: str | None  # one for all: a duel is translated whole
+    original: str | None  # the address of the English duel, for translated openings
+
+
+@dataclass(frozen=True)
+class LargeFace:
+    name: str
+    link: str
+    place: int  # of the close detail
+    picture: Picture
+    near: Picture
+    credit: str | None
+
+
+@dataclass(frozen=True)
+class SmallFace:
+    name: str
+    link: str
+    picture: Picture
+
+
+@dataclass(frozen=True)
+class FrontPage:
+    published: bool
+    duel: FrontDuel | None
+    others: tuple[Line, ...]  # the other open duels
+    large: LargeFace | None
+    faces: tuple[SmallFace, ...]  # of the other models
+    latest: Line | None
+    recent: tuple[Line, ...]
+
+
+def _duel_line(view: MatchupView, note: str, address: Callable[..., str], language: str) -> Line:
+    return Line(address("matchup", matchup_id=view.id, language=language),
+                *said(view.prompt_text, view.prompt_text_el, language), view.published_at, note)
+
+
+def arena_lines(views: Sequence[MatchupView], *, now: datetime, words: Callable[..., str],
+                address: Callable[..., str], language: str) -> list[Line]:
+    return [_duel_line(view, words(_CLOSED if visible(view, now)[1] else _OPEN), address, language) for view in views]
+
+
+def _front_duel(db: sqlite3.Connection, view: MatchupView, line: Line, *, now: datetime,
+                shuffle: Callable[[list[int]], None], name_of: Callable[[str], str], words: Callable[..., str],
+                address: Callable[..., str], language: str) -> FrontDuel:
+    """`view` without a reader's reaction: a voter sees what everyone sees."""
+    closed = visible(view, now)[1]
+    readings = duel_readings(db, view.id, language)
+    total = sum(entry.votes for entry in view.entries)
+    entries = in_order(view, now, shuffle)
+    openings = tuple(
+        Opening(name_of(entry.editor_id) if closed else words(_EDITOR, position=position),
+                opening(readings[entry.id]), _share(entry.votes, total, words) if closed else None)
+        for position, entry in enumerate(entries, 1)
+    )
+    first = readings[entries[0].id]
+    translated = first.credit is not None
+    return FrontDuel(line, not closed, openings, first.language,
+                     translated_by((first.credit,), language) if translated else None,
+                     address("matchup", matchup_id=view.id, language="en") if translated else None)
+
+
+def _face_address(face: FaceView, size: str, address: Callable[..., str]) -> str:
+    # The painting's own language: it may be the English one on a Greek page.
+    return address("face_picture", editor_id=face.editor_id, shown=face.language, size=size)
+
+
+def _large_face(face: FaceView, name: str, words: Callable[..., str], address: Callable[..., str],
+                language: str) -> LargeFace:
+    credit = None
+    if language != "en":
+        credit = words(_FACE_WORDS_ENGLISH) if face.language == "en" else translated_by(face.credits, language)
+    return LargeFace(name, address("profile", editor_id=face.editor_id, language=language), face.near_place,
+                     Picture("face", _face_address(face, "middle", address), 640, words(_FACE_ALT, name=name)),
+                     # Without a text: the same face is not announced twice.
+                     Picture("near", _face_address(face, "near", address), 720, ""), credit)
+
+
+def front_page(db: sqlite3.Connection, views: Sequence[MatchupView], latest: InterviewLine | None, *, now: datetime,
+               day: date, roster: Roster, shuffle: Callable[[list[int]], None], words: Callable[..., str],
+               address: Callable[..., str], language: str) -> FrontPage:
+    """Inside the snapshot in which `views`, newest first, and `latest` were read. `day`: the site's."""
+    stored = names(db)
+    faces = face_store.faces(db, language, now)
+
+    def name_of(editor_id: str) -> str:
+        return display_name(roster, editor_id, stored)
+
+    def authors(view: MatchupView) -> str:
+        return ", ".join(name_of(entry.editor_id) for entry in view.entries)
+
+    opened = [view for view in views if not visible(view, now)[1]]
+    closed = [view for view in views if visible(view, now)[1]]
+    closed.sort(key=lambda view: view.voting_closes_at, reverse=True)
+    open_lines = [_duel_line(view, words(_CLOSES_IN, time=time_left(view, now, words)), address, language)
+                  for view in opened]
+    closed_lines = [_duel_line(view, authors(view), address, language) for view in closed[:_RECENT_RESULTS]]
+    duel = None
+    if views:
+        # The open one published last; with none open, the one that closed last.
+        duel = _front_duel(db, (opened or closed)[0], (open_lines or closed_lines)[0], now=now, shuffle=shuffle,
+                           name_of=name_of, words=words, address=address, language=language)
+    # By the day alone, never by who writes in the open duel.
+    large = face_store.face_of_day(faces, day)
+    others = sorted((name_of(face.editor_id).casefold(), face.editor_id) for face in faces.values() if face != large)
+    return FrontPage(
+        published=bool(views or latest or faces),
+        duel=duel,
+        others=tuple(open_lines[1:]),
+        large=None if large is None else _large_face(large, name_of(large.editor_id), words, address, language),
+        faces=tuple(
+            # Without a text: the name stands beside it.
+            SmallFace(name_of(editor_id), address("profile", editor_id=editor_id, language=language),
+                      Picture("face", _face_address(faces[editor_id], "small", address), 240, ""))
+            for _, editor_id in others
+        ),
+        latest=None if latest is None else _interview_line(latest, address, language),
+        # The one shown above is not repeated.
+        recent=tuple(closed_lines if opened else closed_lines[1:]),
+    )
+
+
+def _interview_line(interview: InterviewLine, address: Callable[..., str], language: str) -> Line:
+    title, title_language = said(interview.group_title, interview.group_title_el, language)
+    return Line(address("interview", interview_id=interview.id, language=language),
+                f"{interview.display_name}: {title}", title_language, interview.published_at, None)
 
 
 def _label(db: sqlite3.Connection, kind: str, number: int, words: Callable[..., str], language: str) -> str | None:

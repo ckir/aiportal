@@ -1,15 +1,20 @@
+import html
 import re
 import xml.etree.ElementTree as ET
-from datetime import UTC, datetime, timedelta
+from contextlib import closing
+from datetime import UTC, date, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
+from flask import template_rendered
 from frontdesk_app import (
     BANNER,
     CONFIG,
     COOKIE,
     NOT_FOUND,
+    OPERATOR,
     SECRET,
     SITE,
     browser,
@@ -21,9 +26,19 @@ from frontdesk_app import (
     text_of,
     view_and_react,
 )
-from frontdesk_data import T0, add_interview, add_matchup, add_votes
+from frontdesk_data import (
+    T0,
+    add_interview,
+    add_matchup,
+    add_painting,
+    add_portrait,
+    add_votes,
+    entry_ids,
+)
 
-from aiportal.db import to_db, transaction
+from aiportal.db import open_db, open_db_frontdesk, to_db, transaction
+from aiportal.frontdesk import pages
+from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.identity import Signer
 
 LATER = T0 + timedelta(hours=25)
@@ -40,6 +55,40 @@ def rows(text):
         for row in re.findall(r"<tr>(.*?)</tr>", text, re.DOTALL)
         if "<td" in row
     ]
+
+
+def openings(text):
+    """The heading and the whole block of each answer on the front page."""
+    return [(re.search(r"<h3>(.*?)</h3>", block).group(1), block)
+            for block in re.findall(r"<article>(.*?)</article>", text, re.DOTALL)]
+
+
+def opened_with(block):
+    """The words of one opening."""
+    return html.unescape(re.search(r"<p[^>]*><a [^>]*>(.*?)</a></p>", block, re.DOTALL).group(1))
+
+
+def client_of(path, clock, roster, shuffle=list.reverse):
+    client = create_app(db_file=path, config=CONFIG, roster=roster, secret=SECRET, clock=clock,
+                        timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR, shuffle=shuffle).test_client()
+    client.environ_base["REMOTE_ADDR"] = "203.0.113.7"
+    return client
+
+
+def add_face(db, editor_id, name, **more):
+    add_portrait(db, editor_id=editor_id, display_name=name)
+    add_painting(db, editor_id=editor_id, **more)
+
+
+def add_faces(db):
+    for editor_id, name in zip(("alpha-1", "beta-2", "gamma-3"), NAMES, strict=True):
+        add_face(db, editor_id, name)
+
+
+def large_face(text):
+    """The large face's block; None without one."""
+    found = re.search(r'<div class="face-of-day">.*?(?=<ul class="faces">|<h2>|</main>)', text, re.DOTALL)
+    return found and found.group()
 
 
 def test_home_with_nothing_published(app):
@@ -67,8 +116,8 @@ def test_home_when_nothing_is_open(app, db, clock):
     add_matchup(db, prompt="An old question?")
     clock.now = LATER
     text = page("/")
-    assert text.index("No matchup is open for voting right now.") < text.index("Recent results")
-    assert "An old question?" in text
+    assert text.index("No matchup is open for voting right now.") < text.index("An old question?")
+    assert text.count("An old question?") == 1 and "Recent results" not in text
 
 
 def test_home_shows_the_ten_most_recently_closed(app, db, clock):
@@ -78,6 +127,253 @@ def test_home_shows_the_ten_most_recently_closed(app, db, clock):
     text = page("/")
     assert text.index("Closed last.") < text.index("Question number 10.") < text.index("Question number 2.")
     assert "Question number 1." not in text and "Question number 0." not in text
+
+
+def test_the_newest_open_duel_is_shown_with_its_openings_and_the_others_are_listed(app, db, clock):
+    long = " ".join(f"word{number}" for number in range(40))
+    older = add_matchup(db, published_at=T0 - timedelta(hours=2), prompt="An older question?", texts=["x1", "x2", "x3"])
+    newest = add_matchup(db, prompt="The newest?", texts=[long, "Two\nlines.", "Three."])
+    text = page("/")
+    found = openings(text)
+    assert [heading for heading, _ in found] == ["Editor 1", "Editor 2", "Editor 3"]
+    # The test's shuffle turns the order around.
+    assert [opened_with(block) for _, block in found] == [
+        "Three.", "Two lines.", " ".join(f"word{number}" for number in range(28)) + "…"]
+    for _, block in found:
+        assert re.findall(r'href="([^"]*)"', block) == [f"/matchup/{newest}"]
+        assert not re.search(r'\bid=|lang=|<img|counted votes', block)
+    assert text.count("<h1") == 1 and "/answers/" not in text and "<form" not in text
+    assert "The authors stay hidden until you vote." in text
+    assert f'<a href="/matchup/{newest}">Read the answers and vote</a>' in text
+    shown, others = text.split("Also open for voting")
+    assert "The newest?" in shown and "Voting closes in 23h 0m" in shown and "An older question?" not in shown
+    assert "An older question?" in others and f'href="/matchup/{older}"' in others and "The newest?" not in others
+    assert "Voting closes in 21h 0m" in others and "x1" not in text
+
+
+def test_one_open_duel_has_no_list_of_others(app, db):
+    add_matchup(db)
+    assert "Also open for voting" not in page("/")
+
+
+def test_the_openings_change_places_and_nothing_else(db, tmp_path, clock, roster):
+    add_faces(db)
+    add_matchup(db, texts=["One.", "Two.", "Three."])
+    seen = []
+    for shuffle in (lambda order: None, list.reverse):
+        client = client_of(tmp_path / "a.db", clock, roster, shuffle)
+        for prefix in ("/", "/el/"):
+            text = page(prefix, client)
+            seen.append(([opened_with(block) for _, block in openings(text)],
+                         re.sub(r"(One|Two|Three)\.", "", text)))
+    assert [words for words, _ in seen] == [["One.", "Two.", "Three."]] * 2 + [["Three.", "Two.", "One."]] * 2
+    assert seen[0][1] == seen[2][1] and seen[1][1] == seen[3][1]
+
+
+def test_front_pages_that_differ_only_in_the_open_duels_authors_are_equal(tmp_path, clock, roster):
+    seen = []
+    for number, editors in enumerate((("alpha-1", "beta-2", "gamma-3"), ("gamma-3", "alpha-1", "beta-2"),
+                                      ("beta-2", "gone-9", "delta-4"))):
+        path = tmp_path / f"{number}.db"
+        with closing(open_db(path)) as db:
+            add_faces(db)  # the same in each, also of models that write in the open duel
+            matchup = add_matchup(db, editors=editors, texts=["One. Two.", "Three.", "Four."])
+            for editor_id in {"alpha-1", "beta-2"} & set(editors):
+                entry = entry_ids(db, matchup)[editor_id]
+                add_painting(db, editor_id=editor_id, entry_id=entry, sources=[("entry", entry)])
+        client = client_of(path, clock, roster)
+        answers = [client.get(address) for address in ("/", "/el/", "/arena", "/el/arena", "/models")]
+        assert [answer.status_code for answer in answers] == [200] * 5
+        assert 'class="face-of-day"' in text_of(answers[0]) and len(openings(text_of(answers[0]))) == 3
+        seen.append([(text_of(answer), list(answer.headers)) for answer in answers])
+    assert seen[0] == seen[1] == seen[2]
+
+
+def test_nothing_of_an_open_duels_authors_reaches_the_front_page_s_values(app, db):
+    for hours in (0, 1):
+        add_matchup(db, published_at=T0 - timedelta(hours=hours), texts=["One.", "Two.", "Three."])
+    given = []
+
+    def keep(sender, template, context, **more):
+        given.append(repr(context["front"]))
+
+    with template_rendered.connected_to(keep, app):
+        page("/")
+        page("/el/")
+    assert len(given) == 2 and "Editor 1" in given[0] and "Two." in given[0]
+    for values in given:
+        for hidden in ("alpha-1", "beta-2", "gamma-3", *NAMES, "Alpha", "EntryView", "MatchupView"):
+            assert hidden not in values
+
+
+def test_a_voter_sees_the_front_page_that_everyone_sees(app, db, monkeypatch):
+    m = add_matchup(db)
+    add_faces(db)
+    reader = browser()
+    assert view_and_react(reader, m).status_code == 303
+    assert "Alpha One" in page(f"/matchup/{m}", reader)
+    db.execute("UPDATE reaction SET entry_order = ?", (",".join(map(str, sorted(entry_ids(db, m).values()))),))
+    monkeypatch.setattr(Signer, "read_votes", lambda *a: pytest.fail("the voting cookie was read"))
+    for path in ("/", "/el/"):
+        assert page(path, reader) == page(path)
+
+
+def test_with_no_duel_open_the_newest_closed_one_is_shown_with_its_result(app, db, clock):
+    add_matchup(db, published_at=T0 - timedelta(days=4), prompt="An old question?", texts=["x1", "x2", "x3"])
+    m = add_matchup(db, published_at=TWO_DAYS_AGO, prompt="Which one?", texts=["One.", "Two.", "Three."])
+    add_votes(db, m, {"alpha-1": 4, "gamma-3": 1})
+    text = page("/")
+    shown, recent = text.split("Recent results")
+    assert shown.index("No matchup is open for voting right now.") < shown.index("Which one?")
+    assert "2026-12-23" in shown
+    found = openings(shown)
+    assert [heading for heading, _ in found] == list(NAMES)  # as on the duel's own page once it is closed
+    assert [opened_with(block) for _, block in found] == ["One.", "Two.", "Three."]
+    for (_, block), votes in zip(found, (4, 0, 1), strict=True):
+        assert f"{votes} of 5 counted votes" in block and f'href="/matchup/{m}"' in block
+    assert "stay hidden" not in text and "Read the answers and vote" not in text and "Voting closes" not in text
+    assert "An old question?" in recent and "Which one?" not in recent
+
+
+def test_the_closed_duel_shown_is_the_one_that_closed_last(app, db, clock):
+    add_matchup(db, published_at=TWO_DAYS_AGO, voting_hours=1, prompt="Published last.")
+    add_matchup(db, published_at=TWO_DAYS_AGO - timedelta(days=1), voting_hours=60, prompt="Closed last.")
+    shown, recent = page("/").split("Recent results")
+    assert "Closed last." in shown and "Published last." in recent
+
+
+def test_the_large_face_and_the_small_ones(app, db):
+    add_matchup(db)
+    # By editor id "alpha-1" comes first, by shown name "Alpha One" last.
+    for editor_id, name in (("old-3", "Aaron"), ("old-2", "zeta"), ("alpha-1", "Alpha One"), ("old-1", "Mu")):
+        add_face(db, editor_id, name, near_place=7)
+    ids = sorted(("old-3", "old-2", "alpha-1", "old-1"))
+    of_day = ids[date(2026, 12, 25).toordinal() % 4]
+    names = {"old-3": "Aaron", "old-2": "zeta", "alpha-1": "Alpha One", "old-1": "Mu"}
+    text = page("/")
+    block, name = large_face(text), names[of_day]
+    base = f"/paintings/{of_day}/en/"
+    assert re.findall(r"<img[^>]*>", block) == [
+        (f'<img src="{base}middle.webp" alt="{name}, painted with its own words" width="640" height="640"'
+         ' fetchpriority="high">'),
+        f'<img src="{base}near.webp" alt="" width="720" height="720">']
+    assert 'class="near near-7"' in block and "One of our models, a new one each day" in block
+    assert block.count(f'<a href="/models/{of_day}">') == 2 and block.count(f">{name}</a>") == 1
+    [small] = re.findall(r'<ul class="faces">(.*?)</ul>', text, re.DOTALL)
+    others = sorted((shown for editor_id, shown in names.items() if editor_id != of_day), key=str.casefold)
+    assert re.findall(r"<span>(.*?)</span>", small) == others
+    addresses = {shown: editor_id for editor_id, shown in names.items()}
+    assert re.findall(r"<img[^>]*>", small) == [
+        f'<img src="/paintings/{addresses[shown]}/en/small.webp" alt="" width="240" height="240" loading="lazy">'
+        for shown in others]
+    assert re.findall(r'href="([^"]*)"', small) == [f"/models/{addresses[shown]}" for shown in others]
+    assert "srcset" not in text
+    assert text.index("Read the answers and vote") < text.index("face-of-day") < text.index('class="faces"')
+
+
+def test_the_large_face_changes_at_the_site_s_midnight(app, db, clock):
+    add_faces(db)
+
+    def of_day(at):
+        clock.now = at
+        return re.search(r"/paintings/([^/]*)/en/middle", large_face(page("/"))).group(1)
+
+    midnight = datetime(2026, 12, 25, 22, 0, tzinfo=UTC)  # in Athens
+    before, after = of_day(midnight - timedelta(seconds=1)), of_day(midnight)
+    assert before == of_day(midnight - timedelta(hours=23)) and after == of_day(midnight + timedelta(hours=23))
+    assert before != after
+    assert len({of_day(midnight + timedelta(days=days)) for days in range(3)}) == 3
+
+
+def test_one_face_is_large_and_there_are_no_others(app, db):
+    add_matchup(db)
+    add_face(db, "beta-2", "Beta Two")
+    text = page("/")
+    assert text.count("<img") == 2 and "/paintings/beta-2/en/middle.webp" in large_face(text)
+    assert 'class="faces"' not in text
+
+
+def test_without_faces_the_front_page_has_no_picture(app, db):
+    add_matchup(db)
+    add_portrait(db)  # a plain portrait is no face
+    text = page("/")
+    assert "<img" not in text and "face-of-day" not in text and 'class="faces"' not in text
+    assert "a new one each day" not in text
+
+
+def test_faces_alone_make_a_front_page(app, db):
+    add_faces(db)
+    text = page("/")
+    assert "Nothing has been published yet." not in text and "No matchup is open" in text
+    assert text.count("<img") == 4 and not openings(text)
+
+
+def test_every_picture_of_these_pages_is_there(app, db, clock):
+    add_matchup(db, editors=("alpha-1", "beta-2", "gone-9", "bare-8"), published_at=TWO_DAYS_AGO)
+    add_face(db, "alpha-1", "Alpha One")
+    add_portrait(db, editor_id="beta-2", display_name="Beta Two")
+    add_face(db, "gone-9", "Gone Nine")
+    for path, count in (("/", 3), ("/el/", 3), ("/models", 3), ("/el/models", 3), ("/arena", 0), ("/el/arena", 0)):
+        text = page(path)
+        addresses = re.findall(r'<img[^>]* src="([^"]*)"', text)
+        assert len(addresses) == text.count("<img") == count, path
+        assert [browser().get(address).status_code for address in addresses] == [200] * count
+        for picture in re.findall(r"<img[^>]*>", text):
+            assert re.search(r' width="\d+" height="\d+"', picture) and " alt=" in picture
+        for link in re.findall(r'href="((?:/el)?/models/[^"]*)"', text):
+            assert browser().get(link).status_code == 200
+
+
+def test_the_list_of_models_shows_the_small_painting_else_the_small_portrait(app, db):
+    add_matchup(db, published_at=TWO_DAYS_AGO)
+    add_face(db, "alpha-1", "Alpha One")
+    portrait = add_portrait(db, editor_id="beta-2", display_name="Beta Two")
+    pictures = re.findall(r"<img[^>]*>", page("/models"))
+    assert pictures == [
+        ('<img class="thumb" src="/paintings/alpha-1/en/small.webp" alt="Alpha One, painted with its own words"'
+         ' width="240" height="240">'),
+        (f'<img class="thumb" src="/portraits/{portrait}/small" alt="Beta Two as a human, painted by flux-2-klein-9b"'
+         ' width="192" height="192">')]
+    greek = page("/el/models")
+    assert "/paintings/alpha-1/en/small.webp" in greek and "/portraits/" in greek
+
+
+@pytest.mark.parametrize("path", ["/", "/arena", "/models"])
+def test_each_page_is_read_in_one_snapshot_and_nothing_is_written(app, db, monkeypatch, path):
+    add_matchup(db, published_at=TWO_DAYS_AGO)
+    add_matchup(db)
+    add_faces(db)
+    add_interview(db)
+    statements, opened = [], []
+
+    def traced(file):
+        connection = open_db_frontdesk(file)
+        opened.append(connection)
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr("aiportal.frontdesk.app.open_db_frontdesk", traced)
+    page(path)
+    assert len(opened) == 1 and statements[0] == "BEGIN" and statements[-1] == "ROLLBACK"
+    assert statements.count("BEGIN") == statements.count("ROLLBACK") == 1
+    assert len(statements) > 2 and all(one.startswith("SELECT") for one in statements[1:-1])
+
+
+def test_a_front_page_is_of_one_moment(app, db, monkeypatch):
+    """Portraits withdrawn while the page is made change nothing of it."""
+    add_matchup(db)
+    add_faces(db)
+    expected = page("/")
+    read = pages.names
+
+    def withdrawn_after(*asked):
+        found = read(*asked)
+        db.execute("UPDATE portrait SET state = 'withdrawn'")
+        return found
+
+    monkeypatch.setattr(pages, "names", withdrawn_after)
+    assert page("/") == expected
+    assert "<img" not in page("/")
 
 
 def test_arena_lists_every_published_matchup_newest_first(app, db, clock):
@@ -105,9 +401,9 @@ def test_the_pages_turn_at_the_closing_instant(app, db, clock):
     assert "Which one?" not in page("/models/alpha-1")
 
     clock.now = closes
-    before, after = page("/").split("Recent results")
-    assert "Which one?" not in before and "Which one?" in after
-    assert "Alpha One, Beta Two, Gamma Three" in after
+    text = page("/")
+    assert "Voting closes in" not in text and "Which one?" in text.split("Latest result")[1]
+    assert [heading for heading, _ in openings(text)] == list(NAMES)
     assert "· closed</span>" in page("/arena")
     assert list(items()) == [f"{SITE}/matchup/{m}#results", f"{SITE}/matchup/{m}#open"]
     assert "Which one?" in page("/models/alpha-1")

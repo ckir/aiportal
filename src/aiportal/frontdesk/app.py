@@ -9,7 +9,7 @@ import threading
 import traceback
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -41,10 +41,13 @@ from aiportal.frontdesk.interview_store import (
 )
 from aiportal.frontdesk.operator import Operator
 from aiportal.frontdesk.pages import (
+    arena_lines,
     duel_page,
+    front_page,
     has_profile,
     in_order,
     names,
+    small_picture,
     snapshot,
     stroke_data,
     time_left,
@@ -81,7 +84,6 @@ _COUNT_COOKIE = "aiportal_count"  # set only by a tick in the box beside the vot
 _MOST_DUELS = 16  # in one voting cookie: `Signer.read_votes` refuses a fuller one
 _LARGEST_ID = 2**63 - 1  # SQLite's largest integer; a larger one cannot even be asked for
 _WINDOW = timedelta(seconds=60)
-_RECENT_RESULTS = 10
 _KIND_OF = {"profile": "model", "rss": "feed"}  # where a page's kind is not its endpoint's name
 _LARGEST_REQUEST = 16 * 1024  # bytes; a vote's form is a few hundred
 _HEADERS = {
@@ -505,35 +507,33 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @page("/")
     def home():
         now = clock()
-        views = list_matchups(database())
-        closed = [view for view in views if visible(view, now)[1]]
-        closed.sort(key=lambda view: view.voting_closes_at, reverse=True)
-        latest = next(iter(list_interviews(database(), 1)), None)
-        stored = names(database())
-        return _page(
-            "home.html",
-            published=bool(views) or latest is not None,
-            latest=latest,
-            open_matchups=[(view, time_left(view, now, _t)) for view in views if not visible(view, now)[1]],
-            recent=[
-                (view, [display_name(roster, entry.editor_id, stored) for entry in view.entries])
-                for view in closed[:_RECENT_RESULTS]
-            ],
-        )
+        with snapshot(database()):
+            views = list_matchups(database())
+            latest = next(iter(list_interviews(database(), 1)), None)
+            front = front_page(database(), views, latest, now=now, day=date.fromisoformat(day(now)), roster=roster,
+                               shuffle=shuffle, words=_t, address=url_for, language=language_of(request.path))
+        return _page("home.html", front=front)
 
     @page("/arena")
     def arena():
         now = clock()
-        views = list_matchups(database())
-        return _page("arena.html", matchups=[(view, visible(view, now)[1]) for view in views])
+        with snapshot(database()):
+            views = list_matchups(database())
+        return _page("arena.html", lines=arena_lines(views, now=now, words=_t, address=url_for,
+                                                     language=language_of(request.path)))
 
     @page("/models")
     def models():
         now = clock()
-        table = _standings(list_matchups(database()), now, config)
-        stored = names(database())
-        rows = [(standing, display_name(roster, standing.editor_id, stored)) for standing in table]
-        return _page("models.html", rows=rows, portraits=public_portraits(database()))
+        with snapshot(database()):
+            table = _standings(list_matchups(database()), now, config)
+            stored, portraits = names(database()), public_portraits(database())
+            faces = face_store.faces(database(), language_of(request.path), now)
+        rows = []
+        for standing in table:
+            name = display_name(roster, standing.editor_id, stored)
+            rows.append((standing, name, small_picture(standing.editor_id, name, faces, portraits, _t, url_for)))
+        return _page("models.html", rows=rows)
 
     @page("/models/<editor_id>")
     def profile(editor_id: str):

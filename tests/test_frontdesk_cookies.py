@@ -70,7 +70,7 @@ def vote_before(db, matchup, number=OLD, *, at=T0 + timedelta(minutes=30)):
 
 
 def form_before(db, matchup, number=OLD, *, at=T0 + timedelta(minutes=20)):
-    """The token of a form opened before the release: it carries the old cookie's number."""
+    """The token of a form from before the voting cookie: it carries the old cookie's number."""
     return SIGNER.form_token(FormToken(matchup, tuple(sorted(entry_ids(db, matchup).values())), DIGEST, number, "en"),
                              at)
 
