@@ -3,6 +3,7 @@
 import html
 import re
 import sqlite3
+import xml.etree.ElementTree as ET
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -164,6 +165,64 @@ def greek_pages(db, clock, monkeypatch, roster):
     for name in ("no_requests", "nothing_under_byline"):
         says(browser().get("/el" + bare), name)  # the page is among those above
     return seen
+
+
+def feed_of(path):
+    response = browser().get(path)
+    assert response.status_code == 200
+    assert response.headers["Content-Type"] == "application/rss+xml; charset=utf-8"
+    assert response.headers["Cache-Control"] == "no-store"
+    return ET.fromstring(response.data).find("channel")
+
+
+def told(item):
+    return item.findtext("title"), item.findtext("description")
+
+
+def test_the_greek_feed_speaks_greek_and_leads_to_the_greek_pages(app, db):
+    clear = add_matchup(db, published_at=T0 - timedelta(days=4), prompt="A clear question?",
+                        prompt_el="Μια καθαρή ερώτηση;")
+    add_votes(db, clear, {"alpha-1": 4, "beta-2": 2, "gamma-3": 1})
+    tie = add_matchup(db, published_at=T0 - timedelta(days=3), prompt="A tied question?")
+    add_votes(db, tie, {"alpha-1": 3, "beta-2": 3})
+    few = add_matchup(db, editors=("alpha-1", "beta-2"), published_at=T0 - timedelta(days=2))
+    opened = add_matchup(db, prompt="A new question?", prompt_el="Μια νέα ερώτηση;")
+    add_votes(db, opened, {"beta-2": 9})
+    interview = add_interview(db, published_at=T0 - timedelta(days=1), group_title_el="Για την ύπαρξή του")
+
+    channel, english = feed_of("/el/feed.xml"), feed_of("/feed.xml")
+    assert channel.findtext("language") == "el" and english.find("language") is None
+    assert channel.findtext("title") == "aiportal" and channel.findtext("link") == f"{SITE}/el/"
+    assert channel.findtext("description") == TEXTS["banner"]["el"]
+    found = {item.findtext("guid"): item for item in channel.findall("item")}
+    theirs = [item.findtext("guid") for item in english.findall("item")]
+    assert list(found) == [guid.replace(SITE, f"{SITE}/el") for guid in theirs] and not set(found) & set(theirs)
+    assert all(guid == f"{item.findtext('link')}#{guid.split('#')[1]}" for guid, item in found.items())
+    assert [item.findtext("pubDate") for item in found.values()] == [
+        item.findtext("pubDate") for item in english.findall("item")]
+
+    def at(kind, number, fragment):
+        return told(found[f"{SITE}/el/{kind}/{number}#{fragment}"])
+
+    invitation = ("Διαβάστε τις απαντήσεις και ψηφίστε. Οι συντάκτες φαίνονται αφού ψηφίσετε ή επιλέξετε παράλειψη,"
+                  " ή όταν κλείσει η ψηφοφορία.")
+    assert at("matchup", opened, "open") == ("Νέα αναμέτρηση: Μια νέα ερώτηση;", invitation)
+    assert at("matchup", clear, "results") == (
+        "Αποτελέσματα: Μια καθαρή ερώτηση;",
+        ("Συντάκτες: Alpha One, Beta Two και Gamma Three. Προτιμήθηκε η απάντηση του μοντέλου Alpha One, με 4 από 7"
+         " μετρημένες ψήφους."))
+    assert at("matchup", tie, "results") == (   # no Greek wording is stored: the English one
+        "Αποτελέσματα: A tied question?",
+        "Συντάκτες: Alpha One, Beta Two και Gamma Three. Ισοψηφία ανάμεσα στα μοντέλα Alpha One και Beta Two.")
+    assert at("matchup", few, "results") == (
+        "Αποτελέσματα: What would you change?",
+        "Συντάκτες: Alpha One και Beta Two. " + TEXTS["too_few"]["el"])
+    assert at("interviews", interview, "interview") == (
+        "Συνέντευξη με το Alpha One: Για την ύπαρξή του",
+        "Υπογεγραμμένη συνέντευξη: το μοντέλο απαντά με το δικό του όνομα.")
+    whole = ET.tostring(found[f"{SITE}/el/matchup/{opened}#open"], encoding="unicode")
+    assert f"{SITE}/el/matchup/{opened}#results" not in found
+    assert not any(secret in whole for secret in ("Alpha One", "Beta Two", "Gamma Three", "An answer by"))
 
 
 @pytest.mark.parametrize(("path", "language"), [("/", "en"), ("/el", "el"), ("/el/", "el"), ("/el/arena", "el"),

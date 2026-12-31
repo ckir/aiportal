@@ -38,10 +38,14 @@ from frontdesk_data import (
 
 from aiportal.db import open_db, open_db_frontdesk, to_db, transaction
 from aiportal.erasure import erase
+from aiportal.frontdesk import feed as rss
 from aiportal.frontdesk import pages
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.identity import Signer
+from aiportal.frontdesk.interview_store import list_interviews
+from aiportal.frontdesk.store import list_matchups
 from aiportal.frontdesk.texts import text as words
+from aiportal.roster import Editor, Roster
 
 LATER = T0 + timedelta(hours=25)
 LATE = datetime(2026, 12, 24, 23, 12, tzinfo=UTC)  # already the 25th in the site's zone
@@ -569,6 +573,35 @@ def test_an_unknown_model_is_not_found(app, db):
         assert "<script>" not in text_of(response)
 
 
+def feed_database(db):
+    """An open duel, a closed one with a clear winner, a tie, one with too few votes, and an interview."""
+    ids = {}
+    for name, age, votes, prompt, prompt_el in (
+        ("clear", 4, {"alpha-1": 4, "beta-2": 2, "gamma-3": 1}, "A clear question?", "Μια καθαρή ερώτηση;"),
+        ("tie", 3, {"alpha-1": 3, "beta-2": 3}, "A tied question?", None),
+        ("few", 2, {"gamma-3": 2}, "A quiet question?", "Μια ήσυχη ερώτηση;"),
+        ("open", 0, {"beta-2": 6}, "A new question?", "Μια νέα ερώτηση;"),
+    ):
+        ids[name] = add_matchup(db, published_at=T0 - timedelta(days=age), prompt=prompt, prompt_el=prompt_el)
+        add_votes(db, ids[name], votes)
+    ids["interview"] = add_interview(db, published_at=T0 - timedelta(days=1))
+    return ids
+
+
+def built_feed(db, roster, **options):
+    """The document from the store's reads, by a roster that knows the three models."""
+    added = tuple(Editor(editor_id, name, name.split()[0], "A maker", ())
+                  for editor_id, name in zip(("alpha-1", "beta-2", "gamma-3"), NAMES))
+    return rss.build(list_matchups(db), config=CONFIG, roster=Roster(roster.editors + added),
+                     now=T0 + timedelta(hours=1), stored=pages.names(db), interviews=list_interviews(db), **options)
+
+
+def test_the_english_feed_is_as_it_was_before_the_greek_one(db, roster):
+    # The file was written by the code of before: its items and identifiers do not change.
+    feed_database(db)
+    assert built_feed(db, roster) == (Path(__file__).parent / "data" / "feed_en.xml").read_bytes()
+
+
 def test_about_states_the_rules(app):
     # contains "written by an AI model", no voting period in hours, "one counted vote per network", "cookie", "5" and "3"
     text = page("/about")
@@ -584,6 +617,19 @@ def test_about_is_the_approved_text(app):
     # The owner approved the whole page: any change of it is a change of this file.
     approved = (Path(__file__).parent / "data" / "about.txt").read_text(encoding="utf-8")
     assert text_lines(page("/about")) == approved
+
+
+def test_about_tells_of_the_paintings_the_translations_and_the_stored_language(app):
+    english, greek = html.unescape(page("/about")), html.unescape(page("/el/about"))
+    for expected in ("brushstroke is a piece of one of its sentences", "only after you have voted or skipped",
+                     "AI models translate them into Greek", "corrected by a second AI",
+                     "shows the English", "stores the language in which the answers were shown"):
+        assert expected in english
+    for expected in ("κάθε πινελιά είναι ένα κομμάτι από μια πρότασή του",
+                     "μόνο αφού ψηφίσετε ή επιλέξετε παράλειψη", "τα μεταφράζουν στα ελληνικά",
+                     "διορθώνει ένα δεύτερο", "εμφανίζει το αγγλικό",
+                     "τη γλώσσα στην οποία εμφανίστηκαν οι απαντήσεις"):
+        assert expected in greek
 
 
 def test_about_leads_to_the_privacy_page(app):

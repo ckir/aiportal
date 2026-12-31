@@ -24,7 +24,7 @@ def paragraphs(text: str) -> list[str]:
 
 def add_matchup(db, *, editors: Sequence[str] = ("alpha-1", "beta-2", "gamma-3"), published_at: datetime = T0,
                 voting_hours: int = 24, texts: Sequence[str] | None = None, state: str = "published",
-                prompt: str = "What would you change?") -> int:
+                prompt: str = "What would you change?", prompt_el: str | None = None) -> int:
     """One edition, matchup, and a delivered assignment, an accepted answer attempt and an entry per
     editor; family is the editor id's part before the dash, capitalised. Returns the matchup id.
     Each call uses the next day for its edition. Salt "s" * 32, 24 bits."""
@@ -40,8 +40,8 @@ def add_matchup(db, *, editors: Sequence[str] = ("alpha-1", "beta-2", "gamma-3")
         ).lastrowid
         matchup_id = db.execute(
             "INSERT INTO matchup (edition_id, kind, prompt_id, prompt_text, instructions, state,"
-            " published_at, voting_closes_at, range_salt, range_v4_bits)"
-            " VALUES (?, 'prompt', 'a-prompt', ?, 'instructions', ?, ?, ?, ?, ?)",
+            " published_at, voting_closes_at, range_salt, range_v4_bits, prompt_text_el)"
+            " VALUES (?, 'prompt', 'a-prompt', ?, 'instructions', ?, ?, ?, ?, ?, ?)",
             (
                 edition_id,
                 prompt,
@@ -50,6 +50,7 @@ def add_matchup(db, *, editors: Sequence[str] = ("alpha-1", "beta-2", "gamma-3")
                 to_db(published_at + timedelta(hours=voting_hours)) if published else None,
                 "s" * 32 if published else None,
                 24 if published else None,
+                prompt_el,
             ),
         ).lastrowid
         for slot, (editor_id, text) in enumerate(zip(editors, texts, strict=True), 1):
@@ -72,8 +73,10 @@ def add_matchup(db, *, editors: Sequence[str] = ("alpha-1", "beta-2", "gamma-3")
     return matchup_id
 
 
-def add_votes(db, matchup_id: int, votes: Mapping[str, int], *, at: datetime | None = None) -> None:
-    """`votes[editor_id]` counted votes, each from its own reader and its own range digest."""
+def add_votes(db, matchup_id: int, votes: Mapping[str, int], *, at: datetime | None = None,
+              language: str = "en") -> None:
+    """`votes[editor_id]` counted votes, each from its own reader and its own range digest, whose answers were
+    read in `language`."""
     entries = entry_ids(db, matchup_id)
     order = ",".join(str(entry_id) for entry_id in sorted(entries.values()))
     if at is None:
@@ -86,8 +89,9 @@ def add_votes(db, matchup_id: int, votes: Mapping[str, int], *, at: datetime | N
                 number += 1
                 db.execute(
                     "INSERT INTO reaction (matchup_id, reader_id, kind, entry_id, range_digest, counted,"
-                    " entry_order, created_at) VALUES (?, ?, 'vote', ?, ?, 1, ?, ?)",
-                    (matchup_id, f"voter-{number}", entries[editor_id], f"digest-{number}", order, to_db(at)),
+                    " entry_order, created_at, language) VALUES (?, ?, 'vote', ?, ?, 1, ?, ?, ?)",
+                    (matchup_id, f"voter-{number}", entries[editor_id], f"digest-{number}", order, to_db(at),
+                     language),
                 )
 
 

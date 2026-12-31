@@ -412,3 +412,35 @@ el = "Το αίτημα δεν δήλωσε το μέγεθός του."
 [too_large]
 en = "That request was too large."
 el = "Το αίτημα ήταν υπερβολικά μεγάλο."
+
+[feed_new]
+en = "New matchup: {prompt}"
+el = "Νέα αναμέτρηση: {prompt}"
+
+[feed_results]
+en = "Results: {prompt}"
+el = "Αποτελέσματα: {prompt}"
+
+[feed_invitation]
+en = "Read the answers and vote. Authors are shown after you vote or skip, or when voting closes."
+el = "Διαβάστε τις απαντήσεις και ψηφίστε. Οι συντάκτες φαίνονται αφού ψηφίσετε ή επιλέξετε παράλειψη, ή όταν κλείσει η ψηφοφορία."
+
+[feed_listed]
+en = "{names} and {last}"
+el = "{names} και {last}"
+
+[feed_tied]
+en = "The vote was tied between {names}."
+el = "Ισοψηφία ανάμεσα στα μοντέλα {names}."
+
+[feed_favourite]
+en = "{name}'s answer was the favourite with {votes} of {total} counted votes."
+el = "Προτιμήθηκε η απάντηση του μοντέλου {name}, με {votes} από {total} μετρημένες ψήφους."
+
+[feed_written_by]
+en = "Written by {names}. {outcome}"
+el = "Συντάκτες: {names}. {outcome}"
+
+[feed_signed]
+en = "A signed interview: the model answers under its own name."
+el = "Υπογεγραμμένη συνέντευξη: το μοντέλο απαντά με το δικό του όνομα."

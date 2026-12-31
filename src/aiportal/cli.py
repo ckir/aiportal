@@ -30,6 +30,7 @@ from aiportal.interview_admin import (
     list_interviews,
     list_suggestions,
     mark_suggestions_done,
+    printable,
     restore,
     show_interview,
     withdraw,
@@ -57,7 +58,7 @@ from aiportal.portrait_admin import restore as restore_portrait
 from aiportal.portrait_admin import withdraw as withdraw_portrait
 from aiportal.portrait_config import Painter, PortraitConfig, load_portrait_config
 from aiportal.portraits import Failed, Made, Unreached, remake, repaint
-from aiportal.readers import agreed, by_day
+from aiportal.readers import agreed, by_day, by_language, votes_by_language
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
 from aiportal.translation_admin import (
@@ -621,6 +622,9 @@ def _number_of(number: int, word: str) -> str:
 
 
 def _readers() -> int:
+    # Not at the top of the module: the newsroom must not depend on the front desk. Neither needs Flask.
+    from aiportal.frontdesk.pages import names
+
     settings = _settings()
     try:
         # Not `Path.exists`: it calls a file that cannot be looked at absent.
@@ -636,6 +640,7 @@ def _readers() -> int:
             print("no newsroom data yet")
             return 0
         reactions, (numbers, returned) = by_day(db), agreed(db)
+        languages, duels, stored = votes_by_language(db), by_language(db, _now()), names(db)
 
     path = totals_file(settings.db_file)
     totals: Totals = {}
@@ -658,7 +663,32 @@ def _readers() -> int:
         print(f"{line}  {_number_of(votes, 'vote')}, {_number_of(skips, 'skip')}")
     print(f"{_number_of(numbers, 'reader')} agreed to be counted,"
           f" {returned} of them acted on more than one day (a lower bound)")
+    _print_languages(languages, duels, stored, settings)
     return code
+
+
+def _print_languages(languages: dict[str, int], duels: list[tuple[int, dict[str, dict[str, int]]]],
+                     stored: dict[str, str], settings: Settings) -> None:
+    """Whether those who read in one language judge as those who read in the other."""
+    from aiportal.frontdesk.feed import display_name
+
+    def english_first(votes: dict) -> list:
+        return sorted(votes.items(), key=lambda item: (item[0] != "en", item[0]))
+
+    counted = ", ".join(f"{language} {number}" for language, number in english_first(languages))
+    print(f"Counted votes by language: {counted or 'none yet'}")
+    if not duels:
+        return  # no name is needed, so the roster is not read
+    roster = load_roster(settings.roster_file)
+    for matchup_id, by_reading in duels:
+        parts = []
+        for language, votes in english_first(by_reading):
+            most = max(votes.values())
+            top = sorted(printable(display_name(roster, editor_id, stored))
+                         for editor_id, number in votes.items() if number == most)
+            chosen = ", ".join(f"{name} {most}" for name in top)
+            parts.append(f"{language} {sum(votes.values())} ({chosen})")
+        print(f"duel {matchup_id}: {', '.join(parts)}")
 
 
 def _interview_command(args: argparse.Namespace) -> int:
@@ -1060,7 +1090,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("erase-expired", help="erase the voters' numbers of closed matchups and expired counting numbers")
     commands.add_parser("frontdesk", help="serve the site on this machine")
     commands.add_parser("readers",
-                        help="say each day's pages, votes and skips, and how many readers agreed to be counted")
+                        help="say each day's pages, votes and skips, how many readers agreed to be counted,"
+                             " and the votes by language")
     commands.add_parser("interviews", help="list the interviews, newest first")
     for name, text in (
         ("interview-show", "print one interview"),

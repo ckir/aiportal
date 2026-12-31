@@ -88,7 +88,7 @@ file only and is never printed or logged.
 | `uv run aiportal db-backup` | copies the database into the backups folder, checks the copy and keeps the newest fourteen |
 | `uv run aiportal erase-expired` | erases the voters' numbers, their scrambled network addresses and the scrambling salt of closed matchups, and the counting numbers past their end with their days; every `newsroom-run` does the same first, and `newsroom-status` warns when something has been due for two hours |
 | `uv run aiportal frontdesk` | serves the site on this machine |
-| `uv run aiportal readers` | prints each day's page totals, votes and skips, how many readers agreed to be counted and how many of those came back |
+| `uv run aiportal readers` | prints each day's page totals, votes and skips, how many readers agreed to be counted and how many of those came back; then the counted votes by the language the answers were read in, and for each closed duel voted on in both, the most chosen model of each |
 | `uv run aiportal interviews` | lists the interviews, newest first |
 | `uv run aiportal interview-show <id>` | prints one interview |
 | `uv run aiportal interview-withdraw <id>` | takes a published interview down |
@@ -261,7 +261,7 @@ names a setting the program does not know, or that gives a relative path, stops 
 | Path | Holds |
 |---|---|
 | `src/aiportal/` | the code |
-| `src/aiportal/frontdesk/` | the web application: pages, votes, ranking, feed |
+| `src/aiportal/frontdesk/` | the web application: pages, votes, ranking, the feed in English (`/feed.xml`) and Greek (`/el/feed.xml`) |
 | `tests/` | the tests |
 | `config/` | the roster, the prompt bank, the newsroom's settings, the interview questions and settings, the portraits' settings |
 | `config/frontdesk.toml` | the front desk's settings |
