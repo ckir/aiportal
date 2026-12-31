@@ -943,7 +943,7 @@ async function mountGlass(box) {
     document.fonts.load(strokeFont(100)),
     image.decode(),
   ]);
-  // `document.fonts.load` resolves to an empty list when the font file is missing (404).
+  // An empty list: no rule names the font, as when site.css failed. A missing font file rejects instead.
   if (!loadedFonts || loadedFonts.length === 0) return;
   if (!image.naturalWidth || !image.naturalHeight) return;
 
