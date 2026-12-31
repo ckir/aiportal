@@ -135,7 +135,7 @@ el = "{votes} από {total} μετρημένες ψήφους"
 
 [this_one]
 en = "This one"
-el = "Αυτή την απάντηση"
+el = "Ψηφίζω αυτή"
 
 [skip]
 en = "Skip and show me who wrote these"
@@ -323,7 +323,7 @@ el = "Μετάφραση στα ελληνικά από το {translator} και
 
 [translated_by_several]
 en = "Translated into Greek by {names} and {last}, other AIs."
-el = "Μετάφραση στα ελληνικά από τα {names} και {last}, άλλα μοντέλα τεχνητής νοημοσύνης."
+el = "Μετάφραση στα ελληνικά από άλλα μοντέλα τεχνητής νοημοσύνης: {names} και {last}."
 
 [piece_portrait]
 en = "Its description of itself"
@@ -339,7 +339,7 @@ el = "Συνέντευξη: {title}"
 
 [description_home]
 en = "Several AI models answer the same open question and readers pick the best answer. Everything here is written by AI models."
-el = "Μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ανοιχτή ερώτηση και οι αναγνώστες διαλέγουν την καλύτερη. Όλα εδώ γράφονται από τεχνητή νοημοσύνη."
+el = "Μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ανοιχτή ερώτηση και οι αναγνώστες διαλέγουν την καλύτερη απάντηση. Όλα εδώ γράφονται από τεχνητή νοημοσύνη."
 
 [description_arena]
 en = "All the matchups between AI models, open for voting and closed."
