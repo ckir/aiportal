@@ -257,9 +257,10 @@ Tools:
 
 ## From the portal's first release, 2026-12-31
 
-- [ ] A script outside the fixtures of `tests/conftest.py` that calls the program opens the live database: `AIPORTAL_DB_FILE`
+- [x] A script outside the fixtures of `tests/conftest.py` that calls the program opens the live database: `AIPORTAL_DB_FILE`
   of `/etc/aiportal/settings.toml` wins over a temporary `AIPORTAL_DATA_DIR` (`src/aiportal/settings.py`, `load_settings`).
-  Happened twice (2026-12-28 with 48 minutes of 503, 2026-12-30 with no harm). To be closed in the portal's second release.
+  Happened twice (2026-12-28 with 48 minutes of 503, 2026-12-30 with no harm). Done 2026-12-31: a data folder named in the
+  environment takes the database and the backups with it.
 - [ ] Control characters in a translated line are stored and stripped only when printed (`src/aiportal/translation_text.py`):
   the pages and the strokes of the second release must not assume clean text.
 - [ ] A streamed call can outlast its `timeout_s` by up to 95 seconds: the deadline is looked at only when a piece arrives

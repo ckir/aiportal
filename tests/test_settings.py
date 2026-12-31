@@ -138,8 +138,30 @@ def write(path, text):
 def test_the_named_file_gives_values_and_the_environment_wins(tmp_path):
     f = write(tmp_path / "s.toml", 'AIPORTAL_DB_FILE = "/var/lib/aiportal/aiportal.db"\nAIPORTAL_DATA_DIR = "~/d"\n')
     s = load_settings({"AIPORTAL_SETTINGS_FILE": str(f), "AIPORTAL_DATA_DIR": "/env"})
-    assert s.db_file == Path("/var/lib/aiportal/aiportal.db") and s.data_dir == Path("/env")
+    assert s.db_file == Path("/env/aiportal.db") and s.data_dir == Path("/env")
     assert s.backup_dir == Path("/env/backups")
+    assert load_settings({"AIPORTAL_SETTINGS_FILE": str(f)}).db_file == Path("/var/lib/aiportal/aiportal.db")
+
+def test_a_data_folder_of_the_environment_takes_the_database_with_it(tmp_path):
+    file = tmp_path / "s.toml"
+    file.write_text('AIPORTAL_DB_FILE = "/live/a.db"\nAIPORTAL_BACKUP_DIR = "/live/backups"\n', encoding="utf-8")
+    env = {"AIPORTAL_SETTINGS_FILE": str(file)}
+    assert load_settings(env).db_file == Path("/live/a.db")
+    scratch = load_settings(env | {"AIPORTAL_DATA_DIR": str(tmp_path / "d")})
+    assert scratch.db_file == tmp_path / "d" / "aiportal.db"
+    assert scratch.backup_dir == tmp_path / "d" / "backups"
+    named = load_settings(env | {"AIPORTAL_DATA_DIR": str(tmp_path / "d"), "AIPORTAL_DB_FILE": "/other/b.db"})
+    assert named.db_file == Path("/other/b.db")
+    assert named.backup_dir == tmp_path / "d" / "backups"
+
+def test_a_settings_file_that_names_the_folder_and_the_database_keeps_both(tmp_path):
+    f = write(tmp_path / "s.toml", 'AIPORTAL_DATA_DIR = "/live"\nAIPORTAL_DB_FILE = "/db/a.db"\n'
+                                   'AIPORTAL_BACKUP_DIR = "/live/backups"\n')
+    env = {"AIPORTAL_SETTINGS_FILE": str(f)}
+    for s in (load_settings(env), load_settings(env | {"AIPORTAL_DATA_DIR": " "})):
+        assert (s.data_dir, s.db_file, s.backup_dir) == (Path("/live"), Path("/db/a.db"), Path("/live/backups"))
+    s = load_settings(env | {"AIPORTAL_DATA_DIR": "/env", "AIPORTAL_BACKUP_DIR": "/b"})
+    assert (s.db_file, s.backup_dir) == (Path("/env/aiportal.db"), Path("/b"))
 
 def test_the_user_file_is_read_before_the_system_file_and_they_are_not_merged(tmp_path, monkeypatch):
     user = write(tmp_path / "u.toml", 'AIPORTAL_DB_FILE = "/u.db"\n')

@@ -248,7 +248,9 @@ of these that exists is read, and no other:
 2. `~/.config/aiportal/settings.toml`;
 3. `/etc/aiportal/settings.toml`.
 
-A variable in the environment wins over the file. A file that cannot be read or parsed, that
+A variable in the environment wins over the file. When the environment sets `AIPORTAL_DATA_DIR`,
+the file's `AIPORTAL_DB_FILE` and `AIPORTAL_BACKUP_DIR` are not used either: without variables of
+their own, the database and the backups lie in that folder. A file that cannot be read or parsed, that
 names a setting the program does not know, or that gives a relative path, stops the command.
 
 **The templates** for the installation, and what they expect of the machine, are described in

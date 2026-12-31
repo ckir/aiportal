@@ -109,7 +109,13 @@ def _settings_file_values(named: str | None) -> dict[str, str]:
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     # An empty variable is unset: an empty path would mean the current directory.
     env = {name: value for name, value in env.items() if value.strip()}
-    env = _settings_file_values(env.get("AIPORTAL_SETTINGS_FILE")) | env
+    values = _settings_file_values(env.get("AIPORTAL_SETTINGS_FILE"))
+    if "AIPORTAL_DATA_DIR" in env:
+        # A data folder named in the environment takes the database and its backups with it:
+        # the file's may be the live ones.
+        values.pop("AIPORTAL_DB_FILE", None)
+        values.pop("AIPORTAL_BACKUP_DIR", None)
+    env = values | env
 
     def path(name: str, default: str | Path) -> Path:
         return _expanded(env.get(name, default), name)
