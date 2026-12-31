@@ -40,9 +40,12 @@ PROMPT = "What would you keep, if the whole town had to move to the other shore?
 PROMPT_EL = "Τι θα κρατούσατε, αν ολόκληρη η πόλη έπρεπε να μετακομίσει στην απέναντι ακτή;"
 # As long as a word gets when a model forgets its spaces: no page may be widened by it.
 LONG_WORD = "clang" * 16
-CLOSED_PROMPT = f"Which sound would you miss first, {LONG_WORD}?"
 LONG_WORD_EL = "ντανγκ" * 14
-CLOSED_PROMPT_EL = f"Ποιος ήχος θα σας έλειπε πρώτος, {LONG_WORD_EL};"
+# With what a browser would read as markup, were it not told that these are letters: in a title, and in a sentence.
+CLOSED_PROMPT = f'Which <b>sound</b> &amp; "silence" would you miss first, {LONG_WORD}?'
+CLOSED_PROMPT_EL = f'Ποιος <b>ήχος</b> &amp; ποια "σιωπή" θα σας έλειπε πρώτα, {LONG_WORD_EL};'
+PLAIN = 'The harbour says <b>&amp;"so"</b> to the boats.'
+PLAIN_EL = 'Το λιμάνι λέει <b>&amp;"ναι"</b> στις βάρκες.'
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,9 @@ def _closed_answer(model: Model) -> str:
         last = f"The {model.thing} says {LONG_WORD}."
         _GREEK[last] = f"Το {model.thing_el} λέει {LONG_WORD_EL}."
         text += f"\n\n{last}"
+    if model is PAINTED[1]:  # no glass but its own is led over this one
+        _GREEK[PLAIN] = PLAIN_EL
+        text += f"\n\n{PLAIN}"
     return text
 
 
@@ -237,19 +243,45 @@ def _painted(sentences: tuple[str, ...], tint: int, *, answer: bool) -> tuple[li
     }
 
 
+@cache
+def _engines(sentences: tuple[str, ...], tint: int) -> tuple[list[list], dict[str, bytes | None]]:
+    """A face as the engine itself paints it, over the picture made here: some hundred strokes of many widths and
+    sizes, bent as the picture's edges lead them. It takes some seconds."""
+    painted = brushwork.paint(_painted(sentences, tint, answer=False)[1]["large"], sentences, seed=1, answer=False)
+    strokes = [[one.band, one.size, one.gap, int(one.dark), one.sentence, one.text, list(one.points)]
+               for one in painted.strokes]
+    sides = {"small": 240, "middle": 640, "large": 1120}
+    return strokes, {**{name: painted.pictures[side] for name, side in sides.items()}, "near": painted.near}
+
+
 def _add_painting(db: sqlite3.Connection, model: Model, language: str, sources: Sequence[tuple[str, int]],
-                  entry_id: int | None = None) -> None:
-    """`add_painting` with real strokes and pictures in place of its stand-ins."""
+                  entry_id: int | None = None, *, of_face: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    """`add_painting` with real strokes and pictures in place of its stand-ins; the painting's sentences.
+
+    `of_face`: the sentences of a face whose last ones are this painting's. Then the strokes are the engine's own:
+    all of them for the face itself, and for an answer those of its sentences, on the same picture."""
     number = add_painting(db, editor_id=model.id, language=language, entry_id=entry_id, sources=sources)
     stored = json.loads(db.execute("SELECT strokes FROM painting WHERE id = ?", (number,)).fetchone()[0])
     sentences = tuple(text for _, _, _, text, _ in stored["sentences"])
-    stored["strokes"], pictures = _painted(sentences, 30 * MODELS.index(model), answer=entry_id is not None)
+    tint = 30 * MODELS.index(model)
+    if of_face is None:
+        stored["strokes"], pictures = _painted(sentences, tint, answer=entry_id is not None)
+    else:
+        before = len(of_face) - len(sentences)
+        assert of_face[before:] == sentences
+        strokes, pictures = _engines(of_face, tint)
+        stored["strokes"] = [[*stroke[:4], stroke[4] - before, *stroke[5:]] for stroke in strokes
+                             if stroke[4] >= before]
+        if entry_id is not None:
+            with Image.open(io.BytesIO(pictures["large"])) as large:
+                pictures = {"small": None, "middle": None, "large": _file(large, 720), "near": None}
     with transaction(db):
         db.execute(
             "UPDATE painting SET strokes = :strokes, small = :small, middle = :middle, large = :large, near = :near"
             " WHERE id = :id",
             {"id": number, "strokes": json.dumps(stored, ensure_ascii=False, separators=(",", ":")), **pictures},
         )
+    return sentences
 
 
 def _translate(db: sqlite3.Connection, kind: str, number: int) -> int:
@@ -314,6 +346,27 @@ class Site:
         try:
             yield number
         finally:
+            with transaction(self.db):
+                self.db.execute("UPDATE matchup SET state = 'returned' WHERE id = ?", (number,))
+
+    @contextmanager
+    def engines_duel(self) -> Iterator[int]:
+        """A fresh open duel in English, in which the last painted model answers as it did in the closed one. For
+        the time of the test its face and its answer here are painted by the engine itself, in one painting."""
+        model = PAINTED[-1]
+        texts = [*(_open_answer(other) for other in PAINTED[:-1]), _closed_answer(model)]
+        number = self._add_duel(T0 + timedelta(hours=24), texts, PAINTED, PROMPT, PROMPT_EL)
+        entries = entry_ids(self.db, number)
+        for other in PAINTED[:-1]:
+            _add_painting(self.db, other, "en", [("entry", entries[other.id])], entries[other.id])
+        closed = [("entry", entry_ids(self.db, self.closed_duel)[model.id])]
+        face = _add_painting(self.db, model, "en", closed)
+        _add_painting(self.db, model, "en", closed, of_face=face)
+        _add_painting(self.db, model, "en", [("entry", entries[model.id])], entries[model.id], of_face=face)
+        try:
+            yield number
+        finally:
+            _add_painting(self.db, model, "en", closed)
             with transaction(self.db):
                 self.db.execute("UPDATE matchup SET state = 'returned' WHERE id = ?", (number,))
 

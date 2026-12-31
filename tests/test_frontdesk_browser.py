@@ -20,7 +20,17 @@ from contextlib import suppress
 from pathlib import Path
 
 import pytest
-from browser_site import MODELS, PAINTED, PROMPT, PROMPT_EL, browser_site
+from browser_site import (
+    CLOSED_PROMPT,
+    CLOSED_PROMPT_EL,
+    MODELS,
+    PAINTED,
+    PLAIN,
+    PLAIN_EL,
+    PROMPT,
+    PROMPT_EL,
+    browser_site,
+)
 
 from aiportal.brushwork import SIZE
 from aiportal.frontdesk.texts import text
@@ -434,6 +444,83 @@ def test_the_flight_moves_with_the_picture_on_scroll_and_hides_canvases_from_ass
         assert_revealed(seen)
 
 
+@pytest.mark.parametrize("by", ["width", "tab"])
+def test_a_flight_ends_at_once_when_the_width_changes_or_the_tab_is_hidden(site, play, by):
+    with site.open_duel() as duel:
+        seen = play("flight-interrupted", path=f"/matchup/{duel}", by=by)
+        left = seen["left"]
+        assert left["overlays"] == 0, "the overlay outlived the change"
+        assert (left["hidden"], left["width"]) == ((False, 1140) if by == "width" else (True, 1440))
+        assert len(flights(seen)) == 1
+        assert_revealed(seen)
+        assert seen["focus"]
+        assert seen["messages"] == []
+
+
+def test_enter_on_the_box_to_be_counted_stores_nothing_and_the_next_press_votes(site, play):
+    with site.open_duel() as duel:
+        path = f"/matchup/{duel}"
+        seen = play("consent-enter", path=path, step="open")
+        assert seen["posts"] == [{"type": "Document", "status": 204}]
+        assert votes(site, duel) == []
+        assert seen["form"] == {"ariaBusy": None, "disabled": 0, "sending": 0, "path": path}
+        voted = play("consent-enter", path=path, step="vote")
+        assert [post["type"] for post in voted["posts"]] == ["Fetch"]
+        assert_revealed(voted)
+        assert votes(site, duel) == [("vote", voted["cards"][1]["name"])]
+
+
+def counted_readers(site) -> int:
+    return site.db.execute("SELECT count(*) FROM counted_reader").fetchone()[0]
+
+
+def test_a_vote_with_the_box_ticked_counts_the_reader_with_the_script_as_without(site, play):
+    kept = {}
+    for script in (False, True):
+        before = counted_readers(site)
+        with site.open_duel() as duel:
+            seen = play("counted-vote", path=f"/matchup/{duel}", script=script)
+            assert len(votes(site, duel)) == 1
+        assert seen["ticked"]
+        assert seen["posts"] == (["Fetch"] if script else ["Document"])
+        assert counted_readers(site) == before + 1
+        kept[script] = sorted(seen["cookies"], key=lambda cookie: cookie["name"])
+    assert "aiportal_count" in [cookie["name"] for cookie in kept[False]]
+    assert kept[True] == kept[False]
+
+
+def a_watched_flight(site, play, duel, path: str, **needs) -> tuple[dict, list]:
+    """What a vote in a fresh duel of `duel` showed, and what it stored; once more where the machine was busy."""
+    for again in (True, False):
+        with duel() as number:
+            seen = play("flight-watched", path=path.format(number), **needs)
+            stored = votes(site, number)
+        busy = machine_was_busy(seen)
+        if not (again and busy):
+            break
+        print(f"{busy}: once more")
+    return seen, stored
+
+
+def test_the_greek_words_of_a_translated_duel_fly_into_the_greek_picture(site, play):
+    model = PAINTED[1]
+    seen, stored = a_watched_flight(site, play, site.open_duel, "/el/matchup/{}", word=model.thing_el, screen="phone")
+    chosen = seen["cards"][seen["chosen"] - 1]
+    assert seen["language"] == "el"
+    assert stored == [("vote", model.name)]
+    assert chosen["name"] == model.name
+    assert_revealed(seen)
+    assert len(flights(seen)) == 1
+    assert seen["picture"].endswith("/el.webp")
+    assert seen["strokesFile"].endswith("/el.json")
+    assert seen["strokesFile"] in seen["asked"]
+    words = seen["watched"]["words"]
+    assert len(words) > 10
+    assert [word for word in words if word not in chosen["text"]] == []
+    assert re.search("[α-ω]", "".join(words))
+    assert seen["messages"] == []
+
+
 def test_a_vote_with_no_answer_for_ten_seconds_is_handed_to_the_browser(site, play):
     with site.open_duel() as duel:
         seen = play("vote-timeout", path=f"/matchup/{duel}")
@@ -480,6 +567,24 @@ def test_a_vote_form_lives_again_after_both_posts_fail_and_back(site, play):
 
 
 # The reading glass
+
+
+@pytest.mark.parametrize("without", ["script", "strokes", "font", "style", "canvas", "observer"])
+def test_a_models_page_stays_readable_where_the_glass_cannot_start(play, without):
+    """`style`: with the style sheet goes the name of the strokes' font, and the browser loads none.
+    `observer`: the strokes fail in a browser that cannot say when the painting comes onto the screen."""
+    model = PAINTED[0]
+    seen = play("model-without", path=f"/models/{model.id}", without=without)
+    assert seen["face"] == {"loaded": True, "visible": True}
+    assert seen["glasses"] == 0
+    assert not seen["heard"]
+    assert seen["wordsVisible"]
+    assert model.thing in seen["words"]
+    assert len(seen["answers"]) == 1
+    assert model.thing in seen["answers"][0]
+    assert own_messages(seen) == []
+    if without != "script":
+        assert seen["faults"] > 0, "nothing has failed in this test"
 
 
 def assert_hears(visit: dict, *, greek: bool) -> None:
@@ -534,6 +639,61 @@ def test_the_glass_is_led_by_arrow_keys_and_enter_opens_the_sentence(play, langu
     seen = play("glass-keys", path=f"{'/el' if greek else ''}/models/{PAINTED[0].id}")
     for visit in seen["visits"]:
         assert_hears(visit, greek=greek)
+
+
+@pytest.mark.parametrize("language", ["en", "el"])
+def test_the_glass_shows_what_looks_like_markup_as_the_letters_it_is(play, language):
+    greek = language == "el"
+    sentence, title = (PLAIN_EL, CLOSED_PROMPT_EL) if greek else (PLAIN, CLOSED_PROMPT)
+    seen = play("glass-plain", path=f"{'/el' if greek else ''}/models/{PAINTED[1].id}", part="<b>&amp;")
+    for visit in seen["visits"]:
+        heard = visit["heard"]
+        assert heard["sentence"] == sentence
+        assert heard["mark"] == visit["wanted"]["run"]
+        assert heard["beneath"] == ({"text": PLAIN, "language": "en"} if greek else None)
+        assert heard["from"].endswith(f": {title}")
+        assert visit["elements"] == ["mark"]
+    with_it, without = (visit["heard"]["mark"] for visit in seen["visits"])
+    assert "<b>&amp;" in with_it
+    assert "<" not in without
+    assert seen["messages"] == []
+
+
+def test_the_glass_reads_strokes_as_the_engine_itself_paints_them(site, play):
+    with site.engines_duel():
+        seen = play("glass-widths", path=f"/models/{PAINTED[-1].id}")
+    assert seen["strokes"] > 300
+    assert min(seen["lone"].values()) > 10, "the painting's strokes are too much alike"
+    widest, narrowest, most_bent = seen["visits"]
+    assert widest["band"] > 1.5 * narrowest["band"]
+    assert most_bent["bends"] > 7
+    for visit in seen["visits"]:
+        assert visit["heard"]["visible"]
+        assert visit["heard"]["sentence"] == visit["wanted"]["sentence"]
+        assert visit["heard"]["mark"] == visit["wanted"]["run"]
+        assert visit["elements"] == ["mark"]
+    assert seen["drawing"]["colours"] > 10
+    assert seen["messages"] == []
+
+
+def test_every_stroke_of_the_engines_own_painting_lands_in_the_flight(site, play):
+    """Strokes of many widths land in one frame. Each must be painted: until the picture itself comes, the overlay
+    is all there is of it. What is drawn is counted, and no pixel is looked at."""
+    model = PAINTED[-1]
+    seen, stored = a_watched_flight(site, play, site.engines_duel, "/matchup/{}", word=model.thing)
+    watched = seen["watched"]
+    assert stored == [("vote", model.name)]
+    assert_revealed(seen)
+    assert len(flights(seen)) == 1
+    assert seen["strokes"] > 300
+    assert len(watched["widths"]) > 3, "the painting's strokes are too much alike"
+    assert watched["dropped"] == 0
+    assert 0 < watched["painted"] <= seen["strokes"]
+    if flights(seen)[0] >= 2400:  # it was not cut short
+        assert watched["painted"] == seen["strokes"]
+    assert len(watched["words"]) > 10
+    assert [word for word in watched["words"] if word not in seen["cards"][seen["chosen"] - 1]["text"]] == []
+    assert seen["messages"] == []
 
 
 def test_the_glass_on_a_phone_begins_wholly_on_the_painting(play):

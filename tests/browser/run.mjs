@@ -551,6 +551,131 @@ function lateFrames() {
   };
 }
 
+/** What the form of a duel can do just now. */
+function formNow(page) {
+  return page.evaluate(() => {
+    const form = document.querySelector("form[data-vote]");
+    const buttons = [...form.querySelectorAll("button")];
+    return {
+      ariaBusy: form.getAttribute("aria-busy"),
+      disabled: buttons.filter((button) => button.disabled).length,
+      sending: buttons.filter((button) => button.classList.contains("sending")).length,
+      path: location.pathname,
+    };
+  });
+}
+
+/** Enter on the box that asks to be counted, and in a second step a vote. */
+async function consentEnter(browser, { path, step }) {
+  if (step === "open") {
+    kept = await open(browser, path, DESK);
+    await needScript(kept);
+    await kept.box("input[name=count]", true);
+    await kept.evaluate(() => document.querySelector("input[name=count]").focus());
+    kept.clear();
+    await kept.key("Enter");
+    await kept.asked("/react");
+    await kept.quiet();
+    const posts = kept.requests().filter(({ method }) => method === "POST");
+    return { posts: posts.map(({ type, status }) => ({ type, status })), form: await formNow(kept) };
+  }
+  await press(kept, 2);
+  return outcome(kept);
+}
+
+/** A vote with the box ticked, by a browser with or without the script: what the browser keeps of it. */
+async function countedVote(browser, { path, script }) {
+  const page = await open(browser, path, { ...DESK, script });
+  await page.click("input[name=count]");
+  const ticked = await page.evaluate(() => document.querySelector("input[name=count]").checked);
+  page.clear();
+  await page.click(button(2));
+  await page.until(() => document.querySelector(".reaction"), "the page after the vote");
+  await page.quiet();
+  const posts = page.requests().filter(({ method }) => method === "POST").map(({ type }) => type);
+  return { ticked, posts, cookies: await page.cookies() };
+}
+
+/** While the words fly the window gets another width, or the reader goes to another tab. */
+async function flightInterrupted(browser, { path, by }) {
+  const page = await open(browser, path, DESK);
+  await press(page, 1);
+  await page.until(() => document.querySelector(".flight"), "flying words");
+  // Heard after the page's own listeners: what is left of the overlay in the very moment of the change.
+  await page.evaluate(() => {
+    const note = () =>
+      (window.left ??= {
+        overlays: document.querySelectorAll(".flight, .flight-paint").length,
+        hidden: document.hidden,
+        width: innerWidth,
+      });
+    addEventListener("resize", note);
+    document.addEventListener("visibilitychange", note);
+  });
+  if (by === "width") await page.resize({ width: DESK.width - 300 });
+  else await page.hide();
+  const left = await page.until(() => window.left, "the change, as the page hears of it");
+  if (by !== "width") await page.show();
+  return { ...(await outcome(page)), left };
+}
+
+/** Runs ahead of the page: the words drawn for a flight, and whether every stroke that lands is painted. */
+function watchFlight() {
+  const watched = { words: [], painted: 0, dropped: 0, widths: [] };
+  const begun = new WeakMap(); // by the context: lines of its path that no `stroke` has painted yet
+  const context = CanvasRenderingContext2D.prototype;
+  const { fillText, beginPath, moveTo, stroke } = context;
+  const landing = (one) => one.canvas.matches?.(".flight-paint");
+  context.fillText = function (text, ...rest) {
+    watched.words.push(text);
+    return fillText.call(this, text, ...rest);
+  };
+  context.beginPath = function () {
+    if (landing(this)) watched.dropped += begun.get(this) ?? 0;
+    begun.set(this, 0);
+    return beginPath.call(this);
+  };
+  context.moveTo = function (...place) {
+    begun.set(this, (begun.get(this) ?? 0) + 1);
+    return moveTo.apply(this, place);
+  };
+  context.stroke = function (...path) {
+    if (landing(this)) {
+      watched.painted += begun.get(this) ?? 0;
+      if (!watched.widths.includes(this.lineWidth)) watched.widths.push(this.lineWidth);
+    }
+    begun.set(this, 0);
+    return stroke.apply(this, path);
+  };
+  window.watched = watched;
+}
+
+/** A vote for the card that holds `word`, watched: its words, its strokes and the files it was made of. */
+async function flightWatched(browser, { path, word, screen }) {
+  const page = await browser.open("about:blank", screen === "phone" ? PHONE : DESK);
+  await page.before(eyes);
+  await page.before(watchFlight);
+  await page.go(SITE + path);
+  const chosen = await page.evaluate((wanted) => 1 + eyes.cards().findIndex(({ text }) => text.includes(wanted)), word);
+  if (!chosen) throw new Missing(`no card with the word "${word}"`);
+  await page.box(button(chosen), true);
+  await press(page, chosen);
+  const seen = await outcome(page);
+  const made = await page.evaluate(async (number) => {
+    const place = document.querySelector(`#card-${number} .canvas`);
+    const data = await (await fetch(place.dataset.strokes)).json();
+    return {
+      watched: window.watched,
+      strokes: data.strokes.length,
+      strokesFile: place.dataset.strokes,
+      picture: place.querySelector("img").getAttribute("src"),
+      language: document.documentElement.lang,
+    };
+  }, chosen);
+  const asked = seen.posts.length ? page.requests().map(({ url }) => pathOf(url)) : [];
+  return { ...seen, ...made, chosen, asked };
+}
+
 // The glass
 
 const BOX = ".canvas[data-glass]";
@@ -563,6 +688,61 @@ async function openGlass(browser, path, options) {
   await page.until(() => eyes.drawing(document.querySelector(".glass")).colours > 1, "something drawn in the glass");
   await page.evaluate(() => eyes.frames(2));
   return page;
+}
+
+/** No canvas gives a context, as in a browser that cannot make one. */
+function noCanvas() {
+  window.refused = 0;
+  for (const { prototype } of [HTMLCanvasElement, OffscreenCanvas]) {
+    prototype.getContext = () => {
+      window.refused++;
+      return null;
+    };
+  }
+}
+
+/** As in a browser that cannot tell when the painting comes onto the screen. */
+function noObserver() {
+  delete window.IntersectionObserver;
+}
+
+/** A model's page on which the glass cannot start: what stands there once it has given up. */
+async function modelWithout(browser, { path, without }) {
+  const script = without !== "script";
+  const page = await browser.open("about:blank", { ...DESK, script });
+  await page.before(eyes);
+  if (without === "strokes" || without === "observer") await page.block("*/strokes.json");
+  if (without === "font") await page.answer("*/stroke.woff2", 404, "");
+  // Without the style sheet nothing names the font of the strokes, and none is loaded.
+  if (without === "style") await page.block("*/site.css");
+  if (without === "canvas") await page.before(noCanvas);
+  if (without === "observer") await page.before(noObserver);
+  await page.go(SITE + path);
+  if (script) await needScript(page);
+  else await page.evaluate(eyes); // it does not run ahead of a page without scripts
+  await page.box(BOX, true);
+  if (script) {
+    // The glass has begun: it has asked for all it needs, and every answer is there.
+    for (const file of without === "style" ? ["/strokes.json"] : ["/strokes.json", "/stroke.woff2"]) {
+      await page.asked(file);
+    }
+    await page.quiet();
+    await page.evaluate(() => document.fonts.ready.then(() => eyes.frames(3)));
+  }
+  const seen = await page.evaluate((selector) => {
+    const face = document.querySelector(`${selector} img`);
+    return {
+      face: { loaded: face.complete && face.naturalWidth > 0, visible: eyes.visible(face) },
+      glasses: document.querySelectorAll(".glass, .glass-handle, .glass-ready").length,
+      heard: eyes.visible(document.querySelector(".heard")),
+      words: eyes.words(document.querySelector(".portrait .sheet")),
+      wordsVisible: eyes.visible(document.querySelector(".portrait .sheet .text")),
+      answers: [...document.querySelectorAll("article.piece")].filter(eyes.visible).map(eyes.words),
+      refused: window.refused ?? 0,
+    };
+  }, BOX);
+  const failed = page.requests().filter(({ refused, status }) => refused || status >= 400).length;
+  return { ...seen, faults: seen.refused + failed, messages: page.messages() };
 }
 
 /** Where the glass stands, in points from the painting's corner, and what is drawn in it. */
@@ -672,6 +852,73 @@ async function glassMouse(browser, { path }) {
     visits.push({ wanted, heard: beside, opened: await opened(page, wanted.address), messages: page.messages() });
   }
   return { start, visits };
+}
+
+/** The mouse on a stroke: what stands beside the painting then, and which elements its three texts are made of. */
+async function hover(page, wanted) {
+  await page.move(await pointOn(page, wanted));
+  await page.until(
+    (sentence, run) =>
+      eyes.words(document.querySelector(".heard blockquote")) === sentence &&
+      eyes.words(document.querySelector(".heard blockquote mark")) === run,
+    `the words "${wanted.run}" of the sentence "${wanted.sentence}"`,
+    3000,
+    wanted.sentence,
+    wanted.run,
+  );
+  const elements = await page.evaluate(() =>
+    [...document.querySelectorAll(".heard :is(blockquote, .beneath, .from) *")].map(({ localName }) => localName),
+  );
+  return { wanted, heard: await heard(page), elements };
+}
+
+/** The mouse goes to two strokes of the sentence that holds `part`: one whose own words hold it, and one without. */
+async function glassPlain(browser, { path, part }) {
+  const page = await openGlass(browser, path, DESK);
+  const strokes = (await strokesOf(page)).filter(({ sentence }) => sentence.includes(part));
+  const visits = [];
+  for (const holds of [true, false]) {
+    const wanted = strokes.find(({ run }) => run.includes(part) === holds);
+    if (!wanted) throw new Missing(`no stroke ${holds ? "with" : "without"} "${part}" in its words`);
+    visits.push(await hover(page, wanted));
+  }
+  return { visits, messages: page.messages() };
+}
+
+/** The mouse goes to the widest, the narrowest and the most bent stroke of those that lie under no other one. */
+async function glassWidths(browser, { path }) {
+  const page = await openGlass(browser, path, DESK);
+  const strokes = await strokesOf(page);
+  const lone = await page.evaluate(async (selector) => {
+    const data = await (await fetch(document.querySelector(selector).dataset.strokes)).json();
+    const far = (x, y, [band, , , , , , points]) => {
+      let least = Infinity;
+      for (let at = 2; at < points.length; at += 2) {
+        const [ax, ay, bx, by] = points.slice(at - 2, at + 2);
+        const along = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1);
+        const part = Math.max(0, Math.min(1, along));
+        least = Math.min(least, Math.hypot(x - ax - part * (bx - ax), y - ay - part * (by - ay)));
+      }
+      return least - band / 2;
+    };
+    return data.strokes.map((stroke, number) => {
+      const [band, size, , , , , points] = stroke;
+      const middle = Math.floor(points.length / 4) * 2;
+      // Four units of room: no other stroke comes that near to its middle.
+      const [x, y] = points.slice(middle, middle + 2);
+      const alone = data.strokes.every((other) => other === stroke || far(x, y, other) > 4);
+      return alone ? { number, band, size, bends: points.length / 2 } : null;
+    });
+  }, BOX);
+  const most = (measure) => lone.filter(Boolean).sort((one, other) => measure(other) - measure(one))[0];
+  const chosen = [most(({ band }) => band), most(({ band }) => -band), most(({ bends }) => bends)];
+  if (chosen.includes(undefined)) throw new Missing("no stroke of the painting lies alone");
+  const visits = [];
+  for (const stroke of chosen) visits.push({ ...(await hover(page, strokes[stroke.number])), ...stroke });
+  const { drawing } = await glassNow(page);
+  const kinds = (of) => new Set(lone.filter(Boolean).map(of)).size;
+  const alike = { bands: kinds(({ band }) => band), sizes: kinds(({ size }) => size) };
+  return { visits, drawing, strokes: strokes.length, lone: alike, messages: page.messages() };
 }
 
 /** Tab to the glass, arrow keys to another sentence, Enter: once for this page, once for the interview's. */
@@ -1239,7 +1486,14 @@ const SCENARIOS = {
   "closed-duel": closedDuel,
   "vote-calm": voteCalm,
   "vote-late-frames": voteLateFrames,
+  "consent-enter": consentEnter,
+  "counted-vote": countedVote,
+  "flight-interrupted": flightInterrupted,
+  "flight-watched": flightWatched,
+  "model-without": modelWithout,
   "glass-mouse": glassMouse,
+  "glass-plain": glassPlain,
+  "glass-widths": glassWidths,
   "glass-keys": glassKeys,
   "glass-phone": glassPhone,
   "glass-touch": glassTouch,

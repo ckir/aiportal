@@ -357,6 +357,16 @@ class Page {
       .map(({ role, name }) => ({ role: role?.value ?? null, name: name?.value ?? "" }));
   }
 
+  /** Until a request whose address holds `part` has its answer, or has failed. */
+  async asked(part, limit = WAIT_MS) {
+    const last = performance.now() + limit;
+    const over = ({ url, status, refused }) => url.includes(part) && (status !== null || refused !== null);
+    while (!this.#requests.some(over)) {
+      if (performance.now() > last) throw new Missing(`waited ${limit} ms for the answer to a request for ${part}`);
+      await pause(POLL_MS);
+    }
+  }
+
   /** Where the first match of `selector` stands on the screen, scrolled to the middle when `show` is set. */
   async box(selector, show = false) {
     const box = await this.evaluate(
@@ -423,9 +433,25 @@ class Page {
     await this.#send("Emulation.setDeviceMetricsOverride", this.#screen);
   }
 
-  /** In front of its context's other pages. */
+  /** In front of its context's other pages, and seen again after `hide`. */
   async show() {
+    await this.#send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await this.#send("Page.bringToFront");
+  }
+
+  /** As when the reader goes to another tab: the page is hidden and gets no animation frames. */
+  async hide() {
+    await this.#send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    const { windowId } = await this.#send("Browser.getWindowForTarget");
+    await this.#send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } });
+  }
+
+  /** The cookies that the browser keeps for the page, each with its name and how it is kept. */
+  async cookies() {
+    const { cookies } = await this.#send("Network.getCookies");
+    return cookies.map(({ name, path, httpOnly, secure, sameSite, session }) => ({
+      name, path, httpOnly, secure, sameSite: sameSite ?? null, session,
+    }));
   }
 
   async screenshot(path) {
