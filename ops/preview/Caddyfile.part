@@ -1,0 +1,38 @@
+# aiportal-preview: begin
+# Added to /etc/caddy/Caddyfile while there is a preview, and taken out by its first and last line.
+https://preview.kirgoussios.com {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+		}
+	}
+	# no access log, under the name that the general log leaves out
+	log aiportal {
+		output discard
+	}
+	# on every address: the name becomes publicly known through its certificate
+	basic_auth {
+		preview @PASSWORD_HASH@
+	}
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	header X-Robots-Tag "noindex, nofollow, noarchive"
+	request_header -Incremental
+	reverse_proxy unix//run/aiportal-preview/frontdesk.sock {
+		request_buffers 32k
+		response_buffers 4MiB
+		header_up X-Aiportal-Client-Address {remote_host}
+		transport http {
+			keepalive 3s
+		}
+	}
+}
+
+# No password is asked for here, where it would travel in the clear: all this does is lead to https.
+http://preview.kirgoussios.com, http://preview.kirgoussios.com. {
+	log aiportal {
+		output discard
+	}
+	redir https://preview.kirgoussios.com{uri} permanent
+}
+# aiportal-preview: end
