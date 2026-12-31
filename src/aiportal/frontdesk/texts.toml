@@ -237,6 +237,22 @@ el = "{model} ως άνθρωπος. Ζωγράφος: {painter}"
 en = "Described by {name}. Painted by {painter}, another AI."
 el = "Περιγραφή: {name}. Ζωγράφος: {painter}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."
 
+[answer_painting_alt]
+en = "{name}, painted with the words of this answer"
+el = "Το μοντέλο {name}, ζωγραφισμένο με τα λόγια αυτής της απάντησης"
+
+[face_alt]
+en = "{name}, painted with its own words"
+el = "Το μοντέλο {name}, ζωγραφισμένο με τα δικά του λόγια"
+
+[not_translated]
+en = "The answers of this duel are not in Greek yet; you read them in English."
+el = "Οι απαντήσεις αυτής της αναμέτρησης δεν υπάρχουν ακόμη στα ελληνικά· τις διαβάζετε στα αγγλικά."
+
+[original]
+en = "The English original"
+el = "Το αγγλικό πρωτότυπο"
+
 [translated_by_one]
 en = "Translated into Greek by {name}, another AI."
 el = "Μετάφραση στα ελληνικά: {name}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."

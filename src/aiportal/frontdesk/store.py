@@ -18,10 +18,11 @@ _OPEN = "matchup.state = 'published' AND :now < matchup.voting_closes_at AND mat
 # One statement, so that the closing time and the one-per-reader and one-per-range rules are
 # decided under the write lock.
 _SAVE_REACTION = f"""
-INSERT INTO reaction (matchup_id, reader_id, kind, entry_id, range_digest, counted, entry_order, created_at)
+INSERT INTO reaction (matchup_id, reader_id, kind, entry_id, range_digest, counted, entry_order, created_at,
+                      language)
 SELECT matchup.id, :reader, :kind, :entry, :digest,
        NOT EXISTS (SELECT 1 FROM reaction WHERE matchup_id = matchup.id AND range_digest = :digest AND counted = 1),
-       :order, :now
+       :order, :now, :language
 FROM matchup
 WHERE matchup.id = :matchup AND {_OPEN}
   AND NOT EXISTS (SELECT 1 FROM reaction WHERE matchup_id = matchup.id AND reader_id = :reader)
@@ -32,7 +33,7 @@ _ENTRY_VOTES = (
     " WHERE matchup_id = entry.matchup_id AND entry_id = entry.id AND counted = 1)"
 )
 
-_MATCHUP_COLUMNS = "id, prompt_text, published_at, voting_closes_at, range_salt, range_v4_bits"
+_MATCHUP_COLUMNS = "id, prompt_text, prompt_text_el, published_at, voting_closes_at, range_salt, range_v4_bits"
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ class ReactionView:
 class MatchupView:
     id: int
     prompt_text: str
+    prompt_text_el: str | None  # the repository's Greek wording, where it is stored
     published_at: datetime
     voting_closes_at: datetime
     range_salt: str | None  # None once the duel has closed and been erased
@@ -70,7 +72,8 @@ class MatchupView:
 
 def record_reaction(db: sqlite3.Connection, *, matchup_id: int, reader_id: str, kind: Literal["vote", "skip"],
                     entry_id: int | None, range_digest: str, entry_order: tuple[int, ...],
-                    now: datetime) -> Outcome:
+                    language: str, now: datetime) -> Outcome:
+    """`language`: of the answers as this reader read them, which is not always the page's."""
     values = {
         "matchup": matchup_id,
         "reader": reader_id,
@@ -78,6 +81,7 @@ def record_reaction(db: sqlite3.Connection, *, matchup_id: int, reader_id: str, 
         "entry": entry_id,
         "digest": range_digest,
         "order": ",".join(str(number) for number in entry_order),
+        "language": language,
         "now": to_db(now),
     }
     try:
@@ -198,6 +202,7 @@ def _matchup_view(row: sqlite3.Row, entries: tuple[EntryView, ...]) -> MatchupVi
     return MatchupView(
         row["id"],
         row["prompt_text"],
+        row["prompt_text_el"],
         from_db(row["published_at"]),
         from_db(row["voting_closes_at"]),
         row["range_salt"],

@@ -81,7 +81,7 @@ def test_votes_during_the_copy_do_not_hold_it_up(tmp_path, folder, monkeypatch):
         reader = f"reader-{len(readers)}"
         with closing(open_db(source)) as other:
             outcome = record_reaction(other, matchup_id=matchups[0], reader_id=reader, kind="skip", entry_id=None,
-                                      range_digest=reader, entry_order=(1, 2, 3),
+                                      range_digest=reader, entry_order=(1, 2, 3), language="en",
                                       now=datetime(2026, 12, 25, 7, 0, tzinfo=UTC))
         assert outcome == "counted"
         readers.append(reader)

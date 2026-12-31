@@ -1,15 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ t("matchup_title", id=view.id) }} - aiportal{% endblock %}
-{% block description %}{{ t("description_matchup", prompt=view.prompt_text) | short }}{% endblock %}
+{% block description %}{{ t("description_matchup", prompt=shown.prompt) | short }}{% endblock %}
 {% block content %}
+  {% from "_text.html" import reading with context %}
   <header>
     <p class="label">{{ t("prompt_label") }}</p>
-    <h1{% if language == "el" %} lang="en"{% endif %}>{{ view.prompt_text }}</h1>
+    <h1{% if shown.prompt_language != language %} lang="{{ shown.prompt_language }}"{% endif %}>{{ shown.prompt }}</h1>
     <p class="meta">{{ t("published") }} <time datetime="{{ date }}">{{ date }}</time></p>
   </header>
-  {% if reaction_line %}<p class="notice">{{ reaction_line }}</p>{% endif %}
+  {% if shown.reaction_line %}<p class="notice">{{ shown.reaction_line }}</p>{% endif %}
   {% if unavailable %}<p class="notice">{{ unavailable }}</p>{% endif %}
   {% if too_few %}<p class="notice">{{ t("too_few") }}</p>{% endif %}
+  {% if shown.answers_language != language %}<p class="notice">{{ t("not_translated") }}</p>{% endif %}
   {% if token %}
     <form method="post" action="{{ url_for('react', matchup_id=view.id) }}">
       <input type="hidden" name="token" value="{{ token }}">
@@ -17,14 +19,16 @@
       <button class="stay" name="choice" value="stay" tabindex="-1" aria-hidden="true">{{ t("stay") }}</button>
   {% endif %}
   <div class="columns">
-    {% for column in columns %}
-      <article{% if column.chosen %} class="chosen"{% endif %}>
-        <h2>{% if column.link %}<a href="{{ column.link }}">{{ column.heading }}</a>{% else %}{{ column.heading }}{% endif %}</h2>
-        {% if column.chosen %}<p class="label">{{ t("your_choice") }}</p>{% endif %}
-        {% if column.share %}<p class="meta">{{ column.share }}</p>{% endif %}
-        <div class="text"{% if language == "el" %} lang="en"{% endif %}>
-          {% for paragraph in column.text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
-        </div>
+    {% for card in shown.cards %}
+      <article{% if card.chosen %} class="chosen"{% endif %}>
+        <h2>{% if card.link %}<a href="{{ card.link }}">{{ card.heading }}</a>{% else %}{{ card.heading }}{% endif %}</h2>
+        {% if card.chosen %}<p class="label">{{ t("your_choice") }}</p>{% endif %}
+        {% if card.share %}<p class="meta">{{ card.share }}</p>{% endif %}
+        {# Whoever has a picture has a public portrait, and so a profile to link to. #}
+        {% with picture = card.picture %}
+        {% if picture %}<div class="{{ picture.kind }}"{% if picture.strokes %} data-strokes="{{ picture.strokes }}"{% endif %}><a href="{{ card.link }}"><img src="{{ picture.source }}"{% if picture.small %} srcset="{{ picture.small }} 240w, {{ picture.source }} 640w" sizes="(min-width: 45rem) 24rem, 100vw"{% endif %} alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}" loading="lazy"></a></div>{% endif %}
+        {% endwith %}
+        {{ reading(card.reading, "a%d-" % loop.index) }}
         {% if token %}<button name="choice" value="{{ loop.index }}">{{ t("this_one") }}</button>{% endif %}
       </article>
     {% endfor %}

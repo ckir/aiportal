@@ -66,12 +66,13 @@ def vote_before(db, matchup, number=OLD, *, at=T0 + timedelta(minutes=30)):
     """A vote given before the release, under the old cookie's number."""
     ids = tuple(sorted(entry_ids(db, matchup).values()))
     assert record_reaction(db, matchup_id=matchup, reader_id=number, kind="vote", entry_id=ids[0],
-                           range_digest=DIGEST, entry_order=ids, now=at) == "counted"
+                           range_digest=DIGEST, entry_order=ids, language="en", now=at) == "counted"
 
 
 def form_before(db, matchup, number=OLD, *, at=T0 + timedelta(minutes=20)):
     """The token of a form opened before the release: it carries the old cookie's number."""
-    return SIGNER.form_token(FormToken(matchup, tuple(sorted(entry_ids(db, matchup).values())), DIGEST, number), at)
+    return SIGNER.form_token(FormToken(matchup, tuple(sorted(entry_ids(db, matchup).values())), DIGEST, number, "en"),
+                             at)
 
 
 def returning(value=None):
@@ -211,7 +212,7 @@ def test_the_voting_cookie_goes_before_the_old_one(app, db):
     vote_before(db, b)
     ids = tuple(sorted(entry_ids(db, a).values()))
     assert record_reaction(db, matchup_id=a, reader_id=OLD, kind="skip", entry_id=None, range_digest=DIGEST,
-                           entry_order=ids, now=T0 + timedelta(minutes=40)) == "not_counted"
+                           entry_order=ids, language="en", now=T0 + timedelta(minutes=40)) == "not_counted"
     for act in (lambda client: client.get("/about"),
                 lambda client: react(client, c, form_before(db, c, "c" * 32), "1")):
         reader = returning()

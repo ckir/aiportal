@@ -1,6 +1,7 @@
 """The addresses of the paintings, and who may ask for them."""
 
 import json
+import re
 import sqlite3
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
@@ -480,27 +481,53 @@ def test_a_snapshot_ends_whatever_happens_inside(db, error, rolled_back):
     assert not db.in_transaction
 
 
+def without_element(addresses, client):
+    """The sentences of these strokes that lead to no element of the page they name."""
+    missing, checked = set(), 0
+    for address in addresses:
+        data = sent(address, client)
+        for _, _, piece, element in data["sentences"]:
+            href = data["pieces"][piece][1]
+            checked += 1
+            if f' id="{element}"' not in page(href, client):
+                missing.add((href, element))
+    assert checked
+    return missing
+
+
 @pytest.mark.xfail(strict=True, reason="Task 8 gives the pages these ids")
 @pytest.mark.parametrize("prefix", ["", "/el"])
-def test_every_sentence_has_its_element_on_the_page_it_leads_to(app, db, prefix):
+def test_every_sentence_of_a_face_has_its_element_on_the_page_it_leads_to(app, db, prefix):
     full_face(db, "el")
     add_painting(db, editor_id="alpha-1", sources=[
         (row["kind"], row["source_id"]) for row in db.execute("SELECT * FROM painting_source").fetchall()
         if row["kind"] != "translation"])
+    addresses = [f"{prefix}/paintings/alpha-1/{language}/strokes.json" for language in ("en", "el")]
+    assert without_element(addresses, browser()) == set()
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+@pytest.mark.parametrize("choice", ["1", "skip"])
+def test_every_sentence_of_an_answer_painting_has_its_element_on_the_duels_page(app, db, prefix, choice):
+    matchup = open_duel(db)
+    reader = browser()
+    view_and_react(reader, matchup, choice)
+    addresses = [f"{prefix}/matchup/{matchup}/answers/{position}/{language}.json"
+                 for position in (1, 2, 3) for language in ("en", "el")]
+    assert without_element(addresses, reader) == set()
+
+
+@pytest.mark.parametrize(("prefix", "language"), [("", "en"), ("/el", "el")])
+def test_the_strokes_a_card_names_carry_the_sentences_of_that_card(app, db, prefix, language):
     matchup = open_duel(db)
     reader = browser()
     view_and_react(reader, matchup)
-    addresses = [f"{prefix}/paintings/alpha-1/{language}/strokes.json" for language in ("en", "el")]
-    addresses += [f"{prefix}/matchup/{matchup}/answers/{position}/{language}.json"
-                  for position in (1, 2, 3) for language in ("en", "el")]
-    missing = set()
-    for address in addresses:
-        data = sent(address, reader)
-        for _, _, piece, element in data["sentences"]:
-            href = data["pieces"][piece][1]
-            if f' id="{element}"' not in page(href, reader):
-                missing.add((href, element))
-    assert missing == set()
+    shown = page(f"{prefix}/matchup/{matchup}", reader)
+    named = re.findall(r'<div class="canvas" data-strokes="([^"]*)">', shown)
+    assert named == [f"{prefix}/matchup/{matchup}/answers/{position}/{language}.json" for position in (1, 2, 3)]
+    for address in named:
+        for sentence, _, _, element in sent(address, reader)["sentences"]:
+            assert f'<span id="{element}">{sentence}</span>' in shown
 
 
 # The rest of the site.

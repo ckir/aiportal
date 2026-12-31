@@ -34,7 +34,8 @@ def folder(tmp_path, monkeypatch):
         ):
             outcome = record_reaction(db, matchup_id=(one, two)[matchup], reader_id=reader, kind=kind,
                                       entry_id=entries[matchup] if kind == "vote" else None, range_digest=network,
-                                      entry_order=(1, 2, 3), now=FIRST + timedelta(days=day, hours=1))
+                                      entry_order=(1, 2, 3), language="en",
+                                      now=FIRST + timedelta(days=day, hours=1))
             assert outcome == expected
         back = counting.agree(db, FIRST)
         counting.act(db, back, FIRST + timedelta(days=1))

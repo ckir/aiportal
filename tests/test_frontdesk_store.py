@@ -28,9 +28,9 @@ def db(tmp_path):
         yield connection
 
 
-def vote(db, matchup, reader, entry, digest, now=OPEN, kind="vote"):
+def vote(db, matchup, reader, entry, digest, now=OPEN, kind="vote", language="en"):
     return record_reaction(db, matchup_id=matchup, reader_id=reader, kind=kind, entry_id=entry,
-                           range_digest=digest, entry_order=(3, 1, 2), now=now)
+                           range_digest=digest, entry_order=(3, 1, 2), language=language, now=now)
 
 
 def reactions(db):
@@ -73,6 +73,20 @@ def test_first_vote_of_a_range_is_counted_and_the_second_is_not(db):
     assert vote(db, m, "r2", e["beta-2"], "range-a") == "not_counted"
     assert vote(db, m, "r3", e["beta-2"], "range-b") == "counted"
     assert {x.editor_id: x.votes for x in load_matchup(db, m, None, OPEN).entries} == {"alpha-1": 1, "beta-2": 1, "gamma-3": 0}
+
+
+def test_a_reaction_keeps_the_language_of_the_answers_read(db):
+    m = add_matchup(db); e = entry_ids(db, m)
+    assert vote(db, m, "r1", e["alpha-1"], "range-a", language="el") == "counted"
+    assert vote(db, m, "r2", None, "range-a", kind="skip", language="en") == "not_counted"
+    assert [(row["language"], row["counted"]) for row in reactions(db)] == [("el", 1), ("en", 0)]
+
+
+def test_a_matchup_carries_its_stored_greek_prompt(db):
+    m = add_matchup(db)
+    assert load_matchup(db, m, None, OPEN).prompt_text_el is None
+    db.execute("UPDATE matchup SET prompt_text_el = 'Τι θα αλλάζατε;' WHERE id = ?", (m,))
+    assert load_matchup(db, m, None, OPEN).prompt_text_el == list_matchups(db)[0].prompt_text_el == "Τι θα αλλάζατε;"
 
 
 def test_a_reader_reacts_once(db):

@@ -31,7 +31,7 @@ def flip(text):
     middle = len(text) // 2
     return text[:middle] + ("A" if text[middle] != "A" else "B") + text[middle + 1:]
 
-TOKEN = FormToken(matchup_id=7, order=(12, 10, 11), digest="d" * 64, reader="b" * 32)
+TOKEN = FormToken(matchup_id=7, order=(12, 10, 11), digest="d" * 64, reader="b" * 32, language="el")
 ENTRIES = (10, 11, 12)  # the matchup's entry ids, as the caller reads them
 
 
@@ -77,7 +77,7 @@ def test_form_token_round_trip_and_its_refusals():
     assert Signer("secret-two").read_form_token(text, NOW, twelve, ENTRIES) is None
     assert signer.read_form_token(signer.reader_cookie("a" * 32), NOW, twelve, ENTRIES) is None   # a cookie is not a token
 
-GOOD_PAYLOAD = {"m": 7, "o": [tag(12), tag(10), tag(11)], "d": "d" * 64, "r": "b" * 32, "t": to_db(NOW)}
+GOOD_PAYLOAD = {"m": 7, "o": [tag(12), tag(10), tag(11)], "d": "d" * 64, "r": "b" * 32, "t": to_db(NOW), "l": "el"}
 
 @pytest.mark.parametrize(
     "payload",
@@ -86,6 +86,12 @@ GOOD_PAYLOAD = {"m": 7, "o": [tag(12), tag(10), tag(11)], "d": "d" * 64, "r": "b
         [],
         {key: value for key, value in GOOD_PAYLOAD.items() if key != "r"},
         {**GOOD_PAYLOAD, "x": 1},
+        {**{key: value for key, value in GOOD_PAYLOAD.items() if key != "l"}, "x": 1},
+        {**GOOD_PAYLOAD, "l": "de"},
+        {**GOOD_PAYLOAD, "l": ""},
+        {**GOOD_PAYLOAD, "l": 1},
+        {**GOOD_PAYLOAD, "l": None},
+        {**GOOD_PAYLOAD, "l": ["el"]},
         {**GOOD_PAYLOAD, "m": "7"},
         {**GOOD_PAYLOAD, "m": True},
         {**GOOD_PAYLOAD, "o": "12"},
@@ -104,6 +110,12 @@ GOOD_PAYLOAD = {"m": 7, "o": [tag(12), tag(10), tag(11)], "d": "d" * 64, "r": "b
 def test_a_signed_payload_of_another_shape_is_no_form_token(payload):
     text = URLSafeSerializer("secret-one", salt="form").dumps(payload)
     assert Signer("secret-one").read_form_token(text, NOW, timedelta(hours=12), ENTRIES) is None
+
+def test_a_token_from_before_the_two_languages_is_english():
+    payload = {key: value for key, value in GOOD_PAYLOAD.items() if key != "l"}
+    text = URLSafeSerializer("secret-one", salt="form").dumps(payload)
+    read = Signer("secret-one").read_form_token(text, NOW, timedelta(hours=12), ENTRIES)
+    assert read == replace(TOKEN, language="en")
 
 def test_the_form_payload_and_its_last_moment():
     signer = Signer("secret-one")

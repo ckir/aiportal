@@ -18,6 +18,7 @@ from itsdangerous import BadData, URLSafeSerializer
 
 from aiportal.counting import Consent
 from aiportal.db import from_db, to_db
+from aiportal.frontdesk.texts import LANGUAGES
 from aiportal.settings import SettingsError, read_gateway_key
 
 _READER_ID = re.compile(r"[0-9a-f]{32}")  # also the form of the voting and the counting numbers
@@ -97,6 +98,7 @@ class FormToken:
     order: tuple[int, ...]
     digest: str
     reader: str  # the reader id this form will use when the browser has no cookie yet
+    language: str  # of the answers as the page showed them
 
 
 class Signer:
@@ -187,7 +189,8 @@ class Signer:
         issued_text = to_db(now)
         tags = [self._tag(token.matchup_id, token.reader, issued_text, entry) for entry in token.order]
         return self._forms.dumps(
-            {"m": token.matchup_id, "o": tags, "d": token.digest, "r": token.reader, "t": issued_text}
+            {"m": token.matchup_id, "o": tags, "d": token.digest, "r": token.reader, "t": issued_text,
+             "l": token.language}
         )
 
     def read_form_token(self, text: str | None, now: datetime, max_age: timedelta,
@@ -199,11 +202,13 @@ class Signer:
             payload = self._forms.loads(text)
         except (BadData, UnicodeError):
             return None
-        if not isinstance(payload, dict) or payload.keys() != {"m", "o", "d", "r", "t"}:
+        if not isinstance(payload, dict) or payload.keys() - {"l"} != {"m", "o", "d", "r", "t"}:
             return None
         matchup_id, order, digest, reader, issued_text = (payload[key] for key in ("m", "o", "d", "r", "t"))
+        language = payload.get("l", "en")  # a form from before the two languages has none
         if (
             type(matchup_id) is not int
+            or language not in LANGUAGES
             or type(order) is not list
             or not all(type(value) is str for value in (*order, digest, reader, issued_text))
         ):
@@ -217,4 +222,4 @@ class Signer:
         ids = {self._tag(matchup_id, reader, issued_text, entry): entry for entry in entries}
         if len(order) != len(ids) or set(order) != ids.keys():
             return None
-        return FormToken(matchup_id, tuple(ids[tag] for tag in order), digest, reader)
+        return FormToken(matchup_id, tuple(ids[tag] for tag in order), digest, reader, language)

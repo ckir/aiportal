@@ -9,7 +9,6 @@ import threading
 import traceback
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -39,10 +38,19 @@ from aiportal.frontdesk.interview_store import (
     interviews_of,
     list_interviews,
     load_interview,
-    stored_names,
 )
 from aiportal.frontdesk.operator import Operator
-from aiportal.frontdesk.pages import snapshot, stroke_data, without_controls
+from aiportal.frontdesk.pages import (
+    duel_page,
+    has_profile,
+    in_order,
+    names,
+    snapshot,
+    stroke_data,
+    time_left,
+    visible,
+    without_controls,
+)
 from aiportal.frontdesk.portrait_store import picture, public_portraits
 from aiportal.frontdesk.rating import Standing, standings
 from aiportal.frontdesk.server import printable
@@ -57,7 +65,13 @@ from aiportal.frontdesk.store import (
     reactions_in_open,
     record_reaction,
 )
-from aiportal.frontdesk.texts import LANGUAGES, language_of, named, text
+from aiportal.frontdesk.texts import (
+    LANGUAGES,
+    language_of,
+    named,
+    text,
+    translated_by,
+)
 from aiportal.page_totals import KINDS
 from aiportal.roster import Roster
 
@@ -161,15 +175,6 @@ class _AsciiInteger(IntegerConverter):
     regex = "[0-9]+"  # Werkzeug's own also takes the digits of other scripts
 
 
-@dataclass(frozen=True)
-class _Column:
-    heading: str
-    link: str | None  # to the author's profile, once the author is shown
-    text: str
-    share: str | None
-    chosen: bool
-
-
 def _rate_key(address: str) -> str:
     try:
         parsed = ipaddress.ip_address(address)
@@ -207,76 +212,9 @@ def _other_language() -> str:
     return "en" if language_of(request.path) == "el" else "el"
 
 
-def _visible(view: MatchupView, now: datetime) -> tuple[bool, bool]:
-    """(authors shown, shares shown): the reveal rule."""
-    closed = view.closed(now)
-    return closed or view.reaction is not None, closed
-
-
-def _in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], None]) -> list[EntryView]:
-    entries = {entry.id: entry for entry in view.entries}
-    if view.reaction is not None:
-        return [entries[entry_id] for entry_id in view.reaction.order]
-    order = list(entries)
-    if not view.closed(now):
-        shuffle(order)
-    return [entries[entry_id] for entry_id in order]
-
-
-def _names(db: sqlite3.Connection) -> dict[str, str]:
-    """The stored names, for models that have left the roster: an interview's goes before a portrait's."""
-    return {editor_id: portrait.display_name for editor_id, portrait in public_portraits(db).items()} | stored_names(db)
-
-
-def _has_profile(db: sqlite3.Connection, editor_id: str, now: datetime, roster: Roster) -> bool:
-    """Whether the model's profile answers: the one rule for the page itself and for a link to it."""
-    return (roster.get(editor_id) is not None  # first: a roster model needs no read
-            or bool(closed_entries_of(db, editor_id, now)) or bool(interviews_of(db, editor_id))
-            or editor_id in public_portraits(db))
-
-
-def _share(votes: int, total: int) -> str:
-    if total == 1:
-        return _t("share_one", votes=votes, total=total)
-    return _t("share_many", votes=votes, total=total)
-
-
-def _columns(db: sqlite3.Connection, view: MatchupView, entries: list[EntryView], now: datetime, roster: Roster,
-             stored: dict[str, str]) -> list[_Column]:
-    authors, shares = _visible(view, now)
-    total = sum(entry.votes for entry in view.entries)
-    chosen = None if view.reaction is None else view.reaction.entry_id
-    return [
-        _Column(
-            heading=display_name(roster, entry.editor_id, stored) if authors else _t("editor", position=position),
-            link=url_for("profile", editor_id=entry.editor_id)
-            if authors and _has_profile(db, entry.editor_id, now, roster) else None,
-            text=entry.text,
-            share=_share(entry.votes, total) if shares else None,
-            chosen=entry.id == chosen,
-        )
-        for position, entry in enumerate(entries, 1)
-    ]
-
-
-def _reaction_line(view: MatchupView) -> str | None:
-    if view.reaction is None:
-        return None
-    if view.reaction.kind == "skip":
-        return _t("skipped")  # counted or not: a skip is not a vote that was lost
-    if not view.reaction.counted:
-        return _t("already_voted")
-    return _t("vote_counted")
-
-
-def _time_left(view: MatchupView, now: datetime) -> str:
-    minutes = max(0, int((view.voting_closes_at - now).total_seconds() // 60))
-    return _t("duration", hours=minutes // 60, minutes=minutes % 60)
-
-
 def _standings(views: list[MatchupView], now: datetime, config: FrontDeskConfig) -> list[Standing]:
     """From the closed matchups only: an open one moves nothing."""
-    results = [{entry.editor_id: entry.votes for entry in view.entries} for view in views if _visible(view, now)[1]]
+    results = [{entry.editor_id: entry.votes for entry in view.entries} for view in views if visible(view, now)[1]]
     return standings(
         results,
         min_votes=config.min_votes_per_matchup,
@@ -346,6 +284,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     app.add_template_filter(_paragraphs, "paragraphs")
     app.add_template_filter(_short, "short")
     app.add_template_global(_t, "t")
+    app.add_template_global(translated_by)
     translated: set[str] = set()  # the endpoints that have an address in each language
 
     def page(rule: str, *, method: str = "GET"):
@@ -567,15 +506,15 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def home():
         now = clock()
         views = list_matchups(database())
-        closed = [view for view in views if _visible(view, now)[1]]
+        closed = [view for view in views if visible(view, now)[1]]
         closed.sort(key=lambda view: view.voting_closes_at, reverse=True)
         latest = next(iter(list_interviews(database(), 1)), None)
-        stored = _names(database())
+        stored = names(database())
         return _page(
             "home.html",
             published=bool(views) or latest is not None,
             latest=latest,
-            open_matchups=[(view, _time_left(view, now)) for view in views if not _visible(view, now)[1]],
+            open_matchups=[(view, time_left(view, now, _t)) for view in views if not visible(view, now)[1]],
             recent=[
                 (view, [display_name(roster, entry.editor_id, stored) for entry in view.entries])
                 for view in closed[:_RECENT_RESULTS]
@@ -586,13 +525,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def arena():
         now = clock()
         views = list_matchups(database())
-        return _page("arena.html", matchups=[(view, _visible(view, now)[1]) for view in views])
+        return _page("arena.html", matchups=[(view, visible(view, now)[1]) for view in views])
 
     @page("/models")
     def models():
         now = clock()
         table = _standings(list_matchups(database()), now, config)
-        stored = _names(database())
+        stored = names(database())
         rows = [(standing, display_name(roster, standing.editor_id, stored)) for standing in table]
         return _page("models.html", rows=rows, portraits=public_portraits(database()))
 
@@ -600,7 +539,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def profile(editor_id: str):
         now = clock()
         views = list_matchups(database())
-        if not _has_profile(database(), editor_id, now, roster):
+        if not has_profile(database(), editor_id, now, roster):
             abort(404)
         editor = roster.get(editor_id)
         lines = interviews_of(database(), editor_id)
@@ -612,7 +551,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         )
         return _page(
             "model.html",
-            name=display_name(roster, editor_id, _names(database())),
+            name=display_name(roster, editor_id, names(database())),
             editor=editor or newest or portrait,  # all three carry a maker and a family
             portrait=portrait,
             interviews=lines,
@@ -708,7 +647,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
         # A closed duel's view has no reaction.
         if view is None or view.reaction is None or not 1 <= position <= len(view.reaction.order):
             abort(404)
-        return _in_order(view, now, shuffle)[position - 1]
+        return in_order(view, now, shuffle)[position - 1]
 
     @app.get("/matchup/<int:matchup_id>/answers/<int:position>/<any(en, el):shown>.webp")
     def answer_picture(matchup_id: int, position: int, shown: str):
@@ -741,7 +680,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     def rss():
         now = clock()
         document = feed.build(list_matchups(database()), config=config, roster=roster, now=now,
-                              stored=_names(database()),
+                              stored=names(database()),
                               interviews=list_interviews(database(), feed.INTERVIEWS))
         headers = {"Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "no-store"}
         return document, headers
@@ -752,10 +691,13 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             abort(404)
         now = clock()
         number = cookie_votes().get(matchup_id)
-        view = load_matchup(database(), matchup_id, number or old_number(), now)
-        if view is None:
-            abort(404)
-        entries = _in_order(view, now, shuffle)
+        with snapshot(database()):
+            view = load_matchup(database(), matchup_id, number or old_number(), now)
+            if view is None:
+                abort(404)
+            entries = in_order(view, now, shuffle)
+            shown = duel_page(database(), view, entries, now=now, roster=roster, words=_t, address=url_for,
+                              language=language_of(request.path))
         open_to_reader = not view.closed(now) and view.reaction is None
         token = None
         if open_to_reader:
@@ -763,18 +705,18 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             if digest is not None:
                 order = tuple(entry.id for entry in entries)
                 # Never the old cookie's number: a new vote gets one of its own.
-                token = signer.form_token(FormToken(view.id, order, digest, number or new_reader_id()), now)
+                token = signer.form_token(
+                    FormToken(view.id, order, digest, number or new_reader_id(), shown.answers_language), now)
         return _page(
             "matchup.html",
             view=view,
+            shown=shown,
             date=day(view.published_at),
-            columns=_columns(database(), view, entries, now, roster, _names(database())),
             token=token,
             counted=token is not None and shown_as_counted(now),
-            time_left=_time_left(view, now) if open_to_reader else None,
+            time_left=time_left(view, now, _t) if open_to_reader else None,
             unavailable=_t(_UNAVAILABLE) if open_to_reader and token is None else None,
-            reaction_line=_reaction_line(view),
-            too_few=_visible(view, now)[1]
+            too_few=visible(view, now)[1]
             and sum(entry.votes for entry in view.entries) < config.min_votes_per_matchup,
         )
 
@@ -830,6 +772,7 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
             entry_id=choices[choice],
             range_digest=digest,
             entry_order=token.order,
+            language=token.language,
             now=now,
         )
         if outcome == "closed":

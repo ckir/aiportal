@@ -90,7 +90,7 @@ def test_a_portrait_adds_no_model_to_the_list(app, db):
     assert "Beta Two" in text and "Alpha One" not in text and "<img" not in text
 
 
-def test_no_portrait_in_the_arena_a_matchup_or_the_feed(app, db):
+def test_a_matchup_shows_portraits_only_with_its_authors_and_the_arena_and_the_feed_none(app, db):
     closed = closed_matchup(db)
     opened = add_matchup(db)
     for editor_id, name in AUTHORS:
@@ -101,12 +101,18 @@ def test_no_portrait_in_the_arena_a_matchup_or_the_feed(app, db):
         assert "<img" not in text and "/portraits/" not in text
 
     assert "/portraits/" in page("/models/alpha-1")  # so that the absences below mean something
-    for path in ("/arena", "/", "/feed.xml", f"/matchup/{opened}", f"/matchup/{closed}"):
+    def all_in(path, client=None):
+        text = page(path, client)
+        assert text.count("<img") == text.count('src="/portraits/') == 3
+
+    for path in ("/arena", "/", "/feed.xml", f"/matchup/{opened}"):
         none_in(path)
+    all_in(f"/matchup/{closed}")
     voter = browser()
     assert view_and_react(voter, opened).status_code == 303
     assert "Alpha One" in page(f"/matchup/{opened}", voter)  # voted: the authors are shown
-    for path in ("/arena", "/", "/feed.xml", f"/matchup/{opened}"):
+    all_in(f"/matchup/{opened}", voter)
+    for path in ("/arena", "/", "/feed.xml"):
         none_in(path, voter)
 
 

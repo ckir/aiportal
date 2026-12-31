@@ -1,4 +1,5 @@
 import base64
+import html
 import io
 import json
 import logging
@@ -8,6 +9,7 @@ import threading
 import zlib
 from collections import OrderedDict
 from dataclasses import replace
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -28,24 +30,47 @@ from frontdesk_app import (
     Clock,
     browser,
     form,
+    page,
     react,
     reactions,
     remove_database,
     text_of,
     view_and_react,
 )
-from frontdesk_data import T0, add_matchup, add_votes, entry_ids
+from frontdesk_data import (
+    T0,
+    add_matchup,
+    add_painting,
+    add_portrait,
+    add_translation,
+    add_votes,
+    entry_ids,
+)
+from itsdangerous import URLSafeSerializer
 from test_db import stored_text_not_utf_8
 
+from aiportal.db import open_db
 from aiportal.erasure import erase
-from aiportal.frontdesk.app import RateLimiter, create_app
+from aiportal.frontdesk import pages
+from aiportal.frontdesk.app import RateLimiter, _paragraphs, create_app
 from aiportal.frontdesk.identity import FormToken, Signer, range_digest
 from aiportal.frontdesk.store import record_reaction
+from aiportal.frontdesk.texts import text as words
 
 
 def flip(text):
     middle = len(text) // 2
     return text[:middle] + ("A" if text[middle] != "A" else "B") + text[middle + 1:]
+
+
+def cards(text):
+    return re.findall(r"<article.*?</article>", text, re.DOTALL)
+
+
+def paragraphs_of(card):
+    """The visible text of the answer on a card, line breaks included; not that of the original under it."""
+    shown = re.search(r'<div class="text".*?</div>', card, re.DOTALL).group()
+    return [html.unescape(re.sub(r"<[^>]+>", "", one)) for one in re.findall(r"<p>(.*?)</p>", shown, re.DOTALL)]
 
 
 def assert_refused(response, status, message, matchup):
@@ -330,7 +355,7 @@ def test_a_token_whose_order_is_not_the_matchup_s_entries_is_refused(app, db, cl
     other = sorted(entry_ids(db, add_matchup(db)).values())
     wrong = {"short": ids[:2], "repeated": [*ids, ids[0]], "foreign": [*ids[:2], other[0]]}[order]
     digest = range_digest(ADDRESS, "s" * 32, 24)
-    token = Signer(SECRET).form_token(FormToken(m, tuple(wrong), digest, "a" * 32), clock())
+    token = Signer(SECRET).form_token(FormToken(m, tuple(wrong), digest, "a" * 32, "en"), clock())
     assert_refused(react(browser(), m, token, "1"), 400, OUT_OF_DATE, m)
     assert reactions(db) == []
 
@@ -340,7 +365,8 @@ def test_a_token_that_names_another_matchup_is_refused(app, db, clock):
     m = add_matchup(db)
     other = add_matchup(db)
     ids = tuple(sorted(entry_ids(db, m).values()))
-    token = Signer(SECRET).form_token(FormToken(other, ids, range_digest(ADDRESS, "s" * 32, 24), "a" * 32), clock())
+    token = Signer(SECRET).form_token(FormToken(other, ids, range_digest(ADDRESS, "s" * 32, 24), "a" * 32, "en"),
+                                      clock())
     assert_refused(react(browser(), m, token, "1"), 400, OUT_OF_DATE, m)
     assert reactions(db) == []
 
@@ -470,9 +496,8 @@ def test_model_text_is_escaped(app, db):
 
 def test_paragraphs_follow_blank_lines(app, db):
     m = add_matchup(db, texts=["one\n\ntwo", "three\r\n \r\nfour", "five\nsix"])
-    text = text_of(browser().get(f"/matchup/{m}"))
-    for paragraph in ("one", "two", "three", "four", "five\nsix"):
-        assert f"<p>{paragraph}</p>" in text
+    shown = [paragraphs_of(card) for card in cards(page(f"/matchup/{m}"))]
+    assert shown == [["five\nsix"], ["three", "four"], ["one", "two"]]
 
 
 def test_an_unknown_and_an_unpublished_matchup_are_not_found(app, db):
@@ -480,7 +505,7 @@ def test_an_unknown_and_an_unpublished_matchup_are_not_found(app, db):
     for path in (f"/matchup/{unpublished}", "/matchup/99", "/nothing-here"):
         page = browser().get(path)
         assert page.status_code == 404 and NOT_FOUND in text_of(page) and BANNER in text_of(page)
-    token = Signer(SECRET).form_token(FormToken(unpublished, (1, 2, 3), "d", "a" * 32), T0)
+    token = Signer(SECRET).form_token(FormToken(unpublished, (1, 2, 3), "d", "a" * 32, "en"), T0)
     assert_refused(react(browser(), unpublished, token, "1"), 404, NOT_FOUND, unpublished)
     assert reactions(db) == []
 
@@ -848,3 +873,348 @@ def test_an_unknown_method_is_not_logged_as_sent(app, db, caplog):
     assert browser().open("/matchup/1", method="ZQ9MARKER").status_code == 500
     [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
     assert record.getMessage().startswith("OTHER -: ")
+
+
+# Both languages.
+
+NAMES = {"alpha-1": "Alpha One", "beta-2": "Beta Two", "gamma-3": "Gamma Three"}
+FORMS = URLSafeSerializer(SECRET, salt="form")
+NOT_TRANSLATED = words("not_translated", "el")
+
+
+def withdraw_translations(db):
+    db.execute("UPDATE translation SET state = 'withdrawn'")
+
+
+def vote_in(client, prefix, matchup, choice="1"):
+    token, _ = form(client.get(f"{prefix}/matchup/{matchup}"))
+    response = client.post(f"{prefix}/matchup/{matchup}/react", data={"token": token, "choice": choice})
+    assert response.status_code == 303 and response.headers["Location"] == f"{prefix}/matchup/{matchup}"
+
+
+def test_the_vote_stores_the_language_of_the_answers_and_counts_when_it_changes_meanwhile(app, db):
+    matchup = add_matchup(db)
+    client = browser()
+    token, _ = form(client.get(f"/el/matchup/{matchup}"))      # not translated yet: English answers
+    add_translation(db, "duel", matchup)                        # arrives while the reader reads
+    response = client.post(f"/el/matchup/{matchup}/react", data={"token": token, "choice": "2"})
+    assert response.status_code == 303 and response.headers["Location"] == f"/el/matchup/{matchup}"
+    (row,) = reactions(db)
+    assert (row["language"], row["counted"]) == ("en", 1)
+    assert row["entry_id"] == int(row["entry_order"].split(",")[1])
+
+
+def test_a_vote_on_greek_answers_stays_greek_when_the_translation_is_withdrawn_meanwhile(app, db):
+    matchup = add_matchup(db)
+    add_translation(db, "duel", matchup)
+    client = browser()
+    token, _ = form(client.get(f"/el/matchup/{matchup}"))
+    withdraw_translations(db)
+    response = client.post(f"/el/matchup/{matchup}/react", data={"token": token, "choice": "2"})
+    assert response.status_code == 303 and response.headers["Location"] == f"/el/matchup/{matchup}"
+    (row,) = reactions(db)
+    assert (row["language"], row["counted"]) == ("el", 1)
+    assert row["entry_id"] == int(row["entry_order"].split(",")[1])
+
+
+def test_one_network_has_one_counted_vote_over_both_languages(app, db):
+    matchup = add_matchup(db)
+    add_translation(db, "duel", matchup)
+    vote_in(browser(), "/el", matchup)
+    vote_in(browser("203.0.113.8"), "", matchup, "skip")
+    vote_in(browser("198.51.100.9"), "", matchup)
+    assert [(row["language"], row["counted"]) for row in reactions(db)] == [("el", 1), ("en", 0), ("en", 1)]
+
+
+def test_a_form_opened_before_the_release_counts_as_english(app, db):
+    matchup = add_matchup(db)
+    add_translation(db, "duel", matchup)
+    client = browser()
+    payload = FORMS.loads(form(client.get(f"/matchup/{matchup}"))[0])
+    assert payload.pop("l") == "en"
+    assert react(client, matchup, FORMS.dumps(payload), "1").status_code == 303
+    (row,) = reactions(db)
+    assert (row["language"], row["counted"]) == ("en", 1)
+
+
+@pytest.mark.parametrize("wrong", [{"x": 1}, {"l": "de"}, {"l": ""}, {"l": 1}])
+def test_a_token_with_another_key_or_language_is_out_of_date(app, db, wrong):
+    matchup = add_matchup(db)
+    payload = FORMS.loads(form(browser().get(f"/matchup/{matchup}"))[0])
+    assert_refused(react(browser(), matchup, FORMS.dumps(payload | wrong), "1"), 400, OUT_OF_DATE, matchup)
+    assert reactions(db) == []
+
+
+def test_a_refused_vote_under_el_leads_back_to_the_greek_page(app, db, clock):
+    matchup = add_matchup(db)
+    token, _ = form(browser().get(f"/el/matchup/{matchup}"))
+    clock.now = T0 + timedelta(hours=24)
+    refused = browser().post(f"/el/matchup/{matchup}/react", data={"token": token, "choice": "1"})
+    text = text_of(refused)
+    assert refused.status_code == 409 and words("voting_closed", "el") in text
+    assert f'href="/el/matchup/{matchup}"' in text and f'href="/matchup/{matchup}"' not in text
+
+
+VERSE = ("One line,\nthe next.  Then\tone.\nAnd more.\n \t \nLast & <b>least</b>.",
+         "  Lead.\r\n\r\n\r\nHe said \"No.\" Yes.", "No end mark")
+
+
+def test_an_english_answer_is_shown_as_its_author_laid_it_out(app, db):
+    matchup = add_matchup(db, texts=VERSE)
+    for prefix in ("", "/el"):
+        shown = [paragraphs_of(card) for card in cards(page(f"{prefix}/matchup/{matchup}"))]
+        assert shown == [[one.strip() for one in _paragraphs(text)] for text in reversed(VERSE)]
+
+
+def test_the_blanks_between_sentences_stand_outside_their_elements(app, db):
+    matchup = add_matchup(db, texts=["One.\nTwo.  Three.", "b", "c"])
+    assert ('<p><span id="a3-0">One.</span>\n<span id="a3-1">Two.</span>  <span id="a3-2">Three.</span></p>'
+            in page(f"/matchup/{matchup}"))
+
+
+def test_an_untranslated_duel_on_a_greek_page_says_so_and_marks_the_english(app, db):
+    matchup = add_matchup(db)
+    text = page(f"/el/matchup/{matchup}")
+    assert NOT_TRANSLATED in text and text.count('<div class="text" lang="en">') == 3
+    assert "<details" not in text
+    english = page(f"/matchup/{matchup}")
+    assert words("not_translated", "en") not in english and NOT_TRANSLATED not in english
+    assert '<div class="text">' in english and "<details" not in english
+
+
+def test_a_translated_duel_shows_greek_with_its_credit_and_the_original(app, db):
+    matchup = add_matchup(db, texts=VERSE)
+    add_translation(db, "duel", matchup, translator="Delta + Epsilon")
+    text = page(f"/el/matchup/{matchup}")
+    credit = words("translated_by_pair", "el", translator="Delta", proofreader="Epsilon")
+    assert NOT_TRANSLATED not in text and len(cards(text)) == 3
+    for card, answer in zip(cards(text), reversed(VERSE), strict=True):
+        assert all("Ελληνικά: " in paragraph for paragraph in paragraphs_of(card))
+        # Every card says the same: a duel has one translation, so its credit tells nothing of the authors.
+        assert re.findall(r'<p class="meta">(.*?)</p>', card) == [credit]
+        [details] = re.findall(r"<details>.*?</details>", card, re.DOTALL)
+        assert f"<summary>{words('original', 'el')}</summary>" in details and "id=" not in details
+        assert '<div class="text" lang="en">' in details
+        assert paragraphs_of(details) == [one.strip() for one in _paragraphs(answer)]
+    assert "Ελληνικά: " not in page(f"/matchup/{matchup}")
+    assert credit not in page(f"/matchup/{matchup}")
+
+
+def test_the_prompt_is_greek_on_a_greek_page_where_it_is_stored(app, db):
+    matchup = add_matchup(db, prompt="Why?")
+    assert '<h1 lang="en">Why?</h1>' in page(f"/el/matchup/{matchup}")
+    db.execute("UPDATE matchup SET prompt_text_el = 'Γιατί;'")
+    text = page(f"/el/matchup/{matchup}")
+    assert "<h1>Γιατί;</h1>" in text and "Why?" not in text
+    assert words("description_matchup", "el", prompt="Γιατί;") in text
+    text = page(f"/matchup/{matchup}")
+    assert "<h1>Why?</h1>" in text and "Γιατί;" not in text
+
+
+@pytest.mark.parametrize(("en", "el", "language", "expected"), [
+    ("Why?", "Γιατί;", "en", ("Why?", "en")), ("Why?", "Γιατί;", "el", ("Γιατί;", "el")),
+    ("Why?", None, "el", ("Why?", "en")), ("Why?", "", "el", ("Why?", "en"))])
+def test_what_is_said_and_in_which_language(en, el, language, expected):
+    assert pages.said(en, el, language) == expected
+
+
+def painted(db, matchup, *, faces=("en", "el"), answers=("en", "el"), editors=tuple(NAMES)):
+    """Portraits, faces and answer paintings of `editors`; the duel is translated when a Greek one is asked for."""
+    entries = entry_ids(db, matchup)
+    translation = add_translation(db, "duel", matchup) if "el" in answers else None
+    for editor_id in editors:
+        portrait = add_portrait(db, editor_id=editor_id, display_name=NAMES[editor_id])
+        for language in faces:
+            sources = [("translation", add_translation(db, "portrait", portrait))] if language == "el" else []
+            add_painting(db, editor_id=editor_id, language=language, sources=sources)
+        for language in answers:
+            sources = [("entry", entries[editor_id])]
+            if language == "el":
+                sources.append(("translation", translation))
+            add_painting(db, editor_id=editor_id, language=language, entry_id=entries[editor_id], sources=sources)
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+def test_the_open_page_holds_no_name_and_no_picture(app, db, monkeypatch, prefix):
+    matchup = add_matchup(db, texts=["One.", "Two.", "Three."])
+    painted(db, matchup)
+    for name in ("faces", "answer_views"):
+        monkeypatch.setattr(f"aiportal.frontdesk.face_store.{name}", lambda *a: pytest.fail("looked up"))
+    for name in ("names", "public_portraits", "has_profile"):
+        monkeypatch.setattr(f"aiportal.frontdesk.pages.{name}", lambda *a: pytest.fail("looked up"))
+    text = page(f"{prefix}/matchup/{matchup}")
+    for hidden in (*NAMES, *NAMES.values(), "<img", "<picture", "/answers/", "/paintings/", "/portraits/", "canvas",
+                   "/models/"):
+        assert hidden not in text
+
+
+@pytest.mark.parametrize("translated", [False, True])
+def test_open_duels_that_differ_only_in_their_authors_have_equal_pages(tmp_path, clock, roster, translated):
+    seen = []
+    for number, editors in enumerate((("alpha-1", "beta-2", "gamma-3"), ("gamma-3", "alpha-1", "beta-2"),
+                                      ("gone-9", "beta-2", "alpha-1"))):
+        path = tmp_path / f"{number}.db"
+        with closing(open_db(path)) as db:
+            matchup = add_matchup(db, editors=editors, texts=["One. Two.", "Three.", "Four."])
+            # Alpha One alone has a portrait, a face and an answer painting: at another position in each duel.
+            painted(db, matchup, editors=("alpha-1",), faces=("en",), answers=("en", "el") if translated else ("en",))
+        client = create_app(db_file=path, config=CONFIG, roster=roster, secret=SECRET, clock=clock,
+                            timezone=ZoneInfo("Europe/Athens"), operator=OPERATOR, shuffle=list.reverse).test_client()
+        client.environ_base["REMOTE_ADDR"] = ADDRESS
+        answers = [client.get(f"{prefix}/matchup/{matchup}") for prefix in ("", "/el")]
+        seen.append([(text_of(answer).replace(form(answer)[0], ""),
+                      {name: value for name, value in answer.headers if name != "Content-Length"})
+                     for answer in answers])
+    assert seen[0] == seen[1] == seen[2]
+
+
+def picture_of(card):
+    """The class around the card's picture and the picture's address; None without one."""
+    found = re.findall(r'<div class="(\w+)"[^>]*><a href="[^"]*"><img src="([^"]*)"', card)
+    assert len(found) == card.count("<img") <= 1
+    return found[0] if found else None
+
+
+def test_the_choice_of_picture_after_a_reaction(app, db):
+    """One step after another is taken away, on a page of each language."""
+    matchup = add_matchup(db)
+    painted(db, matchup)
+    voter, skipper = browser(), browser("198.51.100.9")
+    vote_in(voter, "", matchup)
+    vote_in(skipper, "/el", matchup, "skip")
+    portraits = {row["editor_id"]: row["id"] for row in db.execute("SELECT id, editor_id FROM portrait")}
+
+    def seen(prefix):
+        both = [[picture_of(card) for card in cards(page(f"{prefix}/matchup/{matchup}", client))]
+                for client in (voter, skipper)]
+        assert both[0] == both[1]
+        return both[0]
+
+    order = ("gamma-3", "beta-2", "alpha-1")
+    answer = {language: [("canvas", f"/matchup/{matchup}/answers/{position}/{language}.webp") for position in (1, 2, 3)]
+              for language in ("en", "el")}
+    face = {language: [("face", f"/paintings/{editor_id}/{language}/middle.webp") for editor_id in order]
+            for language in ("en", "el")}
+    assert seen("") == answer["en"] and seen("/el") == answer["el"]
+    # Without the Greek answer painting: the face, not the painting of the English answer.
+    db.execute("DELETE FROM painting WHERE kind = 'answer' AND language = 'el' AND editor_id = 'beta-2'")
+    assert seen("/el") == [answer["el"][0], face["el"][1], answer["el"][2]] and seen("") == answer["en"]
+    db.execute("DELETE FROM painting WHERE kind = 'answer' AND language = 'el'")
+    assert seen("/el") == face["el"]
+    db.execute("DELETE FROM painting WHERE kind = 'face' AND language = 'el'")
+    assert seen("/el") == face["en"]
+    withdraw_translations(db)  # English answers on the Greek page: their own paintings
+    assert seen("/el") == answer["en"]
+    db.execute("DELETE FROM painting WHERE kind = 'answer'")
+    assert seen("") == seen("/el") == face["en"]
+    db.execute("DELETE FROM painting")
+    plain = [("portrait", f"/portraits/{portraits[editor_id]}") for editor_id in order]
+    assert seen("") == seen("/el") == plain
+    db.execute("UPDATE portrait SET state = 'withdrawn' WHERE editor_id = 'beta-2'")
+    assert seen("") == [plain[0], None, plain[2]]
+
+
+def test_a_closed_duel_shows_faces_then_portraits_and_never_an_answer_painting(app, db, clock):
+    matchup = add_matchup(db)
+    painted(db, matchup)
+    clock.now = T0 + timedelta(hours=24)
+    assert db.execute("SELECT count(*) FROM painting WHERE kind = 'answer'").fetchone()[0] == 6  # not yet deleted
+    for prefix, language in (("", "en"), ("/el", "el")):
+        text = page(f"{prefix}/matchup/{matchup}")
+        assert [picture_of(card) for card in cards(text)] == [
+            ("face", f"/paintings/{editor_id}/{language}/middle.webp") for editor_id in NAMES]
+        assert "/answers/" not in text and "data-strokes" not in text
+        assert words("share_many", language, votes=0, total=0) in text
+    db.execute("DELETE FROM painting WHERE editor_id = 'alpha-1'")
+    db.execute("UPDATE portrait SET state = 'withdrawn' WHERE editor_id = 'beta-2'")
+    first, second, third = [picture_of(card) for card in cards(page(f"/matchup/{matchup}"))]
+    assert first[0] == "portrait" and second is None and third[0] == "face"
+
+
+def test_a_duel_erased_after_the_clock_was_read_shows_no_answer_painting(app, db, clock):
+    matchup = add_matchup(db)
+    painted(db, matchup)
+    clock.now = T0 + timedelta(hours=24, microseconds=-1)  # by this time alone the paintings could still be seen
+    erase(db, T0 + timedelta(hours=24))
+    text = page(f"/matchup/{matchup}")
+    assert [picture_of(card)[0] for card in cards(text)] == ["face"] * 3 and "/answers/" not in text
+
+
+def test_each_picture_has_its_text_its_size_and_a_link_to_the_model(app, db, clock):
+    matchup = add_matchup(db)
+    painted(db, matchup, editors=("alpha-1",))
+    reader = browser()
+    vote_in(reader, "", matchup)
+    for prefix, language in (("", "en"), ("/el", "el")):
+        link = f'<a href="{prefix}/models/alpha-1">'
+        card = cards(page(f"{prefix}/matchup/{matchup}", reader))[2]
+        base = f"/matchup/{matchup}/answers/3/{language}"
+        assert (f'<div class="canvas" data-strokes="{prefix}{base}.json">{link}<img src="{base}.webp"'
+                f' alt="{words("answer_painting_alt", language, name="Alpha One")}" width="720" height="720"'
+                ' loading="lazy"></a></div>') in card
+    clock.now = T0 + timedelta(hours=24)
+    base = "/paintings/alpha-1/en/"
+    assert (f'<div class="face"><a href="/models/alpha-1"><img src="{base}middle.webp"'
+            f' srcset="{base}small.webp 240w, {base}middle.webp 640w" sizes="(min-width: 45rem) 24rem, 100vw"'
+            f' alt="{words("face_alt", "en", name="Alpha One")}" width="640" height="640" loading="lazy"></a></div>'
+            ) in page(f"/matchup/{matchup}")
+    db.execute("DELETE FROM painting")
+    number = db.execute("SELECT id FROM portrait").fetchone()[0]
+    assert (f'<div class="portrait"><a href="/models/alpha-1"><img src="/portraits/{number}"'
+            ' alt="Alpha One as a human, painted by flux-2-klein-9b" width="1024" height="1024" loading="lazy"></a></div>'
+            ) in page(f"/matchup/{matchup}")
+
+
+def test_every_picture_on_the_page_is_there(app, db, clock):
+    matchup = add_matchup(db, editors=("alpha-1", "beta-2", "gone-9"))
+    painted(db, matchup, editors=("alpha-1",))
+    add_portrait(db, editor_id="beta-2", display_name="Beta Two")
+    reader = browser()
+    vote_in(reader, "/el", matchup)
+    for _ in range(2):  # after the vote, then closed
+        for prefix in ("", "/el"):
+            text = page(f"{prefix}/matchup/{matchup}", reader)
+            addresses = re.findall(r'(?:src|data-strokes)="([^"]*)"', text)
+            addresses += [one.split()[0] for found in re.findall(r'srcset="([^"]*)"', text) for one in found.split(",")]
+            assert len(addresses) >= 2 and text.count("<img") == 2
+            assert [reader.get(address).status_code for address in addresses] == [200] * len(addresses)
+        clock.now = T0 + timedelta(hours=24)
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+@pytest.mark.parametrize("translated", [False, True])
+def test_every_id_on_the_page_is_there_once(app, db, clock, prefix, translated):
+    matchup = add_matchup(db, texts=VERSE)
+    if translated:
+        add_translation(db, "duel", matchup)
+    reader = browser()
+    opened = page(f"{prefix}/matchup/{matchup}", reader)
+    vote_in(reader, prefix, matchup)
+    voted = page(f"{prefix}/matchup/{matchup}", reader)
+    clock.now = T0 + timedelta(hours=24)
+    for text in (opened, voted, page(f"{prefix}/matchup/{matchup}")):
+        ids = re.findall(r'\bid="([^"]*)"', text)
+        assert len(ids) == len(set(ids)) >= 6 and all(re.fullmatch(r"a[123]-[0-9]+", one) for one in ids)
+
+
+def test_the_page_is_of_one_moment(app, db, monkeypatch):
+    """A translation withdrawn while the page is made changes nothing of it: cards, token and pictures agree."""
+    matchup = add_matchup(db)
+    painted(db, matchup)
+    reader = browser()
+    read = pages.duel_readings
+
+    def withdrawn_after(*asked):
+        found = read(*asked)
+        withdraw_translations(db)
+        return found
+
+    monkeypatch.setattr(pages, "duel_readings", withdrawn_after)
+    opened = page(f"/el/matchup/{matchup}", reader)
+    assert opened.count("<details>") == 3 and NOT_TRANSLATED not in opened
+    token = re.search(r'name="token" value="([^"]+)"', opened).group(1)
+    assert FORMS.loads(token)["l"] == "el"
+    db.execute("UPDATE translation SET state = 'public'")
+    assert react(reader, matchup, token, "1").status_code == 303
+    voted = page(f"/el/matchup/{matchup}", reader)
+    assert [picture_of(card)[0] for card in cards(voted)] == ["canvas"] * 3 and voted.count("<details>") == 3

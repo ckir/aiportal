@@ -1,0 +1,21 @@
+{# Imported `with context`: these need `t` and `language`. No line break of the template's own may stand inside a <p>,
+   where the style sheet shows them. #}
+{% macro paragraphs(reading, prefix) %}
+<div class="text"{% if reading.language != language %} lang="{{ reading.language }}"{% endif %}>
+  {% for paragraph in reading.paragraphs %}
+  <p>{% for part in paragraph %}<span{% if prefix is not none %} id="{{ prefix }}{{ part.place }}"{% endif %}>{{ part.text }}</span>{{ part.space }}{% endfor %}</p>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{# A text as numbered sentences; a translated one with its credit and the original, whose sentences have no ids. #}
+{% macro reading(reading, prefix=none) %}
+{{ paragraphs(reading, prefix) }}
+{% if reading.original %}
+<p class="meta">{{ translated_by((reading.credit,), language) }}</p>
+<details>
+  <summary>{{ t("original") }}</summary>
+  {{ paragraphs(reading.original, none) }}
+</details>
+{% endif %}
+{% endmacro %}

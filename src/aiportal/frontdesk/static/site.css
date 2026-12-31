@@ -140,6 +140,7 @@ dd { margin: 0; }
 .portrait { margin: 1rem 0; }
 .portrait img { display: block; width: 100%; max-width: 24rem; height: auto; }
 .portrait p { white-space: pre-line; }
+.canvas img, .face img { max-width: 100%; height: auto; }
 .thumb { width: 3rem; height: 3rem; vertical-align: middle; }
 .heading { display: flex; align-items: center; gap: 0.4rem; }
 .heading h1 { min-width: 0; }
