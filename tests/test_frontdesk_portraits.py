@@ -350,6 +350,11 @@ def test_on_a_wide_screen_the_words_stand_beside_the_picture(app):
     css = browser().get(f"{app.static_url_path}/site.css").get_data(as_text=True)
     narrow, wide = css.split("@media (min-width: 50rem) {")
     assert "grid-area" not in narrow  # there the words run under the picture, in the order of the page
+    # There it is as wide as the screen, which its `sizes` says too, and never wider.
+    assert "img { display: block; max-width: 100%; height: auto; }" in narrow
+    assert ".sitter .portrait img { width: 100%; }" in narrow
+    assert ".sitter .canvas, .sitter .plain { margin: 0 calc(-1 * var(--edge)); }" in narrow
+    assert "main { flex: 1; width: 100%; max-width: 100rem; margin: 0 auto; padding: 0.6rem var(--edge) 3.5rem; }" in narrow
     wide = wide.split("\n}\n")[0]
     # The width of the picture is the one its `sizes` tells the browser.
     assert "grid-template-columns: minmax(0, min(86vh, 58vw)) minmax(17rem, 1fr);" in wide
