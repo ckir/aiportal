@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import random
 import sqlite3
 import threading
@@ -154,20 +155,33 @@ def _runs(sentence: str) -> list[str]:
 
 
 def _strokes_of(sentences: Sequence[str]) -> list[list]:
-    """320 strokes in the form that `aiportal.paintings` stores. The longest sentence lies in the middle of the
-    painting, where the glass must not begin."""
+    """320 strokes in the form that `aiportal.paintings` stores.
+
+    The glass begins on the longest sentence, so that one lies at two places where it may begin, at two on the edge
+    where the glass finds no room, and with its other strokes in the middle, over the face. In the list the two
+    good places stand between all others: neither the first nor the last to be found is right by chance."""
     longest = max(range(len(sentences)), key=lambda number: len(sentences[number]))
     runs = [(number, run) for number, sentence in enumerate(sentences) for run in _runs(sentence)]
     runs = list(islice(cycle(runs), _ROWS * _COLUMNS))
     random.Random(1).shuffle(runs)
-    runs.sort(key=lambda run: run[0] != longest)
     wide, high = SIZE / _COLUMNS, SIZE / _ROWS
     middles = [((column + 0.5) * wide, (row + 0.5) * high) for row in range(_ROWS) for column in range(_COLUMNS)]
-    middles.sort(key=lambda middle: (middle[0] - SIZE / 2) ** 2 + (middle[1] - SIZE / 2) ** 2)
+
+    def nearest(x: float, y: float) -> list[tuple[float, float]]:
+        return sorted(middles, key=lambda middle: math.dist(middle, (x, y)))
+
+    edge, first, second, other_edge = (nearest(*at)[0] for at in ((128, 1024), (640, 590), (1408, 1460), (1920, 1024)))
+    inner = [middle for middle in nearest(SIZE / 2, SIZE / 2) if middle not in (edge, first, second, other_edge)]
+    of_longest = [run for run in runs if run[0] == longest]
+    of_others = [run for run in runs if run[0] != longest]
+    over_face = len(of_longest) - 4
+    places = [edge, inner[0], first, second, *inner[1:over_face], other_edge]
+    laid = list(zip(of_others, inner[over_face:], strict=True))
+    laid[len(laid) // 2:len(laid) // 2] = zip(of_longest, places, strict=True)
     strokes = []
-    for place, ((number, run), (x, y)) in enumerate(zip(runs, middles, strict=True)):
+    for number, ((sentence, run), (x, y)) in enumerate(laid):
         points = [value for step in range(-3, 4) for value in (round(x + 34 * step), round(y + 4 - step * step))]
-        strokes.append([_BAND, _LETTERS, 0.5, place % 2, number, run, points])
+        strokes.append([_BAND, _LETTERS, 0.5, number % 2, sentence, run, points])
     return strokes
 
 
