@@ -70,6 +70,16 @@ class MatchupView:
         return self.range_salt is None or now >= self.voting_closes_at
 
 
+@dataclass(frozen=True)
+class ClosedEntry:
+    matchup_id: int
+    prompt_text: str
+    prompt_text_el: str | None
+    published_at: datetime
+    entry_id: int
+    text: str
+
+
 def record_reaction(db: sqlite3.Connection, *, matchup_id: int, reader_id: str, kind: Literal["vote", "skip"],
                     entry_id: int | None, range_digest: str, entry_order: tuple[int, ...],
                     language: str, now: datetime) -> Outcome:
@@ -158,16 +168,21 @@ def list_matchups(db: sqlite3.Connection) -> list[MatchupView]:
     return [_matchup_view(row, tuple(entries[row["id"]])) for row in matchups]
 
 
-def closed_entries_of(db: sqlite3.Connection, editor_id: str, now: datetime) -> list[tuple[int, str, datetime, str]]:
-    """This model's entries in closed matchups, newest first: (matchup id, prompt text, published_at, entry text)."""
+def closed_entries_of(db: sqlite3.Connection, editor_id: str, now: datetime) -> list[ClosedEntry]:
+    """This model's entries in closed matchups, newest first."""
     rows = db.execute(
-        "SELECT matchup.id, matchup.prompt_text, matchup.published_at, entry.text"
+        "SELECT matchup.id, matchup.prompt_text, matchup.prompt_text_el, matchup.published_at,"
+        " entry.id AS entry_id, entry.text"
         " FROM entry JOIN matchup ON matchup.id = entry.matchup_id"
         " WHERE entry.editor_id = ? AND matchup.state = 'published' AND matchup.voting_closes_at <= ?"
         " ORDER BY matchup.published_at DESC, matchup.id DESC",
         (editor_id, to_db(now)),
     )
-    return [(row["id"], row["prompt_text"], from_db(row["published_at"]), row["text"]) for row in rows]
+    return [
+        ClosedEntry(row["id"], row["prompt_text"], row["prompt_text_el"], from_db(row["published_at"]),
+                    row["entry_id"], row["text"])
+        for row in rows
+    ]
 
 
 def attempts_by_editor(db: sqlite3.Connection, now: datetime) -> dict[str, tuple[int, int]]:

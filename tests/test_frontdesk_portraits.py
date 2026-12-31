@@ -1,5 +1,6 @@
 """The portraits on the front desk's pages, and the addresses of their pictures."""
 
+import html
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -22,11 +23,13 @@ from frontdesk_data import (
     T0,
     add_interview,
     add_matchup,
+    add_painting,
     add_portrait,
+    add_translation,
 )
 
 from aiportal.frontdesk.app import create_app
-from aiportal.frontdesk.texts import text
+from aiportal.frontdesk.texts import text, translated_by
 
 ALT = 'alt="Alpha One as a human, painted by flux-2-klein-9b"'
 BYLINE = "Described by Alpha One. Painted by flux-2-klein-9b, another AI."
@@ -45,8 +48,116 @@ def test_the_models_page_shows_portrait_words_and_makers(app, db):
     portrait_id = add_portrait(db, words="I am sixty.\n\nI hold a brass compass.")
     text = page("/models/alpha-1")
     assert f'<img src="/portraits/{portrait_id}" {ALT} width="1024" height="1024">' in text
-    assert "<p>I am sixty.</p>" in text and "<p>I hold a brass compass.</p>" in text
+    assert '<p><span id="w-0">I am sixty.</span></p>' in text
+    assert '<p><span id="w-1">I hold a brass compass.</span></p>' in text
     assert BYLINE in text
+
+
+def credits_of(page_text):
+    """Each small line under the picture, with its tags."""
+    [caption] = re.findall(r"<figcaption>(.*?)</figcaption>", page_text, re.DOTALL)
+    return re.findall(r'<p class="meta">(.*?)</p>', caption)
+
+
+REPAINTED = "Repainted by this site out of the model's own words."
+
+
+@pytest.mark.parametrize(("path", "faces", "painted"), [
+    ("/models/alpha-1", ("en", "el"), "en"), ("/el/models/alpha-1", ("en", "el"), "el"),
+    ("/el/models/alpha-1", ("en",), "en"), ("/models/alpha-1", (), None), ("/el/models/alpha-1", (), None),
+    ("/models/alpha-1", ("el",), None),  # an English page never takes the Greek face
+])
+def test_the_credit_goes_by_the_picture_shown(app, db, path, faces, painted):
+    portrait = add_portrait(db)
+    interview = add_interview(db)
+    sources = [("translation", add_translation(db, "portrait", portrait, translator="Delta")),
+               ("translation", add_translation(db, "interview", interview, translator="Epsilon"))]
+    for face in faces:
+        add_painting(db, editor_id="alpha-1", language=face, sources=sources if face == "el" else ())
+    prefix, language = ("/el", "el") if path.startswith("/el/") else ("", "en")
+    shown = page(path)
+
+    said = text("portrait_credit", language, name="Alpha One", painter="flux-2-klein-9b")
+    if language == "en":
+        assert said == BYLINE and text("repainted", "en") == REPAINTED
+    if painted is not None:
+        said += " " + text("repainted", language)
+        if painted == "el":
+            said += " " + translated_by(["Delta", "Epsilon"], "el")
+        elif language == "el":
+            said += " " + text("face_words_english", "el")
+        said += f' <a href="/portraits/{portrait}">{text("plain_portrait", language)}</a>'
+    # The description's own translator, where it is read in Greek.
+    own = [translated_by(["Delta"], "el")] if language == "el" else []
+    assert [html.unescape(one) for one in credits_of(shown)] == [*own, said]
+
+    [picture] = re.findall(r"<img[^>]*>", shown)
+    if painted is None:
+        assert f'src="/portraits/{portrait}"' in picture and "data-strokes" not in shown and "srcset" not in picture
+    else:
+        base = f"/paintings/alpha-1/{painted}"
+        alt = text("face_alt", language, name="Alpha One")
+        assert (f'<div class="canvas" data-strokes="{prefix}{base}/strokes.json"><img src="{base}/middle.webp"'
+                f' srcset="{base}/middle.webp 640w, {base}/large.webp 1120w"'
+                f' sizes="(min-width: 45rem) 24rem, calc(100vw - 2rem)" alt="{alt}" width="640" height="640"></div>'
+                ) in shown
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+@pytest.mark.parametrize("editor_id", ["gone-9", "alpha-1"])
+@pytest.mark.parametrize("has", ["nothing", "portrait", "english face"])
+def test_a_model_with_or_without_portrait_face_and_roster_entry_has_whole_pages(app, db, prefix, editor_id, has):
+    closed_matchup(db, editors=(editor_id, "beta-2"))
+    interview = add_interview(db, editor_id=editor_id, display_name="Some Name")
+    if has != "nothing":
+        add_portrait(db, editor_id=editor_id, display_name="Some Name")
+    if has == "english face":
+        add_painting(db, editor_id=editor_id)
+    for path in (f"/models/{editor_id}", f"/interviews/{interview}", "/interviews", "/questions/q01"):
+        shown = page(prefix + path)
+        addresses = re.findall(r'<img[^>]* src="([^"]*)"', shown) + re.findall(r'data-strokes="([^"]*)"', shown)
+        addresses += re.findall(r'([^\s"]+) \d+w\b', shown)
+        expected = {"nothing": 0, "portrait": 1, "english face": 4 if "/models/" in path else 1}[has]
+        assert len(addresses) == (0 if path in ("/interviews", "/questions/q01") else expected), path
+        assert all(browser().get(address).status_code == 200 for address in addresses)
+
+
+def test_an_interview_shows_the_small_painting_of_its_model(app, db):
+    interview = add_interview(db)
+    add_portrait(db)
+    add_painting(db, editor_id="alpha-1")
+    for prefix, language in (("", "en"), ("/el", "el")):
+        alt = text("face_alt", language, name="Alpha One")
+        assert re.findall(r"<img[^>]*>", page(f"{prefix}/interviews/{interview}")) == [
+            f'<img class="thumb" src="/paintings/alpha-1/en/small.webp" alt="{alt}" width="240" height="240">']
+
+
+def test_withdrawing_an_interview_takes_the_face_from_the_pages(app, db):
+    portrait = add_portrait(db)
+    closed_matchup(db)
+    interview = add_interview(db)
+    add_painting(db, editor_id="alpha-1", sources=[("interview", interview)])
+    other = add_interview(db, group_id="memory")
+    paths = [prefix + path for prefix in ("", "/el") for path in ("/models/alpha-1", f"/interviews/{other}")]
+    assert all("/paintings/" in page(path) for path in paths)
+    db.execute("UPDATE interview SET withdrawn_at = published_at WHERE id = ?", (interview,))
+    for path in paths:
+        shown = page(path)
+        assert "/paintings/" not in shown and f'src="/portraits/{portrait}' in shown
+        assert REPAINTED not in html.unescape(shown) and text("repainted", "el") not in shown
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+def test_an_open_duel_is_not_on_its_authors_page(app, db, clock, prefix):
+    opened = add_matchup(db, prompt="Still open?", texts=["Secret one.", "b", "c"])
+    add_translation(db, "duel", opened)
+    closed_matchup(db, prompt="Long closed?", texts=["Known one.", "b", "c"])
+    shown = page(f"{prefix}/models/alpha-1")
+    assert "Known one." in shown and "Long closed?" in shown
+    assert "Secret one." not in shown and "Still open?" not in shown and f'id="d{opened}-' not in shown
+    clock.now = T0 + timedelta(hours=24)
+    shown = page(f"{prefix}/models/alpha-1")
+    assert "Secret one." in shown and f'id="d{opened}-0"' in shown
 
 
 def test_a_page_without_a_portrait_is_as_before(app, db):

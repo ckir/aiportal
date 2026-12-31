@@ -45,6 +45,7 @@ from frontdesk_data import (
     add_translation,
     add_votes,
     entry_ids,
+    paragraphs,
 )
 from itsdangerous import URLSafeSerializer
 from test_db import stored_text_not_utf_8
@@ -52,7 +53,7 @@ from test_db import stored_text_not_utf_8
 from aiportal.db import open_db
 from aiportal.erasure import erase
 from aiportal.frontdesk import pages
-from aiportal.frontdesk.app import RateLimiter, _paragraphs, create_app
+from aiportal.frontdesk.app import RateLimiter, create_app
 from aiportal.frontdesk.identity import FormToken, Signer, range_digest
 from aiportal.frontdesk.store import record_reaction
 from aiportal.frontdesk.texts import text as words
@@ -963,7 +964,7 @@ def test_an_english_answer_is_shown_as_its_author_laid_it_out(app, db):
     matchup = add_matchup(db, texts=VERSE)
     for prefix in ("", "/el"):
         shown = [paragraphs_of(card) for card in cards(page(f"{prefix}/matchup/{matchup}"))]
-        assert shown == [[one.strip() for one in _paragraphs(text)] for text in reversed(VERSE)]
+        assert shown == [[one.strip() for one in paragraphs(text)] for text in reversed(VERSE)]
 
 
 def test_the_blanks_between_sentences_stand_outside_their_elements(app, db):
@@ -995,7 +996,7 @@ def test_a_translated_duel_shows_greek_with_its_credit_and_the_original(app, db)
         [details] = re.findall(r"<details>.*?</details>", card, re.DOTALL)
         assert f"<summary>{words('original', 'el')}</summary>" in details and "id=" not in details
         assert '<div class="text" lang="en">' in details
-        assert paragraphs_of(details) == [one.strip() for one in _paragraphs(answer)]
+        assert paragraphs_of(details) == [one.strip() for one in paragraphs(answer)]
     assert "Ελληνικά: " not in page(f"/matchup/{matchup}")
     assert credit not in page(f"/matchup/{matchup}")
 

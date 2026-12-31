@@ -257,6 +257,14 @@ el = "{model} ως άνθρωπος. Ζωγράφος: {painter}"
 en = "Described by {name}. Painted by {painter}, another AI."
 el = "Περιγραφή: {name}. Ζωγράφος: {painter}, ένα άλλο μοντέλο τεχνητής νοημοσύνης."
 
+[repainted]
+en = "Repainted by this site out of the model's own words."
+el = "Ξαναζωγραφίστηκε από αυτόν τον ιστότοπο με τα λόγια του ίδιου του μοντέλου."
+
+[plain_portrait]
+en = "The plain portrait"
+el = "Το απλό πορτρέτο"
+
 [answer_painting_alt]
 en = "{name}, painted with the words of this answer"
 el = "Το μοντέλο {name}, ζωγραφισμένο με τα λόγια αυτής της απάντησης"
@@ -272,6 +280,10 @@ el = "Τα λόγια σε αυτή τη ζωγραφιά είναι τα αγγ
 [not_translated]
 en = "The answers of this duel are not in Greek yet; you read them in English."
 el = "Οι απαντήσεις αυτής της αναμέτρησης δεν υπάρχουν ακόμη στα ελληνικά· τις διαβάζετε στα αγγλικά."
+
+[text_not_translated]
+en = "This text is not in Greek yet; you read it in English."
+el = "Αυτό το κείμενο δεν υπάρχει ακόμη στα ελληνικά· το διαβάζετε στα αγγλικά."
 
 [original]
 en = "The English original"

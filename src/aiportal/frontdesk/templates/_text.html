@@ -19,3 +19,30 @@
 </details>
 {% endif %}
 {% endmacro %}
+
+{# On a Greek page, over a text that is still English. #}
+{% macro untranslated(text_language) %}
+{% if text_language != language %}<p class="notice">{{ t("text_not_translated") }}</p>{% endif %}
+{% endmacro %}
+
+{# A `Wording` or a line's title, marked where it is not in the page's language. #}
+{% macro marked(text, text_language) %}{% if text_language != language %}<span lang="{{ text_language }}">{{ text }}</span>{% else %}{{ text }}{% endif %}{% endmacro %}
+
+{% macro link(address, text, text_language) %}<a href="{{ address }}"{% if text_language != language %} lang="{{ text_language }}"{% endif %}>{{ text }}</a>{% endmacro %}
+
+{% macro beneath(wording) %}
+{% if wording.beneath %}<p class="greek" lang="el">{{ wording.beneath }}</p>{% endif %}
+{% endmacro %}
+
+{% macro dated(moment) %}{% set date = moment | day %}<time datetime="{{ date }}">{{ date }}</time>{% endmacro %}
+
+{% macro listed(lines) %}
+<ul class="matchups">
+  {% for line in lines %}
+  <li>
+    {{ link(line.link, line.title, line.title_language) }}
+    <span class="meta">{{ dated(line.published_at) }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}

@@ -12,12 +12,26 @@ from aiportal.frontdesk.face_store import FaceView
 from aiportal.frontdesk.feed import display_name
 from aiportal.frontdesk.interview_store import (
     InterviewLine,
+    answers_to,
     interviews_of,
+    load_interview,
     stored_names,
 )
 from aiportal.frontdesk.portrait_store import PortraitView, public_portraits
-from aiportal.frontdesk.reading import Reading, duel_readings, opening
-from aiportal.frontdesk.store import EntryView, MatchupView, closed_entries_of
+from aiportal.frontdesk.reading import (
+    Reading,
+    duel_readings,
+    interview_readings,
+    opening,
+    original,
+    portrait_reading,
+)
+from aiportal.frontdesk.store import (
+    ClosedEntry,
+    EntryView,
+    MatchupView,
+    closed_entries_of,
+)
 from aiportal.frontdesk.texts import named, translated_by
 from aiportal.roster import Roster
 from aiportal.translations import Piece, shown
@@ -36,6 +50,8 @@ _ANSWER_PAINTING_ALT = named("answer_painting_alt")
 _FACE_ALT = named("face_alt")
 _PORTRAIT_ALT = named("portrait_alt")
 _FACE_WORDS_ENGLISH = named("face_words_english")
+_PORTRAIT_CREDIT = named("portrait_credit")
+_REPAINTED = named("repainted")
 _CLOSES_IN = named("closes_in")
 _OPEN = named("open")
 _CLOSED = named("closed")
@@ -111,7 +127,8 @@ class Picture:
     side: int  # its real width and height
     alt: str
     small: str | None = None  # a face's address at 240 pixels
-    strokes: str | None = None  # the address of an answer painting's strokes
+    large: str | None = None  # a face's address at 1120 pixels
+    strokes: str | None = None  # the address of a "canvas" painting's strokes
 
 
 @dataclass(frozen=True)
@@ -300,15 +317,20 @@ def _face_address(face: FaceView, size: str, address: Callable[..., str]) -> str
     return address("face_picture", editor_id=face.editor_id, shown=face.language, size=size)
 
 
+def _whose_words(face: FaceView, words: Callable[..., str], language: str) -> str | None:
+    """What a Greek page says of the words in a face; an English page has nothing to say."""
+    if language == "en":
+        return None
+    return words(_FACE_WORDS_ENGLISH) if face.language == "en" else translated_by(face.credits, language)
+
+
 def _large_face(face: FaceView, name: str, words: Callable[..., str], address: Callable[..., str],
                 language: str) -> LargeFace:
-    credit = None
-    if language != "en":
-        credit = words(_FACE_WORDS_ENGLISH) if face.language == "en" else translated_by(face.credits, language)
     return LargeFace(name, address("profile", editor_id=face.editor_id, language=language), face.near_place,
                      Picture("face", _face_address(face, "middle", address), 640, words(_FACE_ALT, name=name)),
                      # Without a text: the same face is not announced twice.
-                     Picture("near", _face_address(face, "near", address), 720, ""), credit)
+                     Picture("near", _face_address(face, "near", address), 720, ""),
+                     _whose_words(face, words, language))
 
 
 def front_page(db: sqlite3.Connection, views: Sequence[MatchupView], latest: InterviewLine | None, *, now: datetime,
@@ -355,10 +377,178 @@ def front_page(db: sqlite3.Connection, views: Sequence[MatchupView], latest: Int
     )
 
 
-def _interview_line(interview: InterviewLine, address: Callable[..., str], language: str) -> Line:
+def _interview_line(interview: InterviewLine, address: Callable[..., str], language: str, *,
+                    with_name: bool = True) -> Line:
     title, title_language = said(interview.group_title, interview.group_title_el, language)
     return Line(address("interview", interview_id=interview.id, language=language),
-                f"{interview.display_name}: {title}", title_language, interview.published_at, None)
+                f"{interview.display_name}: {title}" if with_name else title, title_language,
+                interview.published_at, None)
+
+
+def interview_lines(interviews: Sequence[InterviewLine], *, address: Callable[..., str], language: str) -> list[Line]:
+    return [_interview_line(interview, address, language) for interview in interviews]
+
+
+@dataclass(frozen=True)
+class Wording:
+    """A question or a title. Two are equal when a reader of the page sees the same."""
+    text: str
+    language: str
+    beneath: str | None  # on an English page the Greek, which its author wrote
+
+
+def _wording(en: str, el: str, language: str) -> Wording:
+    return Wording(*said(en, el, language), (el or None) if language == "en" else None)
+
+
+@dataclass(frozen=True)
+class Portrait:
+    picture: Picture  # the painting, else the plain portrait
+    credit: str
+    plain: str | None  # the plain portrait's address, when the painting is shown
+    reading: Reading
+
+
+@dataclass(frozen=True)
+class ClosedAnswer:
+    line: Line
+    prefix: str  # of its sentences' ids, as `stroke_data` names them
+    reading: Reading
+
+
+@dataclass(frozen=True)
+class ModelPage:
+    name: str
+    maker: str | None
+    family: str | None
+    portrait: Portrait | None
+    interviews: tuple[Line, ...]
+    answers: tuple[ClosedAnswer, ...]
+
+
+def _portrait(db: sqlite3.Connection, portrait: PortraitView, face: FaceView | None, name: str, *,
+              words: Callable[..., str], address: Callable[..., str], language: str) -> Portrait:
+    plain = address("portrait", portrait_id=portrait.id, small=False)
+    credit = words(_PORTRAIT_CREDIT, name=name, painter=portrait.painter)
+    reading = portrait_reading(db, portrait.id, language)
+    if face is None:
+        picture = Picture("portrait", plain, 1024, words(_PORTRAIT_ALT, model=name, painter=portrait.painter))
+        return Portrait(picture, credit, None, reading)
+    picture = Picture("canvas", _face_address(face, "middle", address), 640, words(_FACE_ALT, name=name),
+                      large=_face_address(face, "large", address),
+                      strokes=address("face_strokes", editor_id=face.editor_id, shown=face.language,
+                                      language=language))
+    sentences = (credit, words(_REPAINTED), _whose_words(face, words, language))
+    return Portrait(picture, " ".join(filter(None, sentences)), plain, reading)
+
+
+def _closed_answer(db: sqlite3.Connection, entry: ClosedEntry, address: Callable[..., str],
+                   language: str) -> ClosedAnswer:
+    # On an English page the text is at hand: nothing more is read.
+    reading = (original(entry.text) if language == "en"
+               else duel_readings(db, entry.matchup_id, language)[entry.entry_id])
+    line = Line(address("matchup", matchup_id=entry.matchup_id, language=language),
+                *said(entry.prompt_text, entry.prompt_text_el, language), entry.published_at, None)
+    return ClosedAnswer(line, f"d{entry.matchup_id}-", reading)
+
+
+def model_page(db: sqlite3.Connection, editor_id: str, *, now: datetime, roster: Roster, words: Callable[..., str],
+               address: Callable[..., str], language: str) -> ModelPage | None:
+    """Inside a snapshot. None for a model that has no page."""
+    if not has_profile(db, editor_id, now, roster):
+        return None
+    name = display_name(roster, editor_id, names(db))
+    interviews = interviews_of(db, editor_id)
+    portrait = public_portraits(db).get(editor_id)
+    # All three carry a maker and a family.
+    maker = roster.get(editor_id) or (interviews[0] if interviews else portrait)
+    # A face is shown only while its portrait is public.
+    face = face_store.faces(db, language, now).get(editor_id)
+    return ModelPage(
+        name,
+        None if maker is None else maker.maker,
+        None if maker is None else maker.family,
+        None if portrait is None else _portrait(db, portrait, face, name, words=words, address=address,
+                                                language=language),
+        tuple(_interview_line(interview, address, language, with_name=False) for interview in interviews),
+        # Of closed duels only: an open one's author is nobody's to know.
+        tuple(_closed_answer(db, entry, address, language) for entry in closed_entries_of(db, editor_id, now)),
+    )
+
+
+@dataclass(frozen=True)
+class InterviewAnswer:
+    position: int
+    link: str  # to the question
+    question: Wording
+    reading: Reading
+
+
+@dataclass(frozen=True)
+class InterviewPage:
+    line: InterviewLine
+    title: Wording
+    picture: Picture | None
+    answers: tuple[InterviewAnswer, ...]
+    answers_language: str  # of all alike: an interview is translated whole or not at all
+    others: tuple[InterviewLine, ...]
+
+
+def interview_page(db: sqlite3.Connection, interview_id: int, *, now: datetime, words: Callable[..., str],
+                   address: Callable[..., str], language: str) -> InterviewPage | None:
+    """Inside a snapshot. None for an interview that no visitor may see."""
+    view = load_interview(db, interview_id)
+    if view is None:
+        return None
+    line = view.line
+    readings = interview_readings(db, interview_id, language)
+    answers = tuple(
+        InterviewAnswer(answer.position, address("question", question_id=answer.question_id, language=language),
+                        _wording(answer.question, answer.question_el, language), readings[answer.position])
+        for answer in view.answers
+    )
+    return InterviewPage(
+        line,
+        _wording(line.group_title, line.group_title_el, language),
+        small_picture(line.editor_id, line.display_name, face_store.faces(db, language, now), public_portraits(db),
+                      words, address),
+        answers,
+        answers[0].reading.language if answers else language,
+        view.others,
+    )
+
+
+@dataclass(frozen=True)
+class AnswerToQuestion:
+    line: InterviewLine
+    title: Wording
+    reworded: Wording | None  # the question as this model was asked it, where the page's heading differs
+    reading: Reading
+
+
+@dataclass(frozen=True)
+class QuestionPage:
+    question: Wording  # the newest
+    answers: tuple[AnswerToQuestion, ...]
+
+
+def question_page(db: sqlite3.Connection, question_id: str, *, language: str) -> QuestionPage | None:
+    """Inside a snapshot. None for a question without an answer that a visitor may see."""
+    answers = answers_to(db, question_id)
+    if not answers:
+        return None
+    wordings = [_wording(answer.question, answer.question_el, language) for answer in answers]
+    return QuestionPage(wordings[0], tuple(
+        AnswerToQuestion(
+            answer.line,
+            _wording(answer.line.group_title, answer.line.group_title_el, language),
+            None if wording == wordings[0] else wording,
+            # On an English page the text is at hand: the rest of the interview is not read.
+            original(answer.text) if language == "en"
+            else interview_readings(db, answer.line.id, language)[answer.position],
+        )
+        for answer, wording in zip(answers, wordings, strict=True)
+    ))
 
 
 def _label(db: sqlite3.Connection, kind: str, number: int, words: Callable[..., str], language: str) -> str | None:

@@ -48,6 +48,7 @@ class InterviewView:
 @dataclass(frozen=True)
 class QuestionAnswer:
     line: InterviewLine
+    position: int  # in its interview
     question: str
     question_el: str
     text: str
@@ -63,47 +64,44 @@ def list_interviews(db: sqlite3.Connection, limit: int | None = None) -> list[In
 
 
 def load_interview(db: sqlite3.Connection, interview_id: int) -> InterviewView | None:
-    """A visible interview, read in one snapshot; None for any other."""
-    db.execute("BEGIN")
-    try:
-        row = db.execute(
-            f"SELECT {_LINE_COLUMNS} FROM interview WHERE interview.id = ? AND {_VISIBLE}", (interview_id,)
-        ).fetchone()
-        if row is None:
-            return None
-        line = _line(row)
-        answers = tuple(
-            AnswerView(**answer)
-            for answer in db.execute(
-                "SELECT answer.position, answer.question_id, answer.question, answer.question_el, answer.text"
-                " FROM interview JOIN interview_answer AS answer ON answer.interview_id = interview.id"
-                f" WHERE interview.id = ? AND {_VISIBLE} ORDER BY answer.position",
-                (interview_id,),
-            )
+    """A visible interview; None for any other. Several reads: the caller holds the snapshot."""
+    row = db.execute(
+        f"SELECT {_LINE_COLUMNS} FROM interview WHERE interview.id = ? AND {_VISIBLE}", (interview_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    line = _line(row)
+    answers = tuple(
+        AnswerView(**answer)
+        for answer in db.execute(
+            "SELECT answer.position, answer.question_id, answer.question, answer.question_el, answer.text"
+            " FROM interview JOIN interview_answer AS answer ON answer.interview_id = interview.id"
+            f" WHERE interview.id = ? AND {_VISIBLE} ORDER BY answer.position",
+            (interview_id,),
         )
-        others = tuple(
-            _line(other)
-            for other in db.execute(
-                f"SELECT {_LINE_COLUMNS} FROM interview"
-                f" WHERE interview.group_id = ? AND interview.id != ? AND {_VISIBLE} {_NEWEST_FIRST}",
-                (line.group_id, interview_id),
-            )
+    )
+    others = tuple(
+        _line(other)
+        for other in db.execute(
+            f"SELECT {_LINE_COLUMNS} FROM interview"
+            f" WHERE interview.group_id = ? AND interview.id != ? AND {_VISIBLE} {_NEWEST_FIRST}",
+            (line.group_id, interview_id),
         )
-        return InterviewView(line, answers, others)
-    finally:
-        if db.in_transaction:  # SQLite has already rolled back after some errors
-            db.execute("ROLLBACK")
+    )
+    return InterviewView(line, answers, others)
 
 
 def answers_to(db: sqlite3.Connection, question_id: str) -> list[QuestionAnswer]:
     """Every visible interview's answer to this question, newest interview first."""
     rows = db.execute(
-        f"SELECT {_LINE_COLUMNS}, answer.question, answer.question_el, answer.text"
+        f"SELECT {_LINE_COLUMNS}, answer.position, answer.question, answer.question_el, answer.text"
         " FROM interview JOIN interview_answer AS answer ON answer.interview_id = interview.id"
         f" WHERE answer.question_id = ? AND {_VISIBLE} {_NEWEST_FIRST}",
         (question_id,),
     )
-    return [QuestionAnswer(_line(row), row["question"], row["question_el"], row["text"]) for row in rows]
+    return [
+        QuestionAnswer(_line(row), row["position"], row["question"], row["question_el"], row["text"]) for row in rows
+    ]
 
 
 def interviews_of(db: sqlite3.Connection, editor_id: str) -> list[InterviewLine]:

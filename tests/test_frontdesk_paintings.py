@@ -495,7 +495,6 @@ def without_element(addresses, client):
     return missing
 
 
-@pytest.mark.xfail(strict=True, reason="Task 8 gives the pages these ids")
 @pytest.mark.parametrize("prefix", ["", "/el"])
 def test_every_sentence_of_a_face_has_its_element_on_the_page_it_leads_to(app, db, prefix):
     full_face(db, "el")

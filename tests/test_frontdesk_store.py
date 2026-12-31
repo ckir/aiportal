@@ -9,6 +9,7 @@ from frontdesk_data import T0, add_matchup, add_votes, entry_ids
 from aiportal.db import open_db, open_db_frontdesk, to_db
 from aiportal.erasure import Due, erase
 from aiportal.frontdesk.store import (
+    ClosedEntry,
     ReactionView,
     attempts_by_editor,
     closed_entries_of,
@@ -296,11 +297,12 @@ def test_closed_entries_of_one_model(db):
     first = add_matchup(db, texts=("one", "b", "c"), prompt="First?")
     second = add_matchup(db, published_at=T0 + timedelta(days=1), texts=("two", "b", "c"), prompt="Second?")
     add_matchup(db, published_at=T0 + timedelta(days=2), texts=("three", "b", "c"))
+    db.execute("UPDATE matchup SET prompt_text_el = 'Δεύτερη;' WHERE id = ?", (second,))
     # The second matchup's closing instant: it is closed from then on.
     now = T0 + timedelta(days=2)
     assert closed_entries_of(db, "alpha-1", now) == [
-        (second, "Second?", T0 + timedelta(days=1), "two"),
-        (first, "First?", T0, "one"),
+        ClosedEntry(second, "Second?", "Δεύτερη;", T0 + timedelta(days=1), entry_ids(db, second)["alpha-1"], "two"),
+        ClosedEntry(first, "First?", None, T0, entry_ids(db, first)["alpha-1"], "one"),
     ]
 
 

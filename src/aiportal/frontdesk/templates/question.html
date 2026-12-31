@@ -1,22 +1,21 @@
 {% extends "base.html" %}
-{% block title %}{{ newest.question }} - aiportal{% endblock %}
+{% block title %}{{ shown.question.text }} - aiportal{% endblock %}
 {% block description %}{{ t("description_question") | short }}{% endblock %}
 {% block content %}
+  {% from "_text.html" import beneath, dated, marked, reading, untranslated with context %}
   <p class="label">{{ t("question") }}</p>
-  <h1{% if language == "el" %} lang="en"{% endif %}>{{ newest.question }}</h1>
-  <p class="greek" lang="el">{{ newest.question_el }}</p>
-  {% for answer, reworded in answers %}
-    {% set date = answer.line.published_at | day %}
+  <h1{% if shown.question.language != language %} lang="{{ shown.question.language }}"{% endif %}>{{ shown.question.text }}</h1>
+  {{ beneath(shown.question) }}
+  {% for answer in shown.answers %}
     <article class="piece">
       <h2><a href="{{ url_for('interview', interview_id=answer.line.id) }}">{{ answer.line.display_name }}</a></h2>
-      <p class="meta">{% if language == "el" %}<span lang="en">{{ answer.line.group_title }}</span>{% else %}{{ answer.line.group_title }}{% endif %} · <time datetime="{{ date }}">{{ date }}</time></p>
-      {% if reworded %}
-        <p class="meta">{{ t("asked_as") }} {% if language == "el" %}<span lang="en">{{ answer.question }}</span>{% else %}{{ answer.question }}{% endif %}</p>
-        <p class="greek" lang="el">{{ answer.question_el }}</p>
+      <p class="meta">{{ marked(answer.title.text, answer.title.language) }} · {{ dated(answer.line.published_at) }}</p>
+      {% if answer.reworded %}
+        <p class="meta">{{ t("asked_as") }} {{ marked(answer.reworded.text, answer.reworded.language) }}</p>
+        {{ beneath(answer.reworded) }}
       {% endif %}
-      <div class="text"{% if language == "el" %} lang="en"{% endif %}>
-        {% for paragraph in answer.text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
-      </div>
+      {{ untranslated(answer.reading.language) }}
+      {{ reading(answer.reading) }}
     </article>
   {% endfor %}
 {% endblock %}

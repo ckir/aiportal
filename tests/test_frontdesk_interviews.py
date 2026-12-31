@@ -44,7 +44,9 @@ def test_an_interview_page(app, db):
     assert '<p class="greek" lang="el">ΓΙΑ ΤΗΝ ΥΠΑΡΞΗ ΤΟΥ</p>' in text
     assert '<a href="/questions/q01">1. First question?</a>' in text
     assert '<p class="greek" lang="el">Πρώτη ερώτηση;</p>' in text
-    assert "<p>First paragraph.</p>" in text and "<p>Second paragraph.</p>" in text
+    assert '<p><span id="a1-0">First paragraph.</span></p>' in text
+    assert '<p><span id="a1-1">Second paragraph.</span></p>' in text
+    assert '<p><span id="a2-0">The other answer.</span></p>' in text
     assert text.index("1. First question?") < text.index("First paragraph.") < text.index("2. Second question?")
     assert "Other models on these questions:" in text and f'<a href="/interviews/{other}">Beta Two</a>' in text
 
@@ -299,7 +301,7 @@ def test_the_other_models_are_separated_and_the_last_has_nothing_after_it(app, d
 def test_a_question_page_splits_an_answer_into_paragraphs(app, db):
     add_interview(db, questions=QUESTIONS[:1], texts=["First paragraph.\n\nSecond paragraph."])
     text = page("/questions/q01")
-    assert "<p>First paragraph.</p><p>Second paragraph.</p>" in text
+    assert re.findall(r"<p>(<span>.*?)</p>", text) == ["<span>First paragraph.</span>", "<span>Second paragraph.</span>"]
 
 
 def test_a_question_page_shows_the_group_and_the_date_of_each_answer(app, db):

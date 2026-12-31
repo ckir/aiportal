@@ -3,7 +3,6 @@
 import ipaddress
 import logging
 import random
-import re
 import sqlite3
 import threading
 import traceback
@@ -33,20 +32,18 @@ from aiportal.frontdesk import face_store, feed
 from aiportal.frontdesk.config import FrontDeskConfig
 from aiportal.frontdesk.feed import display_name
 from aiportal.frontdesk.identity import FormToken, Signer, new_reader_id, range_digest
-from aiportal.frontdesk.interview_store import (
-    answers_to,
-    interviews_of,
-    list_interviews,
-    load_interview,
-)
+from aiportal.frontdesk.interview_store import list_interviews
 from aiportal.frontdesk.operator import Operator
 from aiportal.frontdesk.pages import (
     arena_lines,
     duel_page,
     front_page,
-    has_profile,
     in_order,
+    interview_lines,
+    interview_page,
+    model_page,
     names,
+    question_page,
     small_picture,
     snapshot,
     stroke_data,
@@ -62,7 +59,6 @@ from aiportal.frontdesk.store import (
     EntryView,
     MatchupView,
     attempts_by_editor,
-    closed_entries_of,
     list_matchups,
     load_matchup,
     open_until,
@@ -193,10 +189,6 @@ def _rate_key(address: str) -> str:
     return str(ipaddress.ip_network((parsed, bits), strict=False).network_address)
 
 
-def _paragraphs(text: str) -> list[str]:
-    return [part for part in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()) if part]
-
-
 def _short(value: str) -> str:
     """A description on one line, cut at a word."""
     line = " ".join(value.split())
@@ -284,7 +276,6 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     app.logger.addFilter(_NO_TRACEBACK)  # every app shares the logger; one instance is added once
     app.config["MAX_CONTENT_LENGTH"] = _LARGEST_REQUEST
     app.config["OPERATOR"] = operator
-    app.add_template_filter(_paragraphs, "paragraphs")
     app.add_template_filter(_short, "short")
     app.add_template_global(_t, "t")
     app.add_template_global(translated_by)
@@ -540,27 +531,16 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
     @page("/models/<editor_id>")
     def profile(editor_id: str):
         now = clock()
-        views = list_matchups(database())
-        if not has_profile(database(), editor_id, now, roster):
-            abort(404)
-        editor = roster.get(editor_id)
-        lines = interviews_of(database(), editor_id)
-        newest = lines[0] if lines else None
-        portrait = public_portraits(database()).get(editor_id)
-        standing = next(
-            (standing for standing in _standings(views, now, config) if standing.editor_id == editor_id),
-            Standing(editor_id, None, 0, 0, 0, 0),
-        )
-        return _page(
-            "model.html",
-            name=display_name(roster, editor_id, names(database())),
-            editor=editor or newest or portrait,  # all three carry a maker and a family
-            portrait=portrait,
-            interviews=lines,
-            standing=standing,
-            reliability=attempts_by_editor(database(), now).get(editor_id),
-            entries=closed_entries_of(database(), editor_id, now),
-        )
+        with snapshot(database()):
+            shown = model_page(database(), editor_id, now=now, roster=roster, words=_t, address=url_for,
+                               language=language_of(request.path))
+            if shown is None:
+                abort(404)
+            table = _standings(list_matchups(database()), now, config)
+            reliability = attempts_by_editor(database(), now).get(editor_id)
+        standing = next((standing for standing in table if standing.editor_id == editor_id),
+                        Standing(editor_id, None, 0, 0, 0, 0))
+        return _page("model.html", shown=shown, standing=standing, reliability=reliability)
 
     @page("/about")
     def about():
@@ -596,16 +576,22 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
 
     @page("/interviews")
     def interviews():
-        return _page("interviews.html", lines=list_interviews(database()))
+        with snapshot(database()):
+            found = list_interviews(database())
+        return _page("interviews.html", lines=interview_lines(found, address=url_for,
+                                                               language=language_of(request.path)))
 
     @page("/interviews/<int:interview_id>")
     def interview(interview_id: int):
         if interview_id > _LARGEST_ID:
             abort(404)
-        view = load_interview(database(), interview_id)
-        if view is None:
+        now = clock()
+        with snapshot(database()):
+            shown = interview_page(database(), interview_id, now=now, words=_t, address=url_for,
+                                   language=language_of(request.path))
+        if shown is None:
             abort(404)
-        return _page("interview.html", view=view, portrait=public_portraits(database()).get(view.line.editor_id))
+        return _page("interview.html", shown=shown)
 
     def picture_answer(data: bytes | None):
         if data is None:
@@ -667,16 +653,11 @@ def create_app(*, db_file: Path, config: FrontDeskConfig, roster: Roster, secret
 
     @page("/questions/<question_id>")
     def question(question_id: str):
-        answers = answers_to(database(), question_id)
-        if not answers:
+        with snapshot(database()):
+            shown = question_page(database(), question_id, language=language_of(request.path))
+        if shown is None:
             abort(404)
-        newest = answers[0]
-        wording = (newest.question, newest.question_el)
-        return _page(
-            "question.html",
-            newest=newest,
-            answers=[(answer, (answer.question, answer.question_el) != wording) for answer in answers],
-        )
+        return _page("question.html", shown=shown)
 
     @page("/feed.xml")
     def rss():

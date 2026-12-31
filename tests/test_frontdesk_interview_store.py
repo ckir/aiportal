@@ -13,6 +13,7 @@ from aiportal.frontdesk.interview_store import (
     list_interviews,
     load_interview,
 )
+from aiportal.frontdesk.pages import snapshot
 
 
 @pytest.fixture
@@ -57,17 +58,16 @@ def test_load_gives_nothing_a_reader_may_not_see(db, how):
     assert load_interview(db, add_interview(db, **how)) is None
     assert load_interview(db, 999) is None
 
-def test_load_reads_in_one_snapshot_and_leaves_none_open(db):
+def test_load_reads_inside_the_snapshot_of_its_caller(db):
     interview_id = add_interview(db)
     statements = []
-    db.set_trace_callback(statements.append)
-    load_interview(db, interview_id)
-    db.set_trace_callback(None)
-    assert statements[0] == "BEGIN" and statements[-1] == "ROLLBACK"
-    assert sum(s.lstrip().upper().startswith("SELECT") for s in statements) >= 2
-    assert not db.in_transaction
-    load_interview(db, 999)
-    assert not db.in_transaction
+    with snapshot(db):
+        db.set_trace_callback(statements.append)
+        for number in (interview_id, 999):
+            load_interview(db, number)
+            assert db.in_transaction
+        db.set_trace_callback(None)
+    assert len(statements) >= 2 and all(s.lstrip().upper().startswith("SELECT") for s in statements)
 
 def test_answers_to_a_question_newest_first_each_with_its_own_wording(db):
     old = add_interview(db, published_at=T0 - timedelta(days=7),
@@ -76,6 +76,7 @@ def test_answers_to_a_question_newest_first_each_with_its_own_wording(db):
     add_interview(db, editor_id="gamma-3", withdrawn=True)
     add_interview(db, editor_id="gamma-3", state="failed")
     found = answers_to(db, "q01")
+    assert [a.position for a in found + answers_to(db, "q02")] == [1, 1, 2]
     assert [(a.line.id, a.question, a.question_el, a.text) for a in found] == [
         (new, "First question?", "Πρώτη ερώτηση;", "Answer 1 by beta-2."),
         (old, "First question, old wording?", "Παλιά ερώτηση;", "Answer 1 by alpha-1."),

@@ -35,6 +35,7 @@ from frontdesk_data import (
 
 from aiportal.frontdesk import texts as catalogue
 from aiportal.frontdesk.app import create_app
+from aiportal.frontdesk.reading import duel_readings
 from aiportal.frontdesk.texts import LANGUAGES, language_of, load_texts, translated_by
 
 PAGES = ("/", "/arena", "/interviews", "/models", "/about", "/privacy")
@@ -151,6 +152,12 @@ def greek_pages(db, clock, monkeypatch, roster):
         add_translation(db, "duel", number)
     seen += [says(browser().get("/el/"), "authors_hidden"), page("/el/models")]
     assert seen[-2].count('class="original"') == 1 and "/paintings/alpha-1/el/middle.webp" in seen[-2]
+    # The model's page with the Greek face and with the plain portrait, the interviews in Greek.
+    seen.append(says(browser().get("/el/models/alpha-1"), "repainted"))
+    add_translation(db, "interview", made["interview"])
+    seen += [page(f"/el/interviews/{made['interview']}"), page("/el/questions/q01")]
+    db.execute("DELETE FROM painting WHERE language = 'el'")
+    seen.append(says(browser().get("/el/models/alpha-1"), "face_words_english"))
     clock.advance(days=2)
     seen.append(says(browser().get("/el/"), "none_open"))
     assert seen[-1].count('class="original"') == 1
@@ -228,6 +235,134 @@ def test_a_models_english_is_marked_as_such_on_greek_pages(app, db):
     assert '<div class="text" lang="en">' in page(f"/el/interviews/{made['interview']}")
     for path in pieces(made):
         assert ' lang="en"' not in page(path).replace('<html lang="en">', "")
+
+
+def marked(text):
+    """What a Greek page marks as English, but the originals under a translation and the switch."""
+    text = re.sub(r"<details>.*?</details>", "", text.split("<main>")[1], flags=re.DOTALL)
+    return re.findall(r'<(\w+)[^>]* lang="en"', text)
+
+
+def test_an_interview_is_greek_as_a_whole_or_not_at_all(app, db):
+    interview = add_interview(db, texts=["One. Two.", "Three."])
+    says_so = TEXTS["text_not_translated"]["el"]
+    before = page(f"/el/interviews/{interview}")
+    assert before.count(says_so) == 1 and marked(before) == ["div", "div"] and "<details" not in before
+    assert '<span id="a1-1">Two.</span>' in before
+    translation = add_translation(db, "interview", interview, translator="Delta")
+    text = page(f"/el/interviews/{interview}")
+    assert says_so not in text and marked(text) == []
+    assert '<span id="a1-1">Ελληνικά: Two.</span>' in text and '<span id="a2-0">Ελληνικά: Three.</span>' in text
+    assert text.count(translated_by(["Delta"], "el")) == text.count("<details>") == 2
+    assert text.count('<div class="text" lang="en">') == 2  # the originals
+    english = page(f"/interviews/{interview}")
+    assert "Ελληνικά: " not in english and "Delta" not in english and TEXTS["text_not_translated"]["en"] not in english
+    db.execute("DELETE FROM translation_part WHERE translation_id = ? AND text_id ="
+               " (SELECT max(id) FROM interview_answer)", (translation,))
+    assert page(f"/el/interviews/{interview}") == before
+
+
+def test_a_models_page_marks_each_piece_by_itself(app, db):
+    portrait = add_portrait(db, words="I am sixty.")
+    plain = add_matchup(db, published_at=T0 - timedelta(days=2), texts=["One.", "b", "c"], prompt="First?")
+    greek = add_matchup(db, published_at=T0 - timedelta(days=3), texts=["Two.", "b", "c"], prompt="Second?")
+    db.execute("UPDATE matchup SET prompt_text_el = 'Δεύτερη;' WHERE id = ?", (greek,))
+    add_translation(db, "duel", greek, translator="Epsilon")
+    says_so, credit = TEXTS["text_not_translated"]["el"], translated_by(["Epsilon"], "el")
+    text = page("/el/models/alpha-1")
+    [first, second] = re.findall(r"<article.*?</article>", text, re.DOTALL)
+    [figure] = re.findall(r"<figure.*?</figure>", text, re.DOTALL)
+    for piece in (figure, first):
+        assert piece.count(says_so) == 1 and '<div class="text" lang="en">' in piece and "<details" not in piece
+    assert f'<a href="/el/matchup/{plain}" lang="en">First?</a>' in first
+    assert f'<span id="d{plain}-0">One.</span>' in first and credit not in first
+    assert f'<a href="/el/matchup/{greek}">Δεύτερη;</a>' in second and "Second?" not in second
+    assert f'<span id="d{greek}-0">Ελληνικά: Two.</span>' in second
+    assert says_so not in second and second.count(credit) == 1
+    add_translation(db, "portrait", portrait, translator="Delta")
+    [figure] = re.findall(r"<figure.*?</figure>", page("/el/models/alpha-1"), re.DOTALL)
+    assert '<span id="w-0">Ελληνικά: I am sixty.</span>' in figure and says_so not in figure
+    assert translated_by(["Delta"], "el") in figure
+    english = page("/models/alpha-1")
+    assert ' lang="' not in english.split("<main>")[1] and "Ελληνικά" not in english.split("<main>")[1]
+    assert "Second?" in english and "Δεύτερη;" not in english and "Epsilon" not in english
+
+
+def test_only_a_greek_page_asks_for_the_translation_of_each_closed_duel_once(app, db, monkeypatch):
+    closed = [add_matchup(db, published_at=T0 - timedelta(days=days)) for days in (2, 3)]
+    add_matchup(db)
+    asked = []
+
+    def watched(db, matchup_id, language):
+        asked.append(matchup_id)
+        return duel_readings(db, matchup_id, language)
+
+    monkeypatch.setattr("aiportal.frontdesk.pages.duel_readings", watched)
+    assert "An answer by alpha-1." in page("/models/alpha-1") and asked == []
+    assert "An answer by alpha-1." in page("/el/models/alpha-1") and asked == closed
+
+
+def test_the_greek_wording_stands_alone_on_a_greek_page(app, db):
+    interview = add_interview(db, group_title="On memory", group_title_el="Για τη μνήμη")
+    other = add_interview(db, editor_id="beta-2", display_name="Beta Two", published_at=T0 - timedelta(days=1),
+                          questions=(("q01", "Old one?", "Παλιά;"),))
+    text = page(f"/el/interviews/{interview}")
+    assert '<a href="/el/questions/q01">1. Πρώτη ερώτηση;</a>' in text and "Για τη μνήμη" in text
+    assert "First question?" not in text and "On memory" not in text and 'class="greek"' not in text
+    assert f'<a href="/el/interviews/{interview}">Alpha One: Για τη μνήμη</a>' in page("/el/interviews")
+    assert f'<a href="/el/interviews/{interview}">Για τη μνήμη</a>' in page("/el/models/alpha-1")
+    text = page("/el/questions/q01")
+    assert "<title>Πρώτη ερώτηση; - aiportal</title>" in text and "<h1>Πρώτη ερώτηση;</h1>" in text
+    assert f"{TEXTS['asked_as']['el']} Παλιά;" in text and f'<a href="/el/interviews/{other}">Beta Two</a>' in text
+    for english in ("First question?", "Old one?", "On memory", 'class="greek"'):
+        assert english not in text
+
+
+def test_a_wording_without_greek_is_english_and_marked(app, db):
+    add_interview(db, group_title="On memory", group_title_el="", questions=(("q01", "First?", ""),))
+    assert '<a href="/el/questions/q01" lang="en">1. First?</a>' in page("/el/interviews/1")
+    assert '<h1 lang="en">First?</h1>' in page("/el/questions/q01")
+    for path in ("/el/interviews", "/el/models/alpha-1"):
+        assert re.search(r'<a href="/el/interviews/1" lang="en">(Alpha One: )?On memory</a>', page(path)), path
+    for path in ("/el/interviews/1", "/el/questions/q01"):
+        assert '<span lang="en">On memory</span>' in page(path), path
+    for path in ("/interviews/1", "/questions/q01"):
+        assert 'class="greek"' not in page(path)
+
+
+def test_a_greek_question_page_says_of_each_answer_whose_words_it_holds(app, db):
+    add_interview(db, texts=["One.", "Two."])
+    greek = add_interview(db, editor_id="beta-2", display_name="Beta Two", texts=["Three.", "Four."])
+    add_translation(db, "interview", greek, translator="Delta")
+    says_so, credit = TEXTS["text_not_translated"]["el"], translated_by(["Delta"], "el")
+    for question, own, others in (("q01", "Three.", "One."), ("q02", "Four.", "Two.")):
+        text = page(f"/el/questions/{question}")
+        [first, second] = re.findall(r"<article.*?</article>", text, re.DOTALL)
+        assert f"<span>Ελληνικά: {own}</span>" in first and first.count(credit) == 1 and says_so not in first
+        assert '<div class="text" lang="en">' in second and f"<span>{others}</span>" in second
+        assert second.count(says_so) == 1 and credit not in second
+        assert " id=" not in text and " id=" not in page(f"/questions/{question}")
+
+
+def test_a_rewording_in_english_alone_is_not_told_on_a_greek_page(app, db):
+    add_interview(db)
+    add_interview(db, editor_id="beta-2", display_name="Beta Two", published_at=T0 - timedelta(days=1),
+                  questions=(("q01", "Old one?", "Πρώτη ερώτηση;"),))
+    assert page("/questions/q01").count(TEXTS["asked_as"]["en"]) == 1
+    assert TEXTS["asked_as"]["el"] not in page("/el/questions/q01")
+
+
+def test_no_id_stands_twice_on_a_page(app, db):
+    portrait = add_portrait(db, words="I am sixty. I wait.")
+    duels = [add_matchup(db, published_at=T0 - timedelta(days=days), texts=["One. Two.", "b", "c"]) for days in (2, 3)]
+    interview = add_interview(db, texts=["One. Two.", "Three. Four."])
+    for kind, number in (("portrait", portrait), ("duel", duels[0]), ("interview", interview)):
+        add_translation(db, kind, number)
+    model = [f"w-{n}" for n in (0, 1)] + [f"d{duel}-{n}" for duel in duels for n in (0, 1)]
+    for prefix in ("", "/el"):
+        for path, expected in (("/models/alpha-1", model), (f"/interviews/{interview}",
+                                                             ["a1-0", "a1-1", "a2-0", "a2-1"])):
+            assert re.findall(r' id="([^"]*)"', page(prefix + path)) == expected
 
 
 def blocks(text):

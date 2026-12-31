@@ -1,15 +1,23 @@
 {% extends "base.html" %}
-{% block title %}{{ name }} - aiportal{% endblock %}
+{% block title %}{{ shown.name }} - aiportal{% endblock %}
 {% block description %}{{ t("description_model") | short }}{% endblock %}
 {% block content %}
-  <h1>{{ name }}</h1>
-  {% if editor %}<p class="meta">{{ t("made_by_family", maker=editor.maker, family=editor.family) }}</p>{% endif %}
-  {% if portrait %}
+  {% from "_text.html" import dated, link, listed, reading, untranslated with context %}
+  <h1>{{ shown.name }}</h1>
+  {% if shown.maker %}<p class="meta">{{ t("made_by_family", maker=shown.maker, family=shown.family) }}</p>{% endif %}
+  {% if shown.portrait %}
+    {% set portrait, picture = shown.portrait, shown.portrait.picture %}
     <figure class="portrait">
-      <img src="{{ url_for('portrait', portrait_id=portrait.id, small=False) }}" alt="{{ t('portrait_alt', model=name, painter=portrait.painter) }}" width="1024" height="1024">
+      {% if picture.strokes %}
+      {# `sizes`: the column beside the words, or on a narrow screen the page without its margins. #}
+      <div class="{{ picture.kind }}" data-strokes="{{ picture.strokes }}"><img src="{{ picture.source }}" srcset="{{ picture.source }} 640w, {{ picture.large }} 1120w" sizes="(min-width: 45rem) 24rem, calc(100vw - 2rem)" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}"></div>
+      {% else %}
+      <img src="{{ picture.source }}" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}">
+      {% endif %}
       <figcaption>
-        {% for paragraph in portrait.words | paragraphs %}<p{% if language == "el" %} lang="en"{% endif %}>{{ paragraph }}</p>{% endfor %}
-        <p class="meta">{{ t("portrait_credit", name=name, painter=portrait.painter) }}</p>
+        {{ untranslated(portrait.reading.language) }}
+        {{ reading(portrait.reading, "w-") }}
+        <p class="meta">{{ portrait.credit }}{% if portrait.plain %} <a href="{{ portrait.plain }}">{{ t("plain_portrait") }}</a>{% endif %}</p>
       </figcaption>
     </figure>
   {% endif %}
@@ -21,27 +29,17 @@
     <dt>{{ t("reliability") }}</dt>
     <dd>{% if not reliability %}{{ t("no_requests") }}{% elif reliability[1] == 1 %}{{ t("delivered_one", delivered=reliability[0], requested=reliability[1]) }}{% else %}{{ t("delivered_many", delivered=reliability[0], requested=reliability[1]) }}{% endif %}</dd>
   </dl>
-  {% if interviews %}
+  {% if shown.interviews %}
     <h2>{{ t("interviews") }}</h2>
-    <ul class="matchups">
-      {% for line in interviews %}
-        {% set date = line.published_at | day %}
-        <li>
-          <a href="{{ url_for('interview', interview_id=line.id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ line.group_title }}</a>
-          <span class="meta"><time datetime="{{ date }}">{{ date }}</time></span>
-        </li>
-      {% endfor %}
-    </ul>
+    {{ listed(shown.interviews) }}
   {% endif %}
-  {% if not entries and not interviews %}<p class="notice">{{ t("nothing_under_byline") }}</p>{% endif %}
-  {% for matchup_id, prompt, published_at, text in entries %}
-    {% set date = published_at | day %}
+  {% if not shown.answers and not shown.interviews %}<p class="notice">{{ t("nothing_under_byline") }}</p>{% endif %}
+  {% for answer in shown.answers %}
     <article class="piece">
-      <h2><a href="{{ url_for('matchup', matchup_id=matchup_id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ prompt }}</a></h2>
-      <p class="meta">{{ t("published") }} <time datetime="{{ date }}">{{ date }}</time></p>
-      <div class="text"{% if language == "el" %} lang="en"{% endif %}>
-        {% for paragraph in text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
-      </div>
+      <h2>{{ link(answer.line.link, answer.line.title, answer.line.title_language) }}</h2>
+      <p class="meta">{{ t("published") }} {{ dated(answer.line.published_at) }}</p>
+      {{ untranslated(answer.reading.language) }}
+      {{ reading(answer.reading, answer.prefix) }}
     </article>
   {% endfor %}
 {% endblock %}

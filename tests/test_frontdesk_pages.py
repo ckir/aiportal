@@ -418,7 +418,10 @@ def test_the_list_of_models_shows_the_small_painting_else_the_small_portrait(app
     assert "/paintings/alpha-1/en/small.webp" in greek and "/portraits/" in greek
 
 
-@pytest.mark.parametrize("path", ["/", "/arena", "/models"])
+@pytest.mark.parametrize("path", [
+    "/", "/arena", "/models", "/models/alpha-1", "/interviews", "/interviews/1", "/questions/q01",
+    "/el/models/alpha-1", "/el/interviews", "/el/interviews/1", "/el/questions/q01",
+])
 def test_each_page_is_read_in_one_snapshot_and_nothing_is_written(app, db, monkeypatch, path):
     add_matchup(db, published_at=TWO_DAYS_AGO)
     add_matchup(db)

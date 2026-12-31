@@ -7,10 +7,10 @@ from frontdesk_data import (
     add_portrait,
     add_translation,
     entry_ids,
+    paragraphs,
 )
 
 from aiportal.db import open_db
-from aiportal.frontdesk.app import _paragraphs
 from aiportal.frontdesk.reading import (
     Part,
     Reading,
@@ -43,7 +43,7 @@ def test_the_parts_are_the_sentences_and_the_text_is_untouched(text):
     assert [" ".join(part.text.split()) for part in parts] == [one.text for one in split(text)]
     assert [part.place for part in parts] == list(range(len(parts)))
     shown = ["".join(part.text + part.space for part in one).strip() for one in reading.paragraphs]
-    assert shown == [paragraph.strip() for paragraph in _paragraphs(text)]     # of app.py, as pages show it today
+    assert shown == [paragraph.strip() for paragraph in paragraphs(text)]
 
 
 def test_line_breaks_inside_and_between_sentences_are_kept():
@@ -127,6 +127,18 @@ def test_an_interview_is_read_by_position(db):
 
     assert [parts_of(readings[position])[0].text for position in (1, 2)] == ["Ελληνικά: First.", "Ελληνικά: Second."]
     assert [readings[position].original for position in (1, 2)] == [original("First."), original("Second.")]
+
+
+def test_an_answer_that_is_missing_takes_no_other_place(db):
+    interview = add_interview(db, texts=("First.", "Second."))
+    db.execute("UPDATE interview_answer SET text = NULL, routed_via = NULL, accepted_at = NULL"
+               " WHERE interview_id = ? AND position = 1", (interview,))
+    for language in ("en", "el"):
+        assert interview_readings(db, interview, language) == {2: original("Second.")}
+    add_translation(db, "interview", interview)
+    assert interview_readings(db, interview, "en") == {2: original("Second.")}
+    readings = interview_readings(db, interview, "el")
+    assert set(readings) == {2} and [part.text for part in parts_of(readings[2])] == ["Ελληνικά: Second."]
 
 
 def test_one_changed_answer_leaves_the_whole_interview_english(db):

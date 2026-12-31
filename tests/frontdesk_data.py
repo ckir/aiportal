@@ -1,6 +1,7 @@
 """Matchups, votes, interviews, translations and paintings written straight into a database, for the front desk's tests."""
 
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
@@ -14,6 +15,11 @@ T0 = datetime(2026, 12, 25, 6, 0, tzinfo=UTC)
 QUESTIONS = (("q01", "First question?", "Πρώτη ερώτηση;"), ("q02", "Second question?", "Δεύτερη ερώτηση;"))
 # Not real pictures: the front desk only hands the bytes on. Different, so that a swap of the two shows.
 FULL_PICTURE, SMALL_PICTURE = b"the full picture", b"the small picture"
+
+
+def paragraphs(text: str) -> list[str]:
+    """The rule by which a text falls into paragraphs, apart from the code it judges."""
+    return [part for part in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()) if part]
 
 
 def add_matchup(db, *, editors: Sequence[str] = ("alpha-1", "beta-2", "gamma-3"), published_at: datetime = T0,

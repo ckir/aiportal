@@ -1,25 +1,25 @@
 {% extends "base.html" %}
-{% block title %}{{ t("interview_with", name=view.line.display_name) }} - aiportal{% endblock %}
+{% block title %}{{ t("interview_with", name=shown.line.display_name) }} - aiportal{% endblock %}
 {% block description %}{{ t("description_interview") | short }}{% endblock %}
 {% block content %}
-  {% set date = view.line.published_at | day %}
+  {% from "_text.html" import beneath, dated, link, marked, reading, untranslated with context %}
+  {% set picture = shown.picture %}
   <p class="label">{{ t("interview") }}</p>
   <div class="heading">
-    {% if portrait %}<img class="thumb" src="{{ url_for('portrait', portrait_id=portrait.id, small=True) }}" alt="{{ t('portrait_alt', model=view.line.display_name, painter=portrait.painter) }}" width="192" height="192">{% endif %}
-    <h1><a href="{{ url_for('profile', editor_id=view.line.editor_id) }}">{{ view.line.display_name }}</a></h1>
+    {% if picture %}<img class="thumb" src="{{ picture.source }}" alt="{{ picture.alt }}" width="{{ picture.side }}" height="{{ picture.side }}">{% endif %}
+    <h1><a href="{{ url_for('profile', editor_id=shown.line.editor_id) }}">{{ shown.line.display_name }}</a></h1>
   </div>
-  <p class="meta">{{ t("made_by", maker=view.line.maker) }} · {% if language == "el" %}<span lang="en">{{ view.line.group_title }}</span>{% else %}{{ view.line.group_title }}{% endif %} · <time datetime="{{ date }}">{{ date }}</time></p>
-  <p class="greek" lang="el">{{ view.line.group_title_el }}</p>
-  {% for answer in view.answers %}
+  <p class="meta">{{ t("made_by", maker=shown.line.maker) }} · {{ marked(shown.title.text, shown.title.language) }} · {{ dated(shown.line.published_at) }}</p>
+  {{ beneath(shown.title) }}
+  {{ untranslated(shown.answers_language) }}
+  {% for answer in shown.answers %}
     <article class="piece">
-      <h2><a href="{{ url_for('question', question_id=answer.question_id) }}"{% if language == "el" %} lang="en"{% endif %}>{{ answer.position }}. {{ answer.question }}</a></h2>
-      <p class="greek" lang="el">{{ answer.question_el }}</p>
-      <div class="text"{% if language == "el" %} lang="en"{% endif %}>
-        {% for paragraph in answer.text | paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
-      </div>
+      <h2>{{ link(answer.link, "%d. %s" % (answer.position, answer.question.text), answer.question.language) }}</h2>
+      {{ beneath(answer.question) }}
+      {{ reading(answer.reading, "a%d-" % answer.position) }}
     </article>
   {% endfor %}
-  {% if view.others %}
-    <p class="meta">{{ t("others_on_questions") }} {% for other in view.others %}<a href="{{ url_for('interview', interview_id=other.id) }}">{{ other.display_name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% if shown.others %}
+    <p class="meta">{{ t("others_on_questions") }} {% for other in shown.others %}<a href="{{ url_for('interview', interview_id=other.id) }}">{{ other.display_name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
   {% endif %}
 {% endblock %}
