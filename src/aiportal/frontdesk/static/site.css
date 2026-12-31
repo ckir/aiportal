@@ -598,11 +598,26 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
 }
 
 
-/* The vote: seals breaking, pictures arriving, and words in flight */
+/* The vote: seals breaking, pictures arriving, and words in flight.
+   Animation durations below match SEAL_BREAK_MS (950), PICTURE_ARRIVE_MS (550) and FLIGHT_REVEAL_MS (350) in site.js. */
+
+.card button.sending:disabled {
+  opacity: 1;
+  background: var(--wall-deep);
+  box-shadow: inset 0 2px 4px #00000080;
+  transform: translateY(1px);
+}
+button.skip.sending:disabled {
+  opacity: 1;
+  background: var(--wall-deep);
+  box-shadow: inset 0 0 0 2px var(--strong);
+  transform: translateY(1px);
+}
 
 .card > .canvas { position: relative; }
 .card > .canvas.flight-pending { background: var(--wall-deep); }
-.card > .canvas.flight-pending img { position: relative; z-index: 1; opacity: 0; }
+/* Visibility (not opacity) avoids promoting a large composited layer before the final 300 ms fade-in. */
+.card > .canvas.flight-pending img { visibility: hidden; }
 .card > .canvas .flight-paint {
   position: absolute;
   inset: 0;
@@ -611,18 +626,21 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
   pointer-events: none;
 }
 .flight {
-  position: fixed;
+  position: absolute;
   pointer-events: none;
   z-index: 9;
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* 0.45s delay + 0.45s close = 0.90s total; site.js removes .seal at SEAL_BREAK_MS (950 ms). */
   .card.breaking .seal { animation: seal-close 0.45s 0.45s ease-in forwards; }
   .card.breaking .seal .left { animation: seal-left 0.6s cubic-bezier(0.3, 0, 0.8, 0.6) forwards; }
   .card.breaking .seal .right { animation: seal-right 0.6s cubic-bezier(0.3, 0, 0.8, 0.6) forwards; }
   .card.breaking .seal circle,
   .card.breaking .seal .mark { animation: seal-fade 0.15s linear forwards; }
+  /* 0.5s arrival; site.js clears .arriving at PICTURE_ARRIVE_MS (550 ms). */
   .arriving img { animation: picture-arrive 0.5s ease-out both; }
+  /* 0.3s fallback reveal; site.js clears .flight-reveal at FLIGHT_REVEAL_MS (350 ms). */
   .flight-reveal img { animation: picture-arrive 0.3s ease-out both; }
   .card .text { transition: opacity 0.4s; }
   .card.leaving .text { opacity: 0.18; }

@@ -809,8 +809,9 @@ async function glassHandleEdges(browser, { path }) {
 
   const corners = [];
   for (const target of [
-    { x: 12, y: 12 },
-    { x: PAINTING - 12, y: PAINTING - 12 },
+    { x: PAINTING / 2, y: 12 },
+    { x: 12, y: PAINTING / 2 },
+    { x: PAINTING - 12, y: PAINTING / 2 },
     { x: PAINTING / 2, y: PAINTING - 12 },
   ]) {
     corners.push(await measureEdge(target));
@@ -888,6 +889,7 @@ async function glassFocus(browser, { path }) {
         blue += pixel[2];
       }
       return {
+        hasFocus: document.activeElement === canvas,
         focusVisible: canvas.matches(":focus-visible"),
         outlineStyle: style.outlineStyle,
         outlineWidth: parseFloat(style.outlineWidth) || 0,
@@ -898,13 +900,18 @@ async function glassFocus(browser, { path }) {
       };
     });
 
+  const glassBox = await page.box(".glass");
+  await page.move({ x: glassBox.x, y: glassBox.y });
+  await page.evaluate(() => eyes.frames(3));
   const unfocused = await inspect();
-  const point = await pointOn(page, samePage);
-  await page.click(point);
+  // Stop the synthetic click from opening a sentence so the glass keeps mouse focus while inspected.
+  await page.evaluate(() => {
+    window.addEventListener("click", (event) => event.stopPropagation(), { capture: true, once: true });
+  });
+  await page.click({ x: glassBox.x, y: glassBox.y });
   await page.evaluate(() => eyes.frames(3));
   const afterMouse = await inspect();
 
-  await page.evaluate(() => document.querySelector("h1")?.focus?.());
   await page.click("h1");
   for (let step = 0; !(await page.evaluate(() => document.activeElement.matches(".glass"))); step++) {
     if (step === 60) throw new Missing("Tab never comes to the glass");
@@ -913,6 +920,69 @@ async function glassFocus(browser, { path }) {
   await page.evaluate(() => eyes.frames(3));
   const focused = await inspect();
   return { unfocused, afterMouse, focused };
+}
+
+/** Verifies `.flight` scrolls with the picture, never extends page size, and both flight canvases are aria-hidden. */
+async function flightScrollAndAria(browser, { path }) {
+  const page = await open(browser, path, PHONE);
+  await needScript(page);
+  const chosen = await page.evaluate(() => document.querySelectorAll("main article").length);
+  await page.box(button(chosen), true);
+  await page.click(button(chosen));
+  await page.until(() => Boolean(document.querySelector(".flight")), "flying words", 5000);
+  const during = await page.evaluate((number) => {
+    const flight = document.querySelector(".flight");
+    const paint = document.querySelector(".flight-paint");
+    const picture = document.querySelector(`#card-${number} .canvas`);
+    const fRect = flight.getBoundingClientRect();
+    const pRect = picture.getBoundingClientRect();
+    const scrollBefore = window.scrollY;
+    const targetScroll = scrollBefore > 120 ? scrollBefore - 120 : scrollBefore + 120;
+    window.scrollTo({ top: targetScroll, behavior: "instant" });
+    const fAfter = flight.getBoundingClientRect();
+    const pAfter = picture.getBoundingClientRect();
+    return {
+      position: getComputedStyle(flight).position,
+      flightAriaHidden: flight.getAttribute("aria-hidden"),
+      paintAriaHidden: paint?.getAttribute("aria-hidden") ?? null,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+      docHeightDuring: document.documentElement.scrollHeight,
+      scrolled: Math.abs(window.scrollY - scrollBefore),
+      gapBefore: fRect.top - pRect.top,
+      gapAfter: fAfter.top - pAfter.top,
+    };
+  }, chosen);
+  const done = await outcome(page);
+  const docHeightAfter = await page.evaluate(() => document.documentElement.scrollHeight);
+  return { ...done, ...during, docHeightAfter };
+}
+
+/** Delays the vote POST beyond 10 s: checks aria-busy and pressed button look, then fallback to browser POST. */
+async function voteTimeout(browser, { path }) {
+  const page = await open(browser, path, DESK);
+  await page.delay("*/react", 11_000);
+  await press(page, 2);
+  await page.until(() => Boolean(document.querySelector("#card-2 button")?.disabled), "disabled buttons", 2000);
+  const pending = await page.evaluate(() => {
+    const form = document.querySelector("form[data-vote]");
+    const pressed = document.querySelector("#card-2 button");
+    const other = document.querySelector("#card-1 button");
+    const pStyle = getComputedStyle(pressed);
+    const oStyle = getComputedStyle(other);
+    return {
+      ariaBusy: form?.getAttribute("aria-busy") ?? null,
+      pressedDisabled: pressed.disabled,
+      otherDisabled: other.disabled,
+      pressedOpacity: Number(pStyle.opacity),
+      otherOpacity: Number(oStyle.opacity),
+      pressedBg: pStyle.backgroundColor,
+      otherBg: oStyle.backgroundColor,
+    };
+  });
+  await page.until(() => document.querySelector(".reaction"), "the page after the vote", 25_000);
+  const seen = await outcome(page, 10_000);
+  return { ...seen, pending };
 }
 
 const SCENARIOS = {
@@ -940,6 +1010,8 @@ const SCENARIOS = {
   "glass-handle-edges": glassHandleEdges,
   "glass-keys-burst": glassKeysBurst,
   "glass-focus": glassFocus,
+  "flight-scroll-and-aria": flightScrollAndAria,
+  "vote-timeout": voteTimeout,
 };
 
 async function play(browser, command) {

@@ -204,3 +204,47 @@ test("Pace does not look at the time in its first two calls", () => {
   assert.deepEqual(paced([5000]), go(2));
   assert.deepEqual(paced([5000, 16]), [...go(2), "stop"]);
 });
+
+// packWordSheet
+
+test("packWordSheet keeps long phrases uncut and never overlaps neighbours", () => {
+  const items = [
+    { text: "short", width: 42 },
+    { text: "a very long English phrase well over 340 pixels", width: 581 },
+    { text: "μια πολύ μακριά ελληνική φράση που ξεπερνά κατά πολύ τα 340 εικονοστοιχεία", width: 679 },
+    { text: "another phrase", width: 120 },
+    { text: "an extraordinary phrase wider than the default sheet row width of 1024 pixels", width: 1280 },
+  ];
+  const packed = site.packWordSheet(items, 18);
+  assert.ok(packed.width >= 1280);
+  const placed = items.map((item) => {
+    const slot = packed.slots.get(item.text);
+    assert.ok(slot, `missing slot for ${item.text}`);
+    assert.ok(slot.width >= item.width, `phrase cut: ${slot.width} < ${item.width}`);
+    assert.ok(slot.x >= 0 && slot.x + slot.width <= packed.width);
+    assert.ok(slot.y >= 0 && slot.y + 18 <= packed.height);
+    return slot;
+  });
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = i + 1; j < placed.length; j++) {
+      const a = placed[i];
+      const b = placed[j];
+      const overlapX = a.x < b.x + b.width && b.x < a.x + a.width;
+      const overlapY = a.y < b.y + 18 && b.y < a.y + 18;
+      assert.equal(overlapX && overlapY, false, `slots ${i} and ${j} overlap`);
+    }
+  }
+});
+
+test("packWordSheet handles empty input and repeated phrases cleanly", () => {
+  const packed = site.packWordSheet(
+    [
+      { text: "one", width: 30 },
+      { text: "one", width: 30 },
+      { text: "two", width: 40 },
+    ],
+    18,
+  );
+  assert.equal(packed.slots.size, 2);
+  assert.equal(site.packWordSheet([], 18).slots.size, 0);
+});

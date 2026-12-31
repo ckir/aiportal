@@ -29,7 +29,7 @@ const DEFAULT_HANDLE_SIDE = 44;
 const BAND_EXPANSION = 1.14;
 // Extend each butt-capped segment 15% into the next so curved strokes leave no hairline cracks at vertices.
 const SEGMENT_OVERLAP = 0.15;
-// Shift the band's ground slightly lighter under dark ink and darker under light ink, matching brushwork.py.
+// Shift the zoomed band's ground lighter under dark ink and darker under light ink so letters read sharply in the lens.
 const BAND_LIGHTEN = 1.06;
 const BAND_DARKEN = 0.74;
 // Darken sampled colours for dark ink, and brighten plus lift toward white for light ink so glyphs read on all tones.
@@ -41,8 +41,8 @@ const BASELINE_OFFSET = 0.31;
 
 const ACTIVE_BAND = "#ffffff";
 const ACTIVE_INK = "#470f08";
-const FOCUS_RING_DARK = "#470f08";
 const FOCUS_RING_LIGHT = "#ffffff";
+// Matches CSS `.glass:focus-visible` outline width (4 px); canvas adds a 3 px inner light ring meeting it.
 const FOCUS_OUTER_PX = 4;
 const FOCUS_INNER_PX = 3;
 
@@ -50,6 +50,7 @@ const STARTS_WITH_WORD = /^[\p{L}\p{N}\p{M}]/u;
 const ENDS_WITH_WORD = /[\p{L}\p{N}\p{M}]$/u;
 
 // Vote and flight timing and geometry constants.
+const VOTE_TIMEOUT_MS = 10_000;
 const FLIGHT_WAIT_MS = 3000;
 const FLIGHT_DURATION_MS = 2400;
 const FLIGHT_WORD_MS = 600;
@@ -62,14 +63,40 @@ const PACE_LATE_STOP = 4;
 // Match brushwork's uncovered area (~79%) without per-pixel readback, capped at 560 px wide.
 const UNCOVER_MAX_SIDE = 560;
 const UNCOVER_BAND_SCALE = 1.32;
+// Durations below include a 50 ms margin over their matching CSS animations in site.css:
+// `.seal` (0.45s + 0.45s), `.arriving img` (0.5s), and `.flight-reveal img` (0.3s).
 const SEAL_BREAK_MS = 950;
 const PICTURE_ARRIVE_MS = 550;
 const FLIGHT_REVEAL_MS = 350;
-const FLIGHT_MAX_AIR_WORDS = 200;
+// Keep the air lively without overloading software-rendered viewports.
+const FLIGHT_MAX_AIR_WORDS_WIDE = 150;
+const FLIGHT_MAX_AIR_WORDS_NARROW = 85;
 const FLIGHT_MIN_RUN_LENGTH = 6;
 const FLIGHT_FONT_PX = 13;
 const FLIGHT_LINE_HEIGHT_PX = 18;
 const FLIGHT_ARC_PX = 44;
+// Default sprite-sheet row width (grows if any single phrase is wider); gutter keeps rotated blits from bleeding.
+const WORD_SHEET_MIN_WIDTH = 1024;
+const WORD_SLOT_PAD = 4;
+const WORD_SLOT_GUTTER = 2;
+// Small page-space margins around the card/picture so rotated flying phrases are not clipped at the edges.
+const OVERLAY_PAD_X = 24;
+const OVERLAY_PAD_TOP = 16;
+const OVERLAY_PAD_BOTTOM = 24;
+// Breathing room above the chosen picture when jumping it into view.
+const VIEWPORT_TOP_PADDING = 16;
+// Start off-screen paragraphs slightly below the overlay's lower edge so words enter smoothly from below.
+const OFFSCREEN_LAUNCH_OFFSET = 20;
+// Keep each phrase's horizontal launch inside its line box so words stay over the text column.
+const FALLBACK_ALONG = 0.25;
+const UNMATCHED_ALONG = 0.2;
+const ALONG_MIN = 0.05;
+const ALONG_MAX = 0.75;
+// Bound landing word scale so tiny or oversized strokes stay legible as they arrive.
+const MIN_LAND_SCALE = 0.55;
+const MAX_LAND_SCALE = 1.8;
+// Front-load launches slightly so broad background strokes fill briskly before fine facial strokes taper in.
+const LAUNCH_CURVE_EXPONENT = 0.85;
 // Warm terracotta ink that reads cleanly over both white paper and dark canvas ground.
 const FLIGHT_WORD_INK = "#c0563e";
 const BODY_FONT_FAMILY = '"Portal Text", Georgia, serif';
@@ -221,6 +248,10 @@ export class Pace {
     this.#stopped = setupMs > PACE_SETUP_LIMIT_MS;
   }
 
+  get stopped() {
+    return this.#stopped;
+  }
+
   frame(now, hidden) {
     if (this.#stopped) return "stop";
     if (hidden) {
@@ -253,6 +284,41 @@ export class Pace {
     }
     return "go";
   }
+}
+
+/**
+ * Packs measured phrases into rows on a sprite sheet without ever truncating a phrase or overlapping neighbours.
+ * Grows the sheet width whenever any phrase exceeds `minWidth`.
+ */
+export function packWordSheet(items, lineHeight, minWidth = WORD_SHEET_MIN_WIDTH) {
+  const unique = [];
+  const seen = new Set();
+  let maxSlotWidth = 0;
+  for (const item of items) {
+    if (!item?.text || seen.has(item.text)) continue;
+    seen.add(item.text);
+    const width = Math.max(1, Math.ceil(item.width));
+    if (width > maxSlotWidth) maxSlotWidth = width;
+    unique.push({ text: item.text, width });
+  }
+  if (unique.length === 0) {
+    return { width: 0, height: 0, slots: new Map() };
+  }
+
+  const sheetWidth = Math.max(minWidth, maxSlotWidth);
+  const rowStride = lineHeight + WORD_SLOT_GUTTER;
+  const slots = new Map();
+  let sx = 0;
+  let sy = 0;
+  for (const { text, width } of unique) {
+    if (sx > 0 && sx + width > sheetWidth) {
+      sx = 0;
+      sy += rowStride;
+    }
+    slots.set(text, { x: sx, y: sy, width });
+    sx += width + WORD_SLOT_GUTTER;
+  }
+  return { width: sheetWidth, height: sy + lineHeight, slots };
 }
 
 /** Middle vertex of a stroke, matching the centerline point used to place the glass on it. */
@@ -485,21 +551,16 @@ function drawLetters(context, layout, scale, originX, originY, solidInk) {
   }
 }
 
-/** Draws a two-tone inner focus ring inside the circle so keyboard focus reads on light and dark paint. */
+/** Draws an inner light ring meeting CSS `.glass:focus-visible`'s dark outer outline so focus reads on dark paint. */
 function drawFocusRing(context, canvasSide, dpr) {
   const center = canvasSide / 2;
-  const outerWidth = FOCUS_OUTER_PX * dpr;
-  const innerWidth = FOCUS_INNER_PX * dpr;
+  // Overlap 0.5 px beneath the dark CSS outline's inner edge so the two rings meet without a subpixel seam.
+  const innerWidth = (FOCUS_INNER_PX + 0.5) * dpr;
+  const radius = center - FOCUS_OUTER_PX * dpr - (FOCUS_INNER_PX - 0.5) * 0.5 * dpr;
 
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.beginPath();
-  context.arc(center, center, center - outerWidth / 2, 0, Math.PI * 2);
-  context.lineWidth = outerWidth;
-  context.strokeStyle = FOCUS_RING_DARK;
-  context.stroke();
-
-  context.beginPath();
-  context.arc(center, center, center - outerWidth - innerWidth / 2, 0, Math.PI * 2);
+  context.arc(center, center, radius, 0, Math.PI * 2);
   context.lineWidth = innerWidth;
   context.strokeStyle = FOCUS_RING_LIGHT;
   context.stroke();
@@ -656,6 +717,7 @@ function renderGlass(context, canvas, image, prepared, state, sampleColor, advan
   if (active) layoutOf(active);
 
   context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, canvasSide, canvasSide);
   context.save();
   context.beginPath();
   context.arc(canvasSide / 2, canvasSide / 2, canvasSide / 2, 0, Math.PI * 2);
@@ -913,9 +975,8 @@ async function mountGlass(box) {
     handle.style.transform = `translate(${handleX}px, ${handleY}px)`;
   }
 
-  function syncCurrent() {
-    const hit = strokeAt(prepared, state.cx, state.cy);
-    if (hit) state.current = hit;
+  function commitStroke(stroke) {
+    if (stroke) state.current = stroke;
     if (state.current && state.current !== state.described) {
       if (describeStroke(elements, data, state.current, languages)) {
         state.described = state.current;
@@ -923,17 +984,15 @@ async function mountGlass(box) {
     }
   }
 
+  function syncCurrent() {
+    commitStroke(strokeAt(prepared, state.cx, state.cy));
+  }
+
   function draw() {
     frameId = null;
     if (state.width <= 0 || state.height <= 0) return;
     positionGlass();
-    const active = renderGlass(context, canvas, image, prepared, state, sampleColor, advanceCache, layoutCache);
-    if (active) state.current = active;
-    if (state.current && state.current !== state.described) {
-      if (describeStroke(elements, data, state.current, languages)) {
-        state.described = state.current;
-      }
-    }
+    commitStroke(renderGlass(context, canvas, image, prepared, state, sampleColor, advanceCache, layoutCache));
   }
 
   function scheduleDraw() {
@@ -1017,13 +1076,31 @@ function readCards(root, pageLanguage) {
   });
 }
 
-/** Jumps the viewport so the chosen card's picture stands cleanly on screen. */
+/** Runs `cleanup` once after `ms` or immediately if `signal` aborts, removing the abort listener either way. */
+function afterOrAbort(ms, signal, cleanup) {
+  if (signal.aborted) {
+    cleanup();
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      cleanup();
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
+/** Jumps the viewport so the chosen card's picture stands on screen, doing nothing if it already fits wholly. */
 function scrollPictureIntoView(card) {
   if (!card) return;
   const pictureBox = card.querySelector(".canvas, .face, .portrait") || card;
   const rect = pictureBox.getBoundingClientRect();
-  if (rect.top < 0 || rect.bottom > window.innerHeight || rect.top > window.innerHeight * 0.35) {
-    window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - 16), behavior: "instant" });
+  if (rect.top < 0 || rect.bottom > window.innerHeight) {
+    window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - VIEWPORT_TOP_PADDING), behavior: "instant" });
   }
 }
 
@@ -1038,23 +1115,14 @@ function breakSeals(cards, oldSeals, signal) {
     cards[index].classList.add("breaking");
     inserted.push([cards[index], seal]);
   }
-  if (inserted.length === 0) return;
+  if (inserted.length === 0) return Promise.resolve();
 
-  const clear = () => {
+  return afterOrAbort(SEAL_BREAK_MS, signal, () => {
     for (const [card, seal] of inserted) {
       card.classList.remove("breaking");
       seal.remove();
     }
-  };
-  const timer = setTimeout(clear, SEAL_BREAK_MS);
-  signal.addEventListener(
-    "abort",
-    () => {
-      clearTimeout(timer);
-      clear();
-    },
-    { once: true },
-  );
+  });
 }
 
 /** Fades in the pictures of revealed cards (except `skipCard`, which has its own arrival or flight). */
@@ -1067,39 +1135,30 @@ function fadeInPictures(cards, skipCard, signal) {
     box.classList.add("arriving");
     targets.push(box);
   }
-  if (targets.length === 0) return;
+  if (targets.length === 0) return Promise.resolve();
 
-  const clear = () => {
+  return afterOrAbort(PICTURE_ARRIVE_MS, signal, () => {
     for (const box of targets) box.classList.remove("arriving");
-  };
-  const timer = setTimeout(clear, PICTURE_ARRIVE_MS);
-  signal.addEventListener(
-    "abort",
-    () => {
-      clearTimeout(timer);
-      clear();
-    },
-    { once: true },
-  );
+  });
+}
+
+/** Clears inline styles applied during the final 300 ms picture fade-in. */
+function resetChosenImage(img) {
+  if (!img) return;
+  img.style.visibility = "";
+  img.style.position = "";
+  img.style.zIndex = "";
+  img.style.opacity = "";
 }
 
 /** Reveals the chosen picture smoothly without a flight when strokes are late or unavailable. */
 function revealPictureFallback(box, img, fade, signal) {
-  if (img) img.style.opacity = "";
-  if (!box) return;
+  resetChosenImage(img);
+  if (!box) return Promise.resolve();
   box.classList.remove("flight-pending");
-  if (!fade || signal.aborted) return;
+  if (!fade || signal.aborted) return Promise.resolve();
   box.classList.add("flight-reveal");
-  const clear = () => box.classList.remove("flight-reveal");
-  const timer = setTimeout(clear, FLIGHT_REVEAL_MS);
-  signal.addEventListener(
-    "abort",
-    () => {
-      clearTimeout(timer);
-      clear();
-    },
-    { once: true },
-  );
+  return afterOrAbort(FLIGHT_REVEAL_MS, signal, () => box.classList.remove("flight-reveal"));
 }
 
 /** Waits for an already-mounted `<img>` to finish loading and decoding, respecting `signal`. */
@@ -1137,7 +1196,7 @@ function waitForImage(image, signal) {
   });
 }
 
-/** Waits at most `FLIGHT_WAIT_MS` for strokes and picture, aborting immediately on `signal`. */
+/** Waits at most `FLIGHT_WAIT_MS` for strokes and picture, aborting whichever is still pending on error or abort. */
 async function waitForFlightAssets(strokesUrl, image, signal) {
   const waitController = new AbortController();
   const onOuterAbort = () => waitController.abort();
@@ -1153,18 +1212,27 @@ async function waitForFlightAssets(strokesUrl, image, signal) {
     return data;
   } finally {
     clearTimeout(timer);
+    // Always abort the child controller so an early stroke failure detaches the image's listeners immediately.
+    waitController.abort();
     signal.removeEventListener("abort", onOuterAbort);
   }
 }
 
-/** Finds where each sentence's span sits on screen by its id so words rise from their real lines. */
-function measureSentenceOrigins(card, sentences) {
+/** Finds where each sentence's span sits in document coordinates by its id so words rise from their real lines. */
+function measureSentenceOrigins(card, sentences, scrollX, scrollY) {
   const bySentence = new Map();
   for (let index = 0; index < sentences.length; index++) {
     const [sentenceText, , , sentenceId] = sentences[index];
     const span = sentenceId ? document.getElementById(sentenceId) : null;
     if (!span || !card.contains(span)) continue;
-    const rects = [...span.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    const rects = [...span.getClientRects()]
+      .filter((rect) => rect.width > 0 && rect.height > 0)
+      .map((rect) => ({
+        left: rect.left + scrollX,
+        top: rect.top + scrollY,
+        width: rect.width,
+        height: rect.height,
+      }));
     if (rects.length > 0) {
       bySentence.set(index, { sentenceText, rects });
     }
@@ -1172,59 +1240,51 @@ function measureSentenceOrigins(card, sentences) {
   return bySentence;
 }
 
-/** Computes a stroke's starting point in overlay coordinates from its sentence span's line boxes. */
+/** Computes a stroke's starting point in overlay coordinates from its sentence span's document-space line boxes. */
 function strokeOrigin(stroke, origins, fallbackRect, overlayLeft, overlayTop, overlayHeight) {
   const info = origins.get(stroke.sentence);
   let rect = fallbackRect;
-  let along = 0.25;
+  let along = FALLBACK_ALONG;
   if (info) {
     const matchIndex = findRun(info.sentenceText, stroke.text);
-    const ratio = matchIndex >= 0 ? matchIndex / Math.max(1, info.sentenceText.length) : 0.2;
+    const ratio = matchIndex >= 0 ? matchIndex / Math.max(1, info.sentenceText.length) : UNMATCHED_ALONG;
     const lineIndex = Math.min(info.rects.length - 1, Math.floor(ratio * info.rects.length));
     rect = info.rects[lineIndex];
     along = (ratio * info.rects.length) % 1;
   }
-  const startX = rect.left + rect.width * clamp(along, 0.05, 0.75) - overlayLeft;
-  const startY = Math.min(rect.top + rect.height / 2 - overlayTop, overlayHeight + 20);
+  const startX = rect.left + rect.width * clamp(along, ALONG_MIN, ALONG_MAX) - overlayLeft;
+  const startY = Math.min(rect.top + rect.height / 2 - overlayTop, overlayHeight + OFFSCREEN_LAUNCH_OFFSET);
   return [startX, startY];
 }
 
-/** Packs unique flying phrases into one offscreen sprite sheet at `dpr` scale for fast blitting. */
+/** Packs unique flying phrases into one offscreen sprite sheet at `dpr` scale without cutting or overlapping any phrase. */
 function buildWordSheet(jobs, dpr) {
   const unique = [...new Set(jobs.filter((job) => job.flies).map((job) => job.stroke.text))];
   const sheet = document.createElement("canvas");
   const ctx = sheet.getContext("2d");
   if (!ctx || unique.length === 0) return null;
 
-  const sheetWidth = 1024;
   const lineHeight = FLIGHT_LINE_HEIGHT_PX;
   const font = `600 ${FLIGHT_FONT_PX}px ${BODY_FONT_FAMILY}`;
   ctx.font = font;
 
-  const slots = new Map();
-  let sx = 0;
-  let sy = 0;
-  for (const phrase of unique) {
-    const width = Math.min(340, Math.ceil(ctx.measureText(phrase).width) + 4);
-    if (sx + width > sheetWidth) {
-      sx = 0;
-      sy += lineHeight;
-    }
-    slots.set(phrase, { sx, sy, width });
-    sx += width;
-  }
+  const measured = unique.map((text) => ({
+    text,
+    width: Math.ceil(ctx.measureText(text).width) + WORD_SLOT_PAD,
+  }));
+  const packed = packWordSheet(measured, lineHeight);
+  if (packed.width <= 0 || packed.height <= 0) return null;
 
-  const sheetHeight = sy + lineHeight;
-  sheet.width = Math.round(sheetWidth * dpr);
-  sheet.height = Math.round(sheetHeight * dpr);
+  sheet.width = Math.round(packed.width * dpr);
+  sheet.height = Math.round(packed.height * dpr);
   ctx.scale(dpr, dpr);
   ctx.font = font;
   ctx.fillStyle = FLIGHT_WORD_INK;
   ctx.textBaseline = "alphabetic";
-  for (const [phrase, slot] of slots) {
-    ctx.fillText(phrase, slot.sx + 2, slot.sy + FLIGHT_FONT_PX);
+  for (const [phrase, slot] of packed.slots) {
+    ctx.fillText(phrase, slot.x + WORD_SLOT_PAD / 2, slot.y + FLIGHT_FONT_PX);
   }
-  return { sheet, slots, lineHeight, dpr };
+  return { sheet, slots: packed.slots, lineHeight, dpr };
 }
 
 /** Builds a 1:1 pattern of the finished painting scaled to `paintSide` so landing strokes uncover it directly. */
@@ -1250,32 +1310,57 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
   const textRect = textEl.getBoundingClientRect();
   if (pictureRect.width <= 0 || pictureRect.height <= 0) return Promise.resolve(false);
 
+  const scrollX = window.scrollX;
+  const scrollY = window.scrollY;
+  const docWidth = document.documentElement.clientWidth;
+  const docHeight = document.documentElement.scrollHeight;
+  const picLeft = pictureRect.left + scrollX;
+  const picRight = pictureRect.right + scrollX;
+  const picTop = pictureRect.top + scrollY;
+  const picBottom = pictureRect.bottom + scrollY;
+  const docTextRect = {
+    left: textRect.left + scrollX,
+    top: textRect.top + scrollY,
+    width: textRect.width,
+    height: textRect.height,
+  };
+
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const paintSide = Math.min(UNCOVER_MAX_SIDE, Math.max(1, Math.round(pictureRect.width * dpr)));
+  // 1 CSS pixel per backing pixel (capped at 560 px) stays crisp while in motion and cuts software raster cost ~3x on high-DPI phones.
+  const paintSide = Math.min(UNCOVER_MAX_SIDE, Math.max(1, Math.round(pictureRect.width)));
   const paintScale = paintSide / PAINTING_SIDE;
   const screenScale = pictureRect.width / PAINTING_SIDE;
 
   const paintCanvas = document.createElement("canvas");
   paintCanvas.className = "flight-paint";
+  paintCanvas.setAttribute("aria-hidden", "true");
   paintCanvas.width = paintSide;
   paintCanvas.height = paintSide;
-  const paintCtx = paintCanvas.getContext("2d");
+  const paintCtx = paintCanvas.getContext("2d", { alpha: false });
   if (!paintCtx) return Promise.resolve(false);
   const pattern = buildUncoverPattern(paintCtx, chosenImg, paintSide);
   if (!pattern) return Promise.resolve(false);
+  paintCtx.fillStyle = ACTIVE_INK;
+  paintCtx.fillRect(0, 0, paintSide, paintSide);
   paintCtx.strokeStyle = pattern;
   paintCtx.lineCap = "round";
   paintCtx.lineJoin = "round";
 
-  const overlayLeft = Math.max(0, Math.floor(Math.min(pictureRect.left, cardRect.left) - 24));
-  const overlayRight = Math.min(window.innerWidth, Math.ceil(Math.max(pictureRect.right, cardRect.right) + 24));
-  const overlayTop = Math.max(0, Math.floor(Math.min(pictureRect.top, textRect.top) - 16));
-  const overlayBottom = Math.min(window.innerHeight, Math.ceil(Math.max(pictureRect.bottom, textRect.bottom) + 24));
+  // Position `.flight` in document coordinates so scrolling moves words and picture together,
+  // clamped inside the existing page bounds so it never causes sideways scroll or lengthens the page.
+  const overlayLeft = Math.max(0, Math.floor(Math.min(picLeft, cardRect.left + scrollX) - OVERLAY_PAD_X));
+  const overlayRight = Math.min(docWidth, Math.ceil(Math.max(picRight, cardRect.right + scrollX) + OVERLAY_PAD_X));
+  const overlayTop = Math.max(0, Math.floor(Math.min(picTop, docTextRect.top) - OVERLAY_PAD_TOP));
+  const overlayBottom = Math.min(
+    docHeight,
+    Math.ceil(Math.min(Math.max(picBottom, docTextRect.top + docTextRect.height) + OVERLAY_PAD_BOTTOM, picTop + window.innerHeight)),
+  );
   const airWidth = Math.max(1, overlayRight - overlayLeft);
   const airHeight = Math.max(1, overlayBottom - overlayTop);
 
   const airCanvas = document.createElement("canvas");
   airCanvas.className = "flight";
+  airCanvas.setAttribute("aria-hidden", "true");
   airCanvas.width = Math.round(airWidth * dpr);
   airCanvas.height = Math.round(airHeight * dpr);
   airCanvas.style.left = `${overlayLeft}px`;
@@ -1285,34 +1370,41 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
   const airCtx = airCanvas.getContext("2d");
   if (!airCtx) return Promise.resolve(false);
 
-  const origins = measureSentenceOrigins(chosenCard, data.sentences || []);
+  const origins = measureSentenceOrigins(chosenCard, data.sentences || [], scrollX, scrollY);
+  const hasLongRuns = prepared.some((stroke) => stroke.text.length >= FLIGHT_MIN_RUN_LENGTH);
   const jobs = prepared
     .map((stroke) => {
-      const [startX, startY] = strokeOrigin(stroke, origins, textRect, overlayLeft, overlayTop, airHeight);
+      const [startX, startY] = strokeOrigin(stroke, origins, docTextRect, overlayLeft, overlayTop, airHeight);
       const pts = stroke.points;
-      const endX = pictureRect.left + pts[0] * screenScale - overlayLeft;
-      const endY = pictureRect.top + pts[1] * screenScale - overlayTop;
+      // Pre-scale stroke points once for fast batched landing into `paintCanvas`.
+      const scaled = new Float32Array(pts.length);
+      for (let index = 0; index < pts.length; index++) scaled[index] = pts[index] * paintScale;
+      const endX = picLeft + pts[0] * screenScale - overlayLeft;
+      const endY = picTop + pts[1] * screenScale - overlayTop;
       const endAngle = Math.atan2(pts[pts.length - 1] - pts[1], pts[pts.length - 2] - pts[0]);
       return {
         stroke,
-        bandWidth: stroke.band * UNCOVER_BAND_SCALE * paintScale,
+        scaled,
+        bandKey: Math.max(1, Math.round(stroke.band * UNCOVER_BAND_SCALE * paintScale)),
         startX,
         startY,
         endX,
         endY,
         endAngle,
-        endScale: clamp((stroke.size * screenScale) / FLIGHT_FONT_PX, 0.55, 1.8),
-        flies: stroke.text.length >= FLIGHT_MIN_RUN_LENGTH,
+        endScale: clamp((stroke.size * screenScale) / FLIGHT_FONT_PX, MIN_LAND_SCALE, MAX_LAND_SCALE),
+        flies: hasLongRuns ? stroke.text.length >= FLIGHT_MIN_RUN_LENGTH : stroke.text.trim().length > 0,
         launch: 0,
         landed: false,
+        slot: null,
       };
     })
     .sort((first, second) => second.stroke.band - first.stroke.band);
 
   // Thin flying phrases evenly when a painting has many strokes so the air stays readable and fast.
+  const maxAirWords = window.innerWidth < NARROW_PAINTING ? FLIGHT_MAX_AIR_WORDS_NARROW : FLIGHT_MAX_AIR_WORDS_WIDE;
   const flyers = jobs.filter((job) => job.flies);
-  if (flyers.length > FLIGHT_MAX_AIR_WORDS) {
-    const keepRatio = FLIGHT_MAX_AIR_WORDS / flyers.length;
+  if (flyers.length > maxAirWords) {
+    const keepRatio = maxAirWords / flyers.length;
     let kept = 0;
     for (let index = 0; index < flyers.length; index++) {
       if ((index + 1) * keepRatio >= kept + 1) {
@@ -1325,34 +1417,42 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
 
   const span = FLIGHT_DURATION_MS - FLIGHT_WORD_MS;
   for (let index = 0; index < jobs.length; index++) {
-    jobs[index].launch = span * (index / jobs.length) ** 0.85;
+    jobs[index].launch = span * (index / jobs.length) ** LAUNCH_CURVE_EXPONENT;
   }
 
   const sprite = buildWordSheet(jobs, dpr);
-  if (!sprite) return Promise.resolve(false);
+  if (sprite) {
+    for (const job of jobs) {
+      if (!job.flies) continue;
+      const slot = sprite.slots.get(job.stroke.text);
+      if (slot) {
+        job.slot = {
+          sx: slot.x * sprite.dpr,
+          sy: slot.y * sprite.dpr,
+          sw: slot.width * sprite.dpr,
+          sh: sprite.lineHeight * sprite.dpr,
+          dw: slot.width,
+          dh: sprite.lineHeight,
+          radius: Math.hypot(slot.width, sprite.lineHeight / 2),
+        };
+      }
+    }
+  }
 
   const setupMs = performance.now() - setupStart;
   const pace = new Pace(setupMs);
-  if (setupMs > PACE_SETUP_LIMIT_MS || document.hidden || signal.aborted) {
+  if (pace.stopped || document.hidden || signal.aborted) {
     return Promise.resolve(false);
   }
-
-  const landStroke = (job) => {
-    const pts = job.stroke.points;
-    paintCtx.lineWidth = job.bandWidth;
-    paintCtx.beginPath();
-    paintCtx.moveTo(pts[0] * paintScale, pts[1] * paintScale);
-    for (let index = 2; index < pts.length; index += 2) {
-      paintCtx.lineTo(pts[index] * paintScale, pts[index + 1] * paintScale);
-    }
-    paintCtx.stroke();
-  };
 
   return new Promise((resolve) => {
     let rafId = null;
     let settled = false;
     let firstPending = 0;
     let startTime = null;
+    let fadeShown = false;
+    // Dirty rectangle in physical `airCanvas` pixels from the previous frame so clearRect avoids untouched areas.
+    let dirty = null;
 
     const finish = (completed) => {
       if (settled) return;
@@ -1361,7 +1461,7 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
       signal.removeEventListener("abort", onAbort);
       airCanvas.remove();
       paintCanvas.remove();
-      chosenImg.style.opacity = "";
+      resetChosenImage(chosenImg);
       chosenCanvasBox.classList.remove("flight-pending");
       chosenCard.classList.remove("leaving");
       resolve(completed);
@@ -1386,7 +1486,25 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
         const elapsed = now - startTime;
 
         airCtx.setTransform(1, 0, 0, 1, 0, 0);
-        airCtx.clearRect(0, 0, airCanvas.width, airCanvas.height);
+        if (dirty) {
+          airCtx.clearRect(dirty.x, dirty.y, dirty.w, dirty.h);
+          dirty = null;
+        } else {
+          airCtx.clearRect(0, 0, airCanvas.width, airCanvas.height);
+        }
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        let batchWidth = -1;
+        let batchOpen = false;
+        const flushLanding = () => {
+          if (!batchOpen) return;
+          paintCtx.lineWidth = batchWidth;
+          paintCtx.stroke();
+          batchOpen = false;
+        };
 
         for (let index = firstPending; index < jobs.length; index++) {
           const job = jobs[index];
@@ -1395,11 +1513,22 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
           if (progress >= 1) {
             if (!job.landed) {
               job.landed = true;
-              landStroke(job);
+              // Group consecutive same-width landings into one canvas path to cut software pattern strokes.
+              if (job.bandKey !== batchWidth) {
+                flushLanding();
+                batchWidth = job.bandKey;
+                paintCtx.beginPath();
+                batchOpen = true;
+              }
+              const pts = job.scaled;
+              paintCtx.moveTo(pts[0], pts[1]);
+              for (let p = 2; p < pts.length; p += 2) {
+                paintCtx.lineTo(pts[p], pts[p + 1]);
+              }
             }
             continue;
           }
-          if (!job.flies) continue;
+          if (!job.flies || !job.slot) continue;
 
           const eased = progress * progress * (3 - 2 * progress);
           const x = job.startX + (job.endX - job.startX) * eased;
@@ -1408,27 +1537,39 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
           const angle = job.endAngle * eased;
           const cos = Math.cos(angle) * zoom * dpr;
           const sin = Math.sin(angle) * zoom * dpr;
-          const slot = sprite.slots.get(job.stroke.text);
-          if (!slot) continue;
+          const slot = job.slot;
+          const px = x * dpr;
+          const py = y * dpr;
 
-          airCtx.setTransform(cos, sin, -sin, cos, x * dpr, y * dpr);
-          airCtx.drawImage(
-            sprite.sheet,
-            slot.sx * sprite.dpr,
-            slot.sy * sprite.dpr,
-            slot.width * sprite.dpr,
-            sprite.lineHeight * sprite.dpr,
-            0,
-            -sprite.lineHeight / 2,
-            slot.width,
-            sprite.lineHeight,
-          );
+          airCtx.setTransform(cos, sin, -sin, cos, px, py);
+          airCtx.drawImage(sprite.sheet, slot.sx, slot.sy, slot.sw, slot.sh, 0, -slot.dh / 2, slot.dw, slot.dh);
+
+          const reach = slot.radius * zoom * dpr + 4;
+          if (px - reach < minX) minX = px - reach;
+          if (py - reach < minY) minY = py - reach;
+          if (px + reach > maxX) maxX = px + reach;
+          if (py + reach > maxY) maxY = py + reach;
+        }
+        flushLanding();
+
+        if (minX < maxX && minY < maxY) {
+          const x0 = Math.max(0, Math.floor(minX));
+          const y0 = Math.max(0, Math.floor(minY));
+          const x1 = Math.min(airCanvas.width, Math.ceil(maxX));
+          const y1 = Math.min(airCanvas.height, Math.ceil(maxY));
+          if (x1 > x0 && y1 > y0) dirty = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
         }
 
         while (firstPending < jobs.length && jobs[firstPending].landed) firstPending += 1;
 
         const fadeStart = FLIGHT_DURATION_MS - FLIGHT_FADE_MS;
         if (elapsed >= fadeStart) {
+          if (!fadeShown) {
+            fadeShown = true;
+            chosenImg.style.position = "relative";
+            chosenImg.style.zIndex = "1";
+            chosenImg.style.visibility = "visible";
+          }
           const opacity = clamp((elapsed - fadeStart) / FLIGHT_FADE_MS, 0, 1);
           chosenImg.style.opacity = String(opacity);
         }
@@ -1451,10 +1592,15 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
 function wireVoteForm(form) {
   let submitting = false;
   let bypassSubmit = false;
+  let handedToBrowser = false;
 
   form.addEventListener("submit", async (event) => {
     if (bypassSubmit) {
       bypassSubmit = false;
+      return;
+    }
+    if (handedToBrowser) {
+      event.preventDefault();
       return;
     }
     const submitter = event.submitter;
@@ -1476,56 +1622,78 @@ function wireVoteForm(form) {
     body.set(submitter.name, submitter.value);
 
     const buttons = [...form.querySelectorAll("button")];
+    form.setAttribute("aria-busy", "true");
+    submitter.classList.add("sending");
     for (const button of buttons) button.disabled = true;
 
+    const postController = new AbortController();
+    const postTimer = setTimeout(() => postController.abort(), VOTE_TIMEOUT_MS);
     let response;
     let doc;
     try {
-      response = await fetch(form.action, { method: "POST", body, credentials: "same-origin" });
+      response = await fetch(form.action, {
+        method: "POST",
+        body,
+        credentials: "same-origin",
+        signal: postController.signal,
+      });
       const html = await response.text();
       doc = new DOMParser().parseFromString(html, "text/html");
     } catch {
       doc = null;
+    } finally {
+      clearTimeout(postTimer);
     }
 
     const newMain = doc?.querySelector("main") ?? null;
     if (!newMain || !currentMain) {
-      for (const button of buttons) button.disabled = false;
-      submitting = false;
+      // Hand the form to the browser once, then keep every button locked while that POST is in flight.
+      handedToBrowser = true;
+      submitter.disabled = false;
       bypassSubmit = true;
       form.requestSubmit(submitter);
+      for (const button of buttons) button.disabled = true;
       return;
     }
 
     // Replace the page's content with the server's answer; never synthesize author names here.
     currentMain.replaceWith(newMain);
-    if (doc.title) document.title = doc.title;
-    if (doc.body?.className) document.body.className = doc.body.className;
-    const oldSwitch = document.querySelector("nav a.switch");
-    const newSwitch = doc.querySelector("nav a.switch");
-    if (oldSwitch && newSwitch) oldSwitch.replaceWith(newSwitch);
-    if (response.redirected) {
-      const finalUrl = new URL(response.url);
-      if (finalUrl.origin === location.origin) {
-        history.replaceState(null, "", finalUrl.pathname + finalUrl.search + finalUrl.hash);
-      }
-    }
 
     // Everything after replacement stands in one try so any fault leaves the server's page intact.
-    const life = new AbortController();
-    const startWidth = window.innerWidth;
-    const onResize = () => {
-      if (window.innerWidth !== startWidth) life.abort();
-    };
-    const onPageHide = () => life.abort();
-    window.addEventListener("resize", onResize);
-    window.addEventListener("pagehide", onPageHide);
-
+    let life = null;
+    let onResize = null;
+    let onPageHide = null;
+    let onVisibilityChange = null;
     let chosenCanvasBox = null;
     let chosenImg = null;
     let chosenCard = null;
 
     try {
+      if (doc.title) document.title = doc.title;
+      if (doc.body?.className) document.body.className = doc.body.className;
+      const oldSwitch = document.querySelector("nav a.switch");
+      const newSwitch = doc.querySelector("nav a.switch");
+      if (oldSwitch && newSwitch) oldSwitch.replaceWith(newSwitch);
+      if (response.redirected) {
+        const finalUrl = new URL(response.url);
+        if (finalUrl.origin === location.origin) {
+          history.replaceState(null, "", finalUrl.pathname + finalUrl.search + finalUrl.hash);
+        }
+      }
+
+      life = new AbortController();
+      const startWidth = window.innerWidth;
+      onResize = () => {
+        if (window.innerWidth !== startWidth) life.abort();
+      };
+      onPageHide = () => life.abort();
+      onVisibilityChange = () => {
+        if (document.hidden) life.abort();
+      };
+      window.addEventListener("resize", onResize);
+      window.addEventListener("pagehide", onPageHide);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+
       const newCards = [...newMain.querySelectorAll("article.card")];
       const hasRevealed = newCards.length > 0 && !newCards[0].classList.contains("sealed");
 
@@ -1536,14 +1704,17 @@ function wireVoteForm(form) {
         return;
       }
 
+      chosenCard = newCards.find((card) => card.classList.contains("chosen")) ?? null;
       const reaction = newMain.querySelector(".reaction");
-      if (reaction) reaction.focus({ preventScroll: true });
+      if (reaction) {
+        // After a skip (no chosen card), let focus scroll `.reaction` onto the screen; otherwise stay with the face.
+        reaction.focus(chosenCard ? { preventScroll: true } : undefined);
+      }
 
       const afterLanguage = doc.documentElement.lang || pageLanguage;
       const afterCards = readCards(newMain, afterLanguage);
       const cardsMatch = sameCards(beforeCards, afterCards, choice);
       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
-      chosenCard = newCards.find((card) => card.classList.contains("chosen")) ?? null;
 
       // Branch 2: cards changed meanwhile or reduced motion is preferred.
       if (!cardsMatch || reducedMotion) {
@@ -1557,16 +1728,18 @@ function wireVoteForm(form) {
       // Branch 3: skip, or a vote whose chosen card has no answer strokes.
       if (choice === null || !chosenCanvasBox || !chosenImg) {
         scrollPictureIntoView(chosenCard);
-        breakSeals(newCards, oldSeals, life.signal);
-        fadeInPictures(newCards, null, life.signal);
+        await Promise.all([
+          breakSeals(newCards, oldSeals, life.signal),
+          fadeInPictures(newCards, null, life.signal),
+        ]);
         return;
       }
 
       // Branch 4: vote with strokes — position chosen card, break seals, fade others, then fly words.
       chosenCanvasBox.classList.add("flight-pending");
       scrollPictureIntoView(chosenCard);
-      breakSeals(newCards, oldSeals, life.signal);
-      fadeInPictures(newCards, chosenCard, life.signal);
+      const sealsDone = breakSeals(newCards, oldSeals, life.signal);
+      const othersDone = fadeInPictures(newCards, chosenCard, life.signal);
 
       let data = null;
       try {
@@ -1577,7 +1750,11 @@ function wireVoteForm(form) {
 
       if (!data || life.signal.aborted) {
         const canFade = chosenImg.complete && chosenImg.naturalWidth > 0;
-        revealPictureFallback(chosenCanvasBox, chosenImg, canFade, life.signal);
+        await Promise.all([
+          sealsDone,
+          othersDone,
+          revealPictureFallback(chosenCanvasBox, chosenImg, canFade, life.signal),
+        ]);
         return;
       }
 
@@ -1585,15 +1762,17 @@ function wireVoteForm(form) {
       if (!flew) {
         revealPictureFallback(chosenCanvasBox, chosenImg, false, life.signal);
       }
+      await Promise.all([sealsDone, othersDone]);
     } catch {
-      life.abort();
-      for (const overlay of document.querySelectorAll(".flight, main canvas")) overlay.remove();
-      if (chosenImg) chosenImg.style.opacity = "";
+      life?.abort();
+      for (const overlay of document.querySelectorAll(".flight, .flight-paint")) overlay.remove();
+      resetChosenImage(chosenImg);
       if (chosenCanvasBox) chosenCanvasBox.classList.remove("flight-pending", "flight-reveal");
       if (chosenCard) chosenCard.classList.remove("leaving");
     } finally {
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("pagehide", onPageHide);
+      if (onResize) window.removeEventListener("resize", onResize);
+      if (onPageHide) window.removeEventListener("pagehide", onPageHide);
+      if (onVisibilityChange) document.removeEventListener("visibilitychange", onVisibilityChange);
     }
   });
 }

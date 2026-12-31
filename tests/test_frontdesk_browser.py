@@ -50,13 +50,6 @@ WHY_NOT = why_not()
 pytestmark = pytest.mark.skipif(WHY_NOT is not None, reason=str(WHY_NOT))
 
 
-def waits_for(task: int):
-    """The mark of a test whose subject is not built yet; that task takes it off.
-
-    Only a failed assertion is expected: a fault of the browser or of these tools is an error in any case."""
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"Task {task}")
-
-
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
     with browser_site(tmp_path_factory.mktemp("browser-site")) as running:
@@ -428,6 +421,33 @@ def test_a_flight_whose_frames_come_late_gives_way_to_the_picture(site, play):
         assert_revealed(seen)
 
 
+def test_the_flight_moves_with_the_picture_on_scroll_and_hides_canvases_from_assistive_tech(site, play):
+    with site.open_duel() as duel:
+        seen = play("flight-scroll-and-aria", path=f"/matchup/{duel}")
+        assert seen["position"] == "absolute"
+        assert seen["flightAriaHidden"] == "true"
+        assert seen["paintAriaHidden"] == "true"
+        assert seen["scrolled"] > 50
+        assert abs(seen["gapAfter"] - seen["gapBefore"]) <= 1.5
+        assert seen["scrollWidth"] <= seen["clientWidth"]
+        assert seen["docHeightDuring"] <= seen["docHeightAfter"] + 1
+        assert_revealed(seen)
+
+
+def test_a_vote_with_no_answer_for_ten_seconds_is_handed_to_the_browser(site, play):
+    with site.open_duel() as duel:
+        seen = play("vote-timeout", path=f"/matchup/{duel}")
+        pending = seen["pending"]
+        assert pending["ariaBusy"] == "true"
+        assert pending["pressedDisabled"] and pending["otherDisabled"]
+        assert pending["pressedOpacity"] > 0.99
+        assert pending["otherOpacity"] < 0.8
+        assert pending["pressedBg"] != pending["otherBg"]
+        assert [post["type"] for post in seen["posts"]] == ["Fetch", "Document"]
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
+
+
 # The reading glass
 
 
@@ -519,6 +539,7 @@ def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere
 
 def test_the_glass_handle_stays_inside_the_painting_at_every_edge(play):
     seen = play("glass-handle-edges", path=f"/models/{PAINTED[0].id}")
+    assert len(seen["corners"]) == 4
     for edge in seen["corners"]:
         handle, side = edge["handle"], edge["side"]
         assert min(handle["width"], handle["height"]) >= 44
@@ -526,8 +547,10 @@ def test_the_glass_handle_stays_inside_the_painting_at_every_edge(play):
         assert handle["top"] >= -0.5
         assert handle["right"] <= side + 0.5
         assert handle["bottom"] <= side + 0.5
-    # At the bottom edge the middle of the glass itself still reaches the edge, and pulling the handle moves it up.
-    bottom = seen["corners"][-1]
+    top, left, right, bottom = seen["corners"]
+    assert top["glassY"] < 10
+    assert left["glassX"] < 10
+    assert right["glassX"] > right["side"] - 10
     assert bottom["glassY"] > bottom["side"] - 10
     pulled = seen["pulled"]
     assert pulled["after"]["scrolled"] == pulled["before"]["scrolled"]
@@ -553,8 +576,11 @@ def rgb_contrast(first: tuple[int, int, int], second: tuple[int, int, int]) -> f
 def test_keyboard_focus_on_the_glass_is_seen_inside_the_circle_on_light_and_dark(play):
     seen = play("glass-focus", path=f"/models/{PAINTED[0].id}")
     assert not seen["unfocused"]["focusVisible"]
+    assert seen["afterMouse"]["hasFocus"]
     assert not seen["afterMouse"]["focusVisible"]
+    assert seen["afterMouse"]["drawing"]["sum"] == seen["unfocused"]["drawing"]["sum"]
     focused = seen["focused"]
+    assert focused["hasFocus"]
     assert focused["focusVisible"]
     assert focused["outlineStyle"] != "none"
     assert focused["outlineWidth"] >= 3
@@ -576,6 +602,7 @@ def test_keyboard_focus_on_the_glass_is_seen_inside_the_circle_on_light_and_dark
     "findRun",
     "sameCards",
     "Pace",
+    "packWordSheet",
 ])
 def test_the_scripts_own_functions(name):
     ran = subprocess.run(
