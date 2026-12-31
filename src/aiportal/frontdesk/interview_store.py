@@ -76,7 +76,7 @@ def load_interview(db: sqlite3.Connection, interview_id: int) -> InterviewView |
         for answer in db.execute(
             "SELECT answer.position, answer.question_id, answer.question, answer.question_el, answer.text"
             " FROM interview JOIN interview_answer AS answer ON answer.interview_id = interview.id"
-            f" WHERE interview.id = ? AND {_VISIBLE} ORDER BY answer.position",
+            f" WHERE interview.id = ? AND answer.text IS NOT NULL AND {_VISIBLE} ORDER BY answer.position",
             (interview_id,),
         )
     )
@@ -96,7 +96,7 @@ def answers_to(db: sqlite3.Connection, question_id: str) -> list[QuestionAnswer]
     rows = db.execute(
         f"SELECT {_LINE_COLUMNS}, answer.position, answer.question, answer.question_el, answer.text"
         " FROM interview JOIN interview_answer AS answer ON answer.interview_id = interview.id"
-        f" WHERE answer.question_id = ? AND {_VISIBLE} {_NEWEST_FIRST}",
+        f" WHERE answer.question_id = ? AND answer.text IS NOT NULL AND {_VISIBLE} {_NEWEST_FIRST}",
         (question_id,),
     )
     return [

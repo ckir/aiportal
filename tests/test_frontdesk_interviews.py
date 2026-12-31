@@ -77,6 +77,27 @@ def test_withdrawing_and_restoring_shows_at_the_next_request(app, db):
     db.execute("UPDATE interview SET withdrawn_at = NULL WHERE id = ?", (interview_id,))
     assert browser().get(f"/interviews/{interview_id}").status_code == 200
 
+def unanswer(db, interview_id, position):
+    """No interview is published so: the schema only allows it."""
+    db.execute("UPDATE interview_answer SET text = NULL, accepted_at = NULL WHERE interview_id = ? AND position = ?",
+               (interview_id, position))
+
+
+@pytest.mark.parametrize("prefix", ["", "/el"])
+def test_an_answer_without_a_text_is_left_out(app, db, prefix):
+    mine = add_interview(db)
+    other = add_interview(db, editor_id="beta-2", display_name="Beta Two", published_at=T0 - timedelta(days=1))
+    unanswer(db, mine, 1)
+    text = page(f"{prefix}/interviews/{mine}")
+    assert '<span id="a2-0">Answer 2 by alpha-1.</span>' in text and 'id="a1-0"' not in text
+    assert "/questions/q01" not in text and "2. " in text
+    text = page(f"{prefix}/questions/q01")
+    assert "Answer 1 by beta-2." in text and f"/interviews/{mine}" not in text
+    unanswer(db, other, 1)
+    assert browser().get(f"{prefix}/questions/q01").status_code == 404
+    assert "Answer 2 by beta-2." in page(f"{prefix}/questions/q02")
+
+
 def test_a_question_page(app, db):
     old = add_interview(db, published_at=T0 - timedelta(days=7))
     new = add_interview(db, editor_id="beta-2", display_name="Beta Two")

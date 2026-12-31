@@ -1,18 +1,8 @@
 {% extends "base.html" %}
 {% block description %}{{ t("description_home") | short }}{% endblock %}
 {% macro title(line) %}<a href="{{ line.link }}"{% if line.title_language != language %} lang="{{ line.title_language }}"{% endif %}>{{ line.title }}</a>{% endmacro %}
-{% macro dated(line) %}{% set date = line.published_at | day %}<time datetime="{{ date }}">{{ date }}</time>{% if line.note %} · {{ line.note }}{% endif %}{% endmacro %}
-{% macro listed(lines) %}
-<ul class="matchups">
-  {% for line in lines %}
-  <li>
-    {{ title(line) }}
-    <span class="meta">{{ dated(line) }}</span>
-  </li>
-  {% endfor %}
-</ul>
-{% endmacro %}
 {% block content %}
+  {% from "_text.html" import dated, listed with context %}
   {% if not front.published %}
     <p class="notice">{{ t("nothing_published") }}</p>
   {% else %}
@@ -23,7 +13,7 @@
       {% set duel = front.duel %}
       {% if duel.open %}<p class="label">{{ t("prompt_label") }}</p>{% endif %}
       <h2>{{ title(duel.line) }}</h2>
-      <p class="meta">{{ dated(duel.line) }}</p>
+      <p class="meta">{{ dated(duel.line.published_at, duel.line.note) }}</p>
       {% if duel.too_few %}<p class="notice">{{ t("too_few") }}</p>{% endif %}
       {# Every link of the block leads to the duel, none to an answer. #}
       <div class="columns">

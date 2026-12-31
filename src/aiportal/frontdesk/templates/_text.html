@@ -34,14 +34,14 @@
 {% if wording.beneath %}<p class="greek" lang="el">{{ wording.beneath }}</p>{% endif %}
 {% endmacro %}
 
-{% macro dated(moment) %}{% set date = moment | day %}<time datetime="{{ date }}">{{ date }}</time>{% endmacro %}
+{% macro dated(moment, note=none) %}{% set date = moment | day %}<time datetime="{{ date }}">{{ date }}</time>{% if note %} · {{ note }}{% endif %}{% endmacro %}
 
 {% macro listed(lines) %}
 <ul class="matchups">
   {% for line in lines %}
   <li>
     {{ link(line.link, line.title, line.title_language) }}
-    <span class="meta">{{ dated(line.published_at) }}</span>
+    <span class="meta">{{ dated(line.published_at, line.note) }}</span>
   </li>
   {% endfor %}
 </ul>

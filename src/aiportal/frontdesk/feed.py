@@ -16,7 +16,8 @@ from aiportal.roster import Roster
 _MATCHUPS = 50
 INTERVIEWS = 20
 # What XML 1.0 does not allow; ElementTree writes it out all the same, and no reader can parse the result.
-_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+# Also U+007F to U+009F: XML allows them, but they are controls and no text of a feed.
+_NOT_XML = re.compile("[^\t\n\r\x20-\x7e\xa0-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 
 def display_name(roster: Roster, editor_id: str, stored: Mapping[str, str]) -> str:

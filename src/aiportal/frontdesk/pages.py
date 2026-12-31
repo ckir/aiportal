@@ -103,16 +103,28 @@ def in_order(view: MatchupView, now: datetime, shuffle: Callable[[list[int]], No
     return [entries[entry_id] for entry_id in order]
 
 
+def _names(portraits: dict[str, PortraitView], interviewed: dict[str, str]) -> dict[str, str]:
+    """An interview's name goes before a portrait's."""
+    return {editor_id: portrait.display_name for editor_id, portrait in portraits.items()} | interviewed
+
+
 def names(db: sqlite3.Connection) -> dict[str, str]:
-    """The stored names, for models that have left the roster: an interview's goes before a portrait's."""
-    return {editor_id: portrait.display_name for editor_id, portrait in public_portraits(db).items()} | stored_names(db)
+    """The stored names, for models that have left the roster."""
+    return _names(public_portraits(db), stored_names(db))
+
+
+def _answers(editor_id: str, roster: Roster, entries: Callable[[], Sequence[ClosedEntry]],
+             interviews: Callable[[], Sequence[InterviewLine]],
+             portraits: Callable[[], dict[str, PortraitView]]) -> bool:
+    """The rule of `has_profile`. Each of the three is asked for only when those before it say nothing."""
+    return (roster.get(editor_id) is not None  # first: a roster model needs no read
+            or bool(entries()) or bool(interviews()) or editor_id in portraits())
 
 
 def has_profile(db: sqlite3.Connection, editor_id: str, now: datetime, roster: Roster) -> bool:
     """Whether the model's profile answers: the one rule for the page itself and for a link to it."""
-    return (roster.get(editor_id) is not None  # first: a roster model needs no read
-            or bool(closed_entries_of(db, editor_id, now)) or bool(interviews_of(db, editor_id))
-            or editor_id in public_portraits(db))
+    return _answers(editor_id, roster, lambda: closed_entries_of(db, editor_id, now),
+                    lambda: interviews_of(db, editor_id), lambda: public_portraits(db))
 
 
 def time_left(view: MatchupView, now: datetime, words: Callable[..., str]) -> str:
@@ -455,11 +467,14 @@ def _closed_answer(db: sqlite3.Connection, entry: ClosedEntry, address: Callable
 def model_page(db: sqlite3.Connection, editor_id: str, *, now: datetime, roster: Roster, words: Callable[..., str],
                address: Callable[..., str], language: str) -> ModelPage | None:
     """Inside a snapshot. None for a model that has no page."""
-    if not has_profile(db, editor_id, now, roster):
+    entries, interviews = closed_entries_of(db, editor_id, now), interviews_of(db, editor_id)
+    portraits = public_portraits(db)
+    if not _answers(editor_id, roster, lambda: entries, lambda: interviews, lambda: portraits):
         return None
-    name = display_name(roster, editor_id, names(db))
-    interviews = interviews_of(db, editor_id)
-    portrait = public_portraits(db).get(editor_id)
+    # The newest interview comes first, and its name is the one kept.
+    name = display_name(roster, editor_id,
+                        _names(portraits, {editor_id: interviews[0].display_name} if interviews else {}))
+    portrait = portraits.get(editor_id)
     # All three carry a maker and a family.
     maker = roster.get(editor_id) or (interviews[0] if interviews else portrait)
     # A face is shown only while its portrait is public.
@@ -472,7 +487,7 @@ def model_page(db: sqlite3.Connection, editor_id: str, *, now: datetime, roster:
                                                 language=language),
         tuple(_interview_line(interview, address, language, with_name=False) for interview in interviews),
         # Of closed duels only: an open one's author is nobody's to know.
-        tuple(_closed_answer(db, entry, address, language) for entry in closed_entries_of(db, editor_id, now)),
+        tuple(_closed_answer(db, entry, address, language) for entry in entries),
     )
 
 

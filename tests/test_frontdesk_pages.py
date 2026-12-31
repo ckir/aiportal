@@ -718,6 +718,20 @@ def test_feed_leaves_out_what_xml_forbids(app, db, clock):
     assert found[f"{SITE}/matchup/{m}#results"].findtext("title") == "Results: ABCDE\tF"
 
 
+@pytest.mark.parametrize("language", ["en", "el"])
+def test_the_feed_leaves_out_delete_and_the_controls_above_it(app, db, clock, language):
+    # XML lets U+007F to U+009F stand, but no reader of a feed should be sent them.
+    odd = "A\x7fB\x80C\x85D\x9fE\xa0F"
+    m = add_matchup(db, prompt=odd, prompt_el=odd, published_at=TWO_DAYS_AGO)
+    i = add_interview(db, group_title=odd, group_title_el=odd)
+    prefix = "" if language == "en" else "/el"
+    response = browser().get(f"{prefix}/feed.xml")
+    found = {item.findtext("link"): item.findtext("title")
+             for item in ET.fromstring(response.data).find("channel").findall("item")}
+    for title in (found[f"{SITE}{prefix}/matchup/{m}"], found[f"{SITE}{prefix}/interviews/{i}"]):
+        assert title.endswith(": ABCDE\xa0F")
+
+
 def test_model_text_is_escaped(app, db, clock):
     m = add_matchup(db, texts=['<script>alert("x")</script> & more', "b", "c"], prompt="<script>p</script>",
                     published_at=TWO_DAYS_AGO)
