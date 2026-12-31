@@ -13,6 +13,7 @@ const END_MS = 5_000;
 const WAIT_MS = 3_000;
 const POLL_MS = 20;
 const QUIET_MS = 300;
+const COMMAND_MS = 20_000; // longer than any answer takes, also that of a script which waits in the page
 
 const FLAGS = [
   "--headless=new",
@@ -117,11 +118,17 @@ class Connection {
 
   send(method, params = {}, sessionId = undefined) {
     const id = ++this.#last;
-    return new Promise((resolve, reject) => {
+    let late;
+    const answer = new Promise((resolve, reject) => {
       if (this.#socket.readyState !== WebSocket.OPEN) return reject(new Error("Chrome is gone"));
       this.#waiting.set(id, { resolve, reject, method });
       this.#socket.send(JSON.stringify({ id, method, params, sessionId }));
+      late = setTimeout(() => {
+        this.#waiting.delete(id);
+        reject(new Error(`${method}: no answer in ${COMMAND_MS} ms`));
+      }, COMMAND_MS);
     });
+    return answer.finally(() => clearTimeout(late));
   }
 
   listen(sessionId, listener) {
@@ -138,6 +145,7 @@ class Connection {
       return;
     }
     const asked = this.#waiting.get(message.id);
+    if (!asked) return; // it came too late
     this.#waiting.delete(message.id);
     if (message.error) asked.reject(new Error(`${asked.method}: ${message.error.message}`));
     else asked.resolve(message.result);

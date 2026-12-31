@@ -6,6 +6,7 @@ AIPORTAL_BROWSER_SHOTS=/tmp/shots uv run pytest tests/test_frontdesk_browser.py 
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -21,6 +22,7 @@ from pathlib import Path
 import pytest
 from browser_site import MODELS, PAINTED, PROMPT, PROMPT_EL, browser_site
 
+from aiportal.brushwork import SIZE
 from aiportal.frontdesk.texts import text
 
 BROWSER = Path(__file__).parent / "browser"
@@ -61,57 +63,83 @@ def site(tmp_path_factory):
         yield running
 
 
-def end_group(group: int) -> None:
-    """Whatever is left of the browser, until nothing is."""
-    for _ in range(100):
-        try:
-            os.killpg(group, signal.SIGKILL)
-        except ProcessLookupError:
-            return
-        time.sleep(0.05)
+class Browser:
+    """The one Chrome of the module, behind `run.mjs`. One that hangs or ends is replaced for the next scenario."""
 
+    def __init__(self, url: str) -> None:
+        self._url = url
+        self._node: subprocess.Popen | None = None
+        self._folder: tempfile.TemporaryDirectory | None = None
 
-@pytest.fixture(scope="module")
-def play(site):
-    """`play(scenario, **what it needs)`: what one scenario saw, in the one browser of the module."""
-    # The browser's profile and everything else it writes lies in here.
-    with tempfile.TemporaryDirectory(prefix="aiportal-browser-") as folder:
-        node = subprocess.Popen(
-            ["node", str(BROWSER / "run.mjs"), site.url],
+    def _start(self) -> subprocess.Popen:
+        # The profile and everything else that Chrome writes lies in here. In /tmp itself, whatever TMPDIR says:
+        # a socket of Chrome's lies in it too, whose whole path may have 107 letters.
+        self._folder = tempfile.TemporaryDirectory(prefix="aiportal-browser-", dir="/tmp")
+        self._node = subprocess.Popen(
+            ["node", str(BROWSER / "run.mjs"), self._url],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
             encoding="utf-8",
-            env={**os.environ, "TMPDIR": folder},
+            env={**os.environ, "TMPDIR": self._folder.name},
             start_new_session=True,  # a group of its own, Chrome with it, which can be ended as one
         )
+        return self._node
 
-        def ask(scenario: str, **needs) -> dict:
-            late = threading.Timer(ANSWER_S, end_group, (node.pid,))
-            late.start()
-            try:
+    def ask(self, scenario: str, needs: dict) -> dict:
+        node = self._node or self._start()
+        # Not yet waited for, so its number is still its own.
+        late = threading.Timer(ANSWER_S, os.killpg, (node.pid, signal.SIGKILL))
+        late.start()
+        line = ""
+        try:
+            with suppress(BrokenPipeError):
                 print(json.dumps({"scenario": scenario, **needs}), file=node.stdin, flush=True)
                 line = node.stdout.readline()
-            finally:
-                late.cancel()
-            if not line:
-                raise RuntimeError(f"no answer from the browser to {scenario}")
-            seen = json.loads(line)
-            if "error" in seen:
-                raise RuntimeError(f"{scenario}: {seen['error']}")
-            assert "missing" not in seen, f"{scenario}: {seen['missing']}"
-            return seen
-
-        try:
-            yield ask
         finally:
-            with suppress(BrokenPipeError):
-                node.stdin.close()
-            with suppress(subprocess.TimeoutExpired):
-                node.wait(END_S)
-            end_group(node.pid)
-            node.wait()
-            node.stdout.close()
+            late.cancel()
+        if not line:
+            self.end()
+            raise RuntimeError(f"the browser ended, or was ended after {ANSWER_S} s, in {scenario}; a new one follows")
+        return json.loads(line)
+
+    def end(self) -> None:
+        """Nothing of it is left afterwards."""
+        node, folder, self._node, self._folder = self._node, self._folder, None, None
+        if node is None:
+            return
+        with suppress(BrokenPipeError):
+            node.stdin.close()
+        with suppress(subprocess.TimeoutExpired):
+            node.wait(END_S)
+        for _ in range(100):
+            try:
+                os.killpg(node.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                break
+            node.poll()
+            time.sleep(0.05)
+        node.wait()
+        node.stdout.close()
+        folder.cleanup()
+
+
+@pytest.fixture(scope="module")
+def play(site):
+    """`play(scenario, **what it needs)`: what one scenario saw."""
+    browser = Browser(site.url)
+
+    def ask(scenario: str, **needs) -> dict:
+        seen = browser.ask(scenario, needs)
+        if "error" in seen:
+            raise RuntimeError(f"{scenario}: {seen['error']}")
+        assert "missing" not in seen, f"{scenario}: {seen['missing']}"
+        return seen
+
+    try:
+        yield ask
+    finally:
+        browser.end()
 
 
 def author(answer: str) -> str:
@@ -131,6 +159,12 @@ def assert_revealed(seen: dict, models=PAINTED) -> None:
 def flights(seen: dict) -> list[float]:
     """How long each overlay was there, in milliseconds."""
     return [flight["to"] - flight["from"] for flight in seen["record"]["flights"]]
+
+
+def assert_seals_broke(seen: dict) -> None:
+    """Every card was sealed, and each seal was there to be seen when it began to break."""
+    breaking = sorted(seen["record"]["breaking"], key=lambda card: card["id"])
+    assert breaking == [{"id": f"card-{number}", "seal": True} for number in (1, 2, 3)]
 
 
 def own_messages(seen: dict) -> list[dict]:
@@ -217,11 +251,13 @@ def test_a_duel_is_voted_on_by_keyboard_without_the_script(site, play):
         assert votes(site, duel) == [("vote", author(seen["text"]))]
 
 
-def stopped_early(seen: dict) -> bool:
-    """Whether the flight ended because the machine had other work: four late frames among six."""
+def machine_was_busy(seen: dict) -> str | None:
+    """What other work on the machine may have done to the flight, if anything."""
+    if not flights(seen):
+        return "no words flew, as when the preparation takes over 600 ms"
     gaps = seen["record"]["frames"]
     late = any(sum(gap > 67 for gap in gaps[at : at + 6]) >= 4 for at in range(len(gaps)))
-    return late and flights(seen)[0] < 1200
+    return "the flight ended early, after four late frames of six" if late and flights(seen)[0] < 1200 else None
 
 
 @waits_for(6)
@@ -231,15 +267,18 @@ def test_the_words_of_the_last_answer_paint_its_author_on_a_phone(site, play):
             seen = play("vote", path=f"/matchup/{duel}")
             stored = votes(site, duel)
         print("milliseconds from frame to frame:", seen["record"]["frames"])
-        if not (again and stopped_early(seen)):
+        print("milliseconds from sending to the finished picture:", round(seen["now"] - seen["record"]["sent"]))
+        busy = machine_was_busy(seen)
+        if not (again and busy):
             break
-        print("the machine was busy and the flight ended early: once more")
+        print(f"{busy}: once more")
     chosen = seen["cards"][seen["chosen"] - 1]
     assert_revealed(seen)
     assert len(seen["posts"]) == 1
     assert stored == [("vote", chosen["name"])]
     assert len(flights(seen)) == 1
     assert flights(seen)[0] >= 1200
+    assert seen["looks"] is not None, "nothing is drawn on the overlay"
     first, second = seen["looks"]
     assert second is not None, "the overlay was gone 400 ms later"
     for look in (first, second):
@@ -248,6 +287,7 @@ def test_the_words_of_the_last_answer_paint_its_author_on_a_phone(site, play):
         assert look["focus"], "the focus is not on the result line while the words fly"
     assert first["sum"] != second["sum"]
     assert seen["now"] - seen["record"]["sent"] <= 3500
+    assert_seals_broke(seen)
     assert seen["place"], "the picture is not on the screen after the flight"
     assert seen["focus"]
     assert seen["messages"] == []
@@ -259,6 +299,7 @@ def test_a_vote_whose_strokes_are_slow_shows_all_else_at_once(site, play):
     with site.open_duel() as duel:
         seen = play("vote-slow-strokes", path=f"/matchup/{duel}")
         assert seen["ready"] <= 1000
+        assert_seals_broke(seen)
         assert seen["finished"], "after four seconds the picture does not stand there"
         assert flights(seen) == []
         assert_revealed(seen)
@@ -328,6 +369,8 @@ def test_a_stored_vote_shows_names_and_pictures_whatever_else_fails(site, play, 
         assert len(seen["posts"]) == 1
         assert seen["focus"]
         assert own_messages(seen) == []
+        assert seen["notices"] == [text("vote_counted", "en")]
+        assert seen["faults"] > 0, "nothing has failed in this test"
 
 
 @waits_for(6)
@@ -362,7 +405,7 @@ def test_a_skip_breaks_the_seals_and_nothing_flies(site, play):
     with site.open_duel() as duel:
         seen = play("skip", path=f"/matchup/{duel}")
         assert votes(site, duel) == [("skip", None)]
-        assert sorted(seen["record"]["breaking"]) == ["card-1", "card-2", "card-3"]
+        assert_seals_broke(seen)
         assert flights(seen) == []
         assert_revealed(seen)
         assert seen["focus"]
@@ -405,7 +448,7 @@ def assert_hears(visit: dict, *, greek: bool) -> None:
     wanted, heard, opened = visit["wanted"], visit["heard"], visit["opened"]
     assert heard["visible"]
     assert heard["sentence"] == wanted["sentence"]
-    assert heard["mark"] in heard["sentence"]
+    assert heard["mark"] == wanted["run"]
     assert heard["beneath"] == ({"text": wanted["original"], "language": "en"} if greek else None)
     assert wanted["label"] in heard["from"]
     assert heard["open"] == wanted["address"]
@@ -413,11 +456,25 @@ def assert_hears(visit: dict, *, greek: bool) -> None:
 
 
 def assert_beside_the_face(glass: dict) -> None:
-    """Something is drawn in the glass, and the painting's middle is not under it."""
+    """Something is drawn in the glass, and it stands where it must begin: on the longest sentence, off the middle
+    and with room for all of it."""
     middle = glass["side"] / 2
     assert glass["drawing"]["painted"] > 0
     assert glass["drawing"]["colours"] > 10
-    assert (glass["x"] - middle) ** 2 + (glass["y"] - middle) ** 2 > glass["radius"] ** 2
+    assert math.dist((glass["x"], glass["y"]), (middle, middle)) > glass["radius"]
+    unit = SIZE / glass["side"]
+    room = glass["radius"] * unit
+
+    def may_begin(stroke: dict) -> bool:
+        place = (stroke["x"], stroke["y"])
+        return math.dist(place, (SIZE / 2, SIZE / 2)) > 480 and all(room <= at <= SIZE - room for at in place)
+
+    longest = max(len(stroke["sentence"]) for stroke in glass["strokes"])
+    places = [(stroke["x"], stroke["y"]) for stroke in glass["strokes"]
+              if len(stroke["sentence"]) == longest and may_begin(stroke)]
+    assert places, "the test's own painting has no such place"
+    assert len(glass["sentence"]) == longest
+    assert min(math.dist(place, (glass["x"] * unit, glass["y"] * unit)) for place in places) < 12
 
 
 @waits_for(5)
@@ -429,7 +486,6 @@ def test_the_glass_reads_the_stroke_under_the_mouse_and_a_click_opens_it(play, l
     assert seen["start"]["heard"]["visible"]
     for visit in seen["visits"]:
         assert visit["heard"]["sentence"] != seen["start"]["sentence"]
-        assert visit["heard"]["mark"] == visit["wanted"]["run"]
         assert_hears(visit, greek=greek)
         assert visit["messages"] == []
 
