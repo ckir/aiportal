@@ -428,9 +428,9 @@ class Page {
   // The network. In a pattern "*" stands for anything; the newest rule that fits a request is used.
 
   /** The request finds no server. */
-  block(pattern, { once = false, method } = {}) {
+  block(pattern, { once = false, method, reason = "ConnectionFailed" } = {}) {
     return this.#rule(pattern, once, method, (requestId) =>
-      this.#send("Fetch.failRequest", { requestId, errorReason: "ConnectionFailed" }),
+      this.#send("Fetch.failRequest", { requestId, errorReason: reason }),
     );
   }
 
@@ -447,8 +447,8 @@ class Page {
   }
 
   /** The request leaves `ms` later. */
-  delay(pattern, ms) {
-    return this.#rule(pattern, false, undefined, (requestId) => {
+  delay(pattern, ms, { once = false, method } = {}) {
+    return this.#rule(pattern, once, method, (requestId) => {
       const timer = setTimeout(() => {
         this.#timers.delete(timer);
         this.#send("Fetch.continueRequest", { requestId }).catch(() => {}); // given up by the page meanwhile
@@ -515,7 +515,15 @@ const HEARD = {
   "Network.requestWillBeSent": ({ requestId, request, type, redirectResponse: before }, heard) => {
     // A redirect goes on under the same number.
     if (before) heard.finish(requestId, { status: before.status, bytes: before.encodedDataLength });
-    heard.begin(requestId, { url: request.url, method: request.method, type, status: null, bytes: 0, refused: null });
+    heard.begin(requestId, {
+      url: request.url,
+      method: request.method,
+      type,
+      status: null,
+      bytes: 0,
+      refused: null,
+      at: performance.now(),
+    });
   },
   "Network.responseReceived": ({ requestId, response }, heard) => heard.change(requestId, { status: response.status }),
   "Network.loadingFinished": ({ requestId, encodedDataLength }, heard) =>

@@ -444,6 +444,36 @@ def test_a_vote_with_no_answer_for_ten_seconds_is_handed_to_the_browser(site, pl
         assert pending["otherOpacity"] < 0.8
         assert pending["pressedBg"] != pending["otherBg"]
         assert [post["type"] for post in seen["posts"]] == ["Fetch", "Document"]
+        assert 9_000 <= seen["handoverMs"] <= 13_000
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
+
+
+@pytest.mark.parametrize("mode", ["pageshow", "stopped"])
+def test_a_vote_form_lives_again_after_a_failed_or_stopped_handover(site, play, mode):
+    with site.open_duel() as duel:
+        seen = play("vote-form-recovers", path=f"/matchup/{duel}", mode=mode)
+        locked = seen["locked"]
+        assert locked["ariaBusy"] == "true"
+        assert locked["disabledCount"] == locked["buttonCount"] > 0
+        assert locked["sendingCount"] == 1
+        recovered = seen["recovered"]
+        assert recovered["ariaBusy"] is None
+        assert recovered["disabledCount"] == 0
+        assert recovered["sendingCount"] == 0
+        if mode == "stopped":
+            assert 9_000 <= seen["recoveredMs"] <= 13_000
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
+
+
+def test_a_vote_form_lives_again_after_both_posts_fail_and_back(site, play):
+    with site.open_duel() as duel:
+        seen = play("vote-form-recovers", path=f"/matchup/{duel}", mode="back")
+        after_back = seen["afterBack"]
+        assert after_back["ariaBusy"] is None
+        assert after_back["disabledCount"] == 0
+        assert after_back["sendingCount"] == 0
         assert_revealed(seen)
         assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
 
@@ -539,19 +569,21 @@ def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere
 
 def test_the_glass_handle_stays_inside_the_painting_at_every_edge(play):
     seen = play("glass-handle-edges", path=f"/models/{PAINTED[0].id}")
-    assert len(seen["corners"]) == 4
-    for edge in seen["corners"]:
-        handle, side = edge["handle"], edge["side"]
+    assert len(seen["places"]) == 6
+    for place in seen["places"]:
+        handle, side = place["handle"], place["side"]
         assert min(handle["width"], handle["height"]) >= 44
         assert handle["left"] >= -0.5
         assert handle["top"] >= -0.5
         assert handle["right"] <= side + 0.5
         assert handle["bottom"] <= side + 0.5
-    top, left, right, bottom = seen["corners"]
+    top, left, right, bottom, bottom_left, bottom_right = seen["places"]
     assert top["glassY"] < 10
     assert left["glassX"] < 10
     assert right["glassX"] > right["side"] - 10
     assert bottom["glassY"] > bottom["side"] - 10
+    assert bottom_left["glassX"] < 10 and bottom_left["glassY"] > bottom_left["side"] - 10
+    assert bottom_right["glassX"] > bottom_right["side"] - 10 and bottom_right["glassY"] > bottom_right["side"] - 10
     pulled = seen["pulled"]
     assert pulled["after"]["scrolled"] == pulled["before"]["scrolled"]
     assert pulled["before"]["y"] - pulled["after"]["y"] > 40

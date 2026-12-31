@@ -807,14 +807,16 @@ async function glassHandleEdges(browser, { path }) {
     }, BOX);
   };
 
-  const corners = [];
+  const places = [];
   for (const target of [
     { x: PAINTING / 2, y: 12 },
     { x: 12, y: PAINTING / 2 },
     { x: PAINTING - 12, y: PAINTING / 2 },
     { x: PAINTING / 2, y: PAINTING - 12 },
+    { x: 12, y: PAINTING - 12 },
+    { x: PAINTING - 12, y: PAINTING - 12 },
   ]) {
-    corners.push(await measureEdge(target));
+    places.push(await measureEdge(target));
   }
 
   const handle = await page.box(".glass-handle");
@@ -822,7 +824,7 @@ async function glassHandleEdges(browser, { path }) {
   await page.drag(handle, { x: handle.x, y: handle.y - 60 });
   await stillness(page);
   const after = await glassNow(page);
-  return { corners, pulled: { before, after } };
+  return { places, pulled: { before, after } };
 }
 
 /** Dispatches arrow keys and Enter in one task (no frame between them) and reports what opened and what stands beside. */
@@ -958,10 +960,10 @@ async function flightScrollAndAria(browser, { path }) {
   return { ...done, ...during, docHeightAfter };
 }
 
-/** Delays the vote POST beyond 10 s: checks aria-busy and pressed button look, then fallback to browser POST. */
+/** Delays the first vote POST past 10 s: checks aria-busy, pressed look, handover timing, and browser fallback. */
 async function voteTimeout(browser, { path }) {
   const page = await open(browser, path, DESK);
-  await page.delay("*/react", 11_000);
+  await page.delay("*/react", 16_000, { once: true, method: "POST" });
   await press(page, 2);
   await page.until(() => Boolean(document.querySelector("#card-2 button")?.disabled), "disabled buttons", 2000);
   const pending = await page.evaluate(() => {
@@ -980,9 +982,90 @@ async function voteTimeout(browser, { path }) {
       otherBg: oStyle.backgroundColor,
     };
   });
-  await page.until(() => document.querySelector(".reaction"), "the page after the vote", 25_000);
+  await page.until(() => document.querySelector(".reaction"), "the page after the vote", 18_000);
   const seen = await outcome(page, 10_000);
-  return { ...seen, pending };
+  const [firstPost, secondPost] = seen.posts;
+  const handoverMs = firstPost && secondPost ? secondPost.at - firstPost.at : null;
+  return { ...seen, pending, handoverMs };
+}
+
+/** Verifies the vote form lives again after a failed hand-over: via Back/bfcache (`pageshow`) or 10 s stopped POST. */
+async function voteFormRecovers(browser, { path, mode }) {
+  const readForm = (page) =>
+    page.evaluate(() => {
+      const form = document.querySelector("form[data-vote]");
+      const buttons = [...(form?.querySelectorAll("button") ?? [])];
+      return {
+        hasForm: Boolean(form),
+        ariaBusy: form?.getAttribute("aria-busy") ?? null,
+        disabledCount: buttons.filter((button) => button.disabled).length,
+        buttonCount: buttons.length,
+        sendingCount: buttons.filter((button) => button.classList.contains("sending")).length,
+      };
+    });
+
+  const page = await open(browser, path, DESK);
+  await needScript(page);
+
+  if (mode === "back") {
+    await page.evaluate(() => {
+      window.pageShows = [];
+      window.addEventListener("pageshow", (event) => window.pageShows.push(Boolean(event.persisted)));
+    });
+    // Both POSTs fail: first the script's Fetch, then the browser's fallback Document POST.
+    await page.block("*/react", { once: true, method: "POST" });
+    await page.block("*/react", { once: true, method: "POST" });
+    await press(page, 2);
+    await page.until(() => !document.querySelector("form[data-vote]"), "the browser error page", 5000);
+    await page.back();
+    await page.until(() => Boolean(document.querySelector("form[data-vote]")), "the duel form after Back", 5000);
+    const pageShows = await page.evaluate(() => window.pageShows ?? []);
+    const afterBack = await readForm(page);
+    await press(page, 2);
+    const done = await outcome(page);
+    return { ...done, pageShows, afterBack };
+  }
+
+  // First POST (Fetch) fails; second POST (browser handover) is aborted so the page stays where it is.
+  await page.block("*/react", { once: true, method: "POST", reason: "Aborted" });
+  await page.block("*/react", { once: true, method: "POST", reason: "ConnectionFailed" });
+  await press(page, 2);
+  await page.until(
+    () => Boolean(document.querySelector("#card-2 button")?.disabled),
+    "locked form after handover",
+    3000,
+  );
+  // Wait for the browser's handed-over POST to be recorded so we time from hand-over.
+  const handoverDeadline = performance.now() + 3000;
+  let handoverAt = null;
+  while (performance.now() < handoverDeadline) {
+    const docPost = page.requests().find((req) => req.method === "POST" && req.type === "Document");
+    if (docPost) {
+      handoverAt = docPost.at;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const locked = await readForm(page);
+
+  if (mode === "pageshow") {
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    const recovered = await readForm(page);
+    await press(page, 2);
+    const done = await outcome(page);
+    return { ...done, locked, recovered };
+  }
+
+  await page.until(
+    () => [...document.querySelectorAll("form[data-vote] button")].every((button) => !button.disabled),
+    "the vote form to unlock after handover",
+    14_000,
+  );
+  const recoveredMs = handoverAt === null ? null : performance.now() - handoverAt;
+  const recovered = await readForm(page);
+  await press(page, 2);
+  const done = await outcome(page);
+  return { ...done, locked, recovered, recoveredMs };
 }
 
 const SCENARIOS = {
@@ -1012,6 +1095,7 @@ const SCENARIOS = {
   "glass-focus": glassFocus,
   "flight-scroll-and-aria": flightScrollAndAria,
   "vote-timeout": voteTimeout,
+  "vote-form-recovers": voteFormRecovers,
 };
 
 async function play(browser, command) {

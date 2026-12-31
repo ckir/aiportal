@@ -50,7 +50,10 @@ const STARTS_WITH_WORD = /^[\p{L}\p{N}\p{M}]/u;
 const ENDS_WITH_WORD = /[\p{L}\p{N}\p{M}]$/u;
 
 // Vote and flight timing and geometry constants.
+// Matches the site's single responsive breakpoint in site.css (`@media (min-width: 50rem)`).
+const WIDE_SCREEN_QUERY = "(min-width: 50rem)";
 const VOTE_TIMEOUT_MS = 10_000;
+const HANDOVER_RESET_MS = 10_000;
 const FLIGHT_WAIT_MS = 3000;
 const FLIGHT_DURATION_MS = 2400;
 const FLIGHT_WORD_MS = 600;
@@ -62,15 +65,18 @@ const PACE_WINDOW = 6;
 const PACE_LATE_STOP = 4;
 // Match brushwork's uncovered area (~79%) without per-pixel readback, capped at 560 px wide.
 const UNCOVER_MAX_SIDE = 560;
+const UNCOVER_NARROW_SCALE = 1.5;
 const UNCOVER_BAND_SCALE = 1.32;
+// Matches `--wall-deep` in site.css: the dark red ground of the uncovering canvas before strokes land.
+const UNCOVER_GROUND = "#470f08";
 // Durations below include a 50 ms margin over their matching CSS animations in site.css:
 // `.seal` (0.45s + 0.45s), `.arriving img` (0.5s), and `.flight-reveal img` (0.3s).
 const SEAL_BREAK_MS = 950;
 const PICTURE_ARRIVE_MS = 550;
 const FLIGHT_REVEAL_MS = 350;
 // Keep the air lively without overloading software-rendered viewports.
-const FLIGHT_MAX_AIR_WORDS_WIDE = 150;
-const FLIGHT_MAX_AIR_WORDS_NARROW = 85;
+const FLIGHT_MAX_AIR_WORDS_WIDE = 200;
+const FLIGHT_MAX_AIR_WORDS_NARROW = 120;
 const FLIGHT_MIN_RUN_LENGTH = 6;
 const FLIGHT_FONT_PX = 13;
 const FLIGHT_LINE_HEIGHT_PX = 18;
@@ -79,6 +85,8 @@ const FLIGHT_ARC_PX = 44;
 const WORD_SHEET_MIN_WIDTH = 1024;
 const WORD_SLOT_PAD = 4;
 const WORD_SLOT_GUTTER = 2;
+// Extra margin in physical pixels around each rotated sprite's reach so anti-aliased edges clear cleanly.
+const DIRTY_RECT_PAD = 4;
 // Small page-space margins around the card/picture so rotated flying phrases are not clipped at the edges.
 const OVERLAY_PAD_X = 24;
 const OVERLAY_PAD_TOP = 16;
@@ -1240,8 +1248,8 @@ function measureSentenceOrigins(card, sentences, scrollX, scrollY) {
   return bySentence;
 }
 
-/** Computes a stroke's starting point in overlay coordinates from its sentence span's document-space line boxes. */
-function strokeOrigin(stroke, origins, fallbackRect, overlayLeft, overlayTop, overlayHeight) {
+/** Computes a stroke's starting document X and overlay-relative Y from its sentence span's line boxes. */
+function strokeOrigin(stroke, origins, fallbackRect, overlayTop, overlayHeight) {
   const info = origins.get(stroke.sentence);
   let rect = fallbackRect;
   let along = FALLBACK_ALONG;
@@ -1252,9 +1260,9 @@ function strokeOrigin(stroke, origins, fallbackRect, overlayLeft, overlayTop, ov
     rect = info.rects[lineIndex];
     along = (ratio * info.rects.length) % 1;
   }
-  const startX = rect.left + rect.width * clamp(along, ALONG_MIN, ALONG_MAX) - overlayLeft;
+  const docStartX = rect.left + rect.width * clamp(along, ALONG_MIN, ALONG_MAX);
   const startY = Math.min(rect.top + rect.height / 2 - overlayTop, overlayHeight + OFFSCREEN_LAUNCH_OFFSET);
-  return [startX, startY];
+  return [docStartX, startY];
 }
 
 /** Packs unique flying phrases into one offscreen sprite sheet at `dpr` scale without cutting or overlapping any phrase. */
@@ -1325,9 +1333,12 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
     height: textRect.height,
   };
 
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  // 1 CSS pixel per backing pixel (capped at 560 px) stays crisp while in motion and cuts software raster cost ~3x on high-DPI phones.
-  const paintSide = Math.min(UNCOVER_MAX_SIDE, Math.max(1, Math.round(pictureRect.width)));
+  const wideScreen = window.matchMedia?.(WIDE_SCREEN_QUERY)?.matches ?? true;
+  // Cap narrow-screen flight density at 1.5x (matching paintCanvas) so 120 flying words stay smooth on phones.
+  const dpr = Math.min(wideScreen ? 2 : UNCOVER_NARROW_SCALE, window.devicePixelRatio || 1);
+  // Narrow screens paint at 1.5x for crisp strokes on phones; wide screens match picture width; both cap at 560 px.
+  const paintDensity = wideScreen ? 1 : UNCOVER_NARROW_SCALE;
+  const paintSide = Math.min(UNCOVER_MAX_SIDE, Math.max(1, Math.round(pictureRect.width * paintDensity)));
   const paintScale = paintSide / PAINTING_SIDE;
   const screenScale = pictureRect.width / PAINTING_SIDE;
 
@@ -1340,55 +1351,40 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
   if (!paintCtx) return Promise.resolve(false);
   const pattern = buildUncoverPattern(paintCtx, chosenImg, paintSide);
   if (!pattern) return Promise.resolve(false);
-  paintCtx.fillStyle = ACTIVE_INK;
+  paintCtx.fillStyle = UNCOVER_GROUND;
   paintCtx.fillRect(0, 0, paintSide, paintSide);
   paintCtx.strokeStyle = pattern;
   paintCtx.lineCap = "round";
   paintCtx.lineJoin = "round";
 
-  // Position `.flight` in document coordinates so scrolling moves words and picture together,
-  // clamped inside the existing page bounds so it never causes sideways scroll or lengthens the page.
-  const overlayLeft = Math.max(0, Math.floor(Math.min(picLeft, cardRect.left + scrollX) - OVERLAY_PAD_X));
-  const overlayRight = Math.min(docWidth, Math.ceil(Math.max(picRight, cardRect.right + scrollX) + OVERLAY_PAD_X));
   const overlayTop = Math.max(0, Math.floor(Math.min(picTop, docTextRect.top) - OVERLAY_PAD_TOP));
   const overlayBottom = Math.min(
     docHeight,
     Math.ceil(Math.min(Math.max(picBottom, docTextRect.top + docTextRect.height) + OVERLAY_PAD_BOTTOM, picTop + window.innerHeight)),
   );
-  const airWidth = Math.max(1, overlayRight - overlayLeft);
   const airHeight = Math.max(1, overlayBottom - overlayTop);
-
-  const airCanvas = document.createElement("canvas");
-  airCanvas.className = "flight";
-  airCanvas.setAttribute("aria-hidden", "true");
-  airCanvas.width = Math.round(airWidth * dpr);
-  airCanvas.height = Math.round(airHeight * dpr);
-  airCanvas.style.left = `${overlayLeft}px`;
-  airCanvas.style.top = `${overlayTop}px`;
-  airCanvas.style.width = `${airWidth}px`;
-  airCanvas.style.height = `${airHeight}px`;
-  const airCtx = airCanvas.getContext("2d");
-  if (!airCtx) return Promise.resolve(false);
 
   const origins = measureSentenceOrigins(chosenCard, data.sentences || [], scrollX, scrollY);
   const hasLongRuns = prepared.some((stroke) => stroke.text.length >= FLIGHT_MIN_RUN_LENGTH);
   const jobs = prepared
     .map((stroke) => {
-      const [startX, startY] = strokeOrigin(stroke, origins, docTextRect, overlayLeft, overlayTop, airHeight);
+      const [docStartX, startY] = strokeOrigin(stroke, origins, docTextRect, overlayTop, airHeight);
       const pts = stroke.points;
       // Pre-scale stroke points once for fast batched landing into `paintCanvas`.
       const scaled = new Float32Array(pts.length);
       for (let index = 0; index < pts.length; index++) scaled[index] = pts[index] * paintScale;
-      const endX = picLeft + pts[0] * screenScale - overlayLeft;
+      const docEndX = picLeft + pts[0] * screenScale;
       const endY = picTop + pts[1] * screenScale - overlayTop;
       const endAngle = Math.atan2(pts[pts.length - 1] - pts[1], pts[pts.length - 2] - pts[0]);
       return {
         stroke,
         scaled,
         bandKey: Math.max(1, Math.round(stroke.band * UNCOVER_BAND_SCALE * paintScale)),
-        startX,
+        docStartX,
+        docEndX,
+        startX: 0,
         startY,
-        endX,
+        endX: 0,
         endY,
         endAngle,
         endScale: clamp((stroke.size * screenScale) / FLIGHT_FONT_PX, MIN_LAND_SCALE, MAX_LAND_SCALE),
@@ -1401,7 +1397,7 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
     .sort((first, second) => second.stroke.band - first.stroke.band);
 
   // Thin flying phrases evenly when a painting has many strokes so the air stays readable and fast.
-  const maxAirWords = window.innerWidth < NARROW_PAINTING ? FLIGHT_MAX_AIR_WORDS_NARROW : FLIGHT_MAX_AIR_WORDS_WIDE;
+  const maxAirWords = wideScreen ? FLIGHT_MAX_AIR_WORDS_WIDE : FLIGHT_MAX_AIR_WORDS_NARROW;
   const flyers = jobs.filter((job) => job.flies);
   if (flyers.length > maxAirWords) {
     const keepRatio = maxAirWords / flyers.length;
@@ -1438,6 +1434,38 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
       }
     }
   }
+
+  // Position `.flight` in document coordinates so scrolling moves words and picture together;
+  // on wide screens widen horizontally to cover every flying phrase's reach, clamped to page edges.
+  let leftBound = Math.min(picLeft, cardRect.left + scrollX) - OVERLAY_PAD_X;
+  let rightBound = Math.max(picRight, cardRect.right + scrollX) + OVERLAY_PAD_X;
+  if (wideScreen) {
+    for (const job of jobs) {
+      if (!job.flies || !job.slot) continue;
+      const reach = job.slot.radius * Math.max(1, job.endScale) + DIRTY_RECT_PAD;
+      leftBound = Math.min(leftBound, Math.min(job.docStartX, job.docEndX) - reach);
+      rightBound = Math.max(rightBound, Math.max(job.docStartX, job.docEndX) + reach);
+    }
+  }
+  const overlayLeft = Math.max(0, Math.floor(leftBound));
+  const overlayRight = Math.min(docWidth, Math.ceil(rightBound));
+  const airWidth = Math.max(1, overlayRight - overlayLeft);
+  for (const job of jobs) {
+    job.startX = job.docStartX - overlayLeft;
+    job.endX = job.docEndX - overlayLeft;
+  }
+
+  const airCanvas = document.createElement("canvas");
+  airCanvas.className = "flight";
+  airCanvas.setAttribute("aria-hidden", "true");
+  airCanvas.width = Math.round(airWidth * dpr);
+  airCanvas.height = Math.round(airHeight * dpr);
+  airCanvas.style.left = `${overlayLeft}px`;
+  airCanvas.style.top = `${overlayTop}px`;
+  airCanvas.style.width = `${airWidth}px`;
+  airCanvas.style.height = `${airHeight}px`;
+  const airCtx = airCanvas.getContext("2d");
+  if (!airCtx) return Promise.resolve(false);
 
   const setupMs = performance.now() - setupStart;
   const pace = new Pace(setupMs);
@@ -1544,7 +1572,7 @@ function runFlight(chosenCard, chosenCanvasBox, chosenImg, data, signal) {
           airCtx.setTransform(cos, sin, -sin, cos, px, py);
           airCtx.drawImage(sprite.sheet, slot.sx, slot.sy, slot.sw, slot.sh, 0, -slot.dh / 2, slot.dw, slot.dh);
 
-          const reach = slot.radius * zoom * dpr + 4;
+          const reach = slot.radius * zoom * dpr + DIRTY_RECT_PAD;
           if (px - reach < minX) minX = px - reach;
           if (py - reach < minY) minY = py - reach;
           if (px + reach > maxX) maxX = px + reach;
@@ -1593,6 +1621,27 @@ function wireVoteForm(form) {
   let submitting = false;
   let bypassSubmit = false;
   let handedToBrowser = false;
+  let handoverTimer = null;
+
+  const resetForm = () => {
+    if (handoverTimer !== null) {
+      clearTimeout(handoverTimer);
+      handoverTimer = null;
+    }
+    submitting = false;
+    bypassSubmit = false;
+    handedToBrowser = false;
+    form.removeAttribute("aria-busy");
+    for (const button of form.querySelectorAll("button")) {
+      button.disabled = false;
+      button.classList.remove("sending");
+    }
+  };
+
+  const onPageShow = (event) => {
+    if (event.persisted && form.isConnected) resetForm();
+  };
+  window.addEventListener("pageshow", onPageShow);
 
   form.addEventListener("submit", async (event) => {
     if (bypassSubmit) {
@@ -1647,16 +1696,24 @@ function wireVoteForm(form) {
 
     const newMain = doc?.querySelector("main") ?? null;
     if (!newMain || !currentMain) {
-      // Hand the form to the browser once, then keep every button locked while that POST is in flight.
+      // Hand the form to the browser once, locking buttons while that POST runs and freeing them if the page stays.
       handedToBrowser = true;
-      submitter.disabled = false;
-      bypassSubmit = true;
-      form.requestSubmit(submitter);
-      for (const button of buttons) button.disabled = true;
+      try {
+        submitter.disabled = false;
+        bypassSubmit = true;
+        form.requestSubmit(submitter);
+        for (const button of buttons) button.disabled = true;
+        handoverTimer = setTimeout(() => {
+          if (form.isConnected) resetForm();
+        }, HANDOVER_RESET_MS);
+      } catch {
+        resetForm();
+      }
       return;
     }
 
     // Replace the page's content with the server's answer; never synthesize author names here.
+    window.removeEventListener("pageshow", onPageShow);
     currentMain.replaceWith(newMain);
 
     // Everything after replacement stands in one try so any fault leaves the server's page intact.
