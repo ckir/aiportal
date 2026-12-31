@@ -10,9 +10,19 @@ https://preview.kirgoussios.com {
 	log aiportal {
 		output discard
 	}
-	# on every address: the name becomes publicly known through its certificate
-	basic_auth {
-		preview @PASSWORD_HASH@
+	# On every address: the name becomes publicly known through its certificate. For an unknown user Caddy checks
+	# a slow hash of its own, whatever ours costs, so any name but "preview" ("cHJldmlldz..." in the header) is
+	# refused before that.
+	route {
+		@stranger {
+			header Authorization *
+			not vars_regexp {header.Authorization} "^Basic cHJldmlldz[opqr]"
+		}
+		header @stranger WWW-Authenticate "Basic realm=restricted"
+		respond @stranger 401
+		basic_auth {
+			preview @PASSWORD_HASH@
+		}
 	}
 	encode zstd gzip
 	header Strict-Transport-Security "max-age=31536000"

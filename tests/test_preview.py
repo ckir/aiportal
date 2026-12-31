@@ -1,10 +1,13 @@
 """The private preview: its database, a copy without readers and without open duels, and its files."""
 
+import base64
 import json
+import math
 import re
 import runpy
 import shutil
 import subprocess
+import sys
 import tomllib
 from contextlib import closing
 from datetime import timedelta
@@ -43,6 +46,7 @@ from aiportal.db import from_db, open_db, open_db_frontdesk, to_db, transaction
 from aiportal.frontdesk import wsgi
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import load_frontdesk_config
+from aiportal.frontdesk.store import list_matchups
 from aiportal.paintings import EngineFailed, visible_answer, visible_face
 from aiportal.roster import Editor, Roster
 
@@ -99,7 +103,8 @@ def seed_open_duels(db):
     for language, sources in (("en", ()), ("el", (("translation", translation),))):
         painting = add_painting(db, editor_id="alpha-1", language=language, entry_id=entries["alpha-1"],
                                 sources=(("entry", entries["alpha-1"]), *sources))
-        db.execute("UPDATE painting SET large = ? WHERE id = ?", (f"{MARK} painting".encode(), painting))
+        # Over many pages, as a real one: more than the new rows can fill again.
+        db.execute("UPDATE painting SET large = ? WHERE id = ?", (f"{MARK} painting ".encode() * 20_000, painting))
     making = add_matchup(db, editors=("zqhidden-1", "beta-2"), state="open", prompt=f"{MARK} next prompt?",
                          texts=[f"{MARK} next answer.", f"{MARK} next answer too."])
     at = to_db(T0)
@@ -202,7 +207,7 @@ def test_nothing_of_an_open_duel_is_in_the_copy(live, source, target):
         numbers = {number for (number,) in rows(db, "SELECT id FROM entry")}
         assert not numbers & entries
         for sql in ("SELECT matchup_id FROM entry", "SELECT matchup_id FROM assignment",
-                    "SELECT piece_id FROM translation WHERE kind = 'duel'",
+                    "SELECT matchup_id FROM reaction", "SELECT piece_id FROM translation WHERE kind = 'duel'",
                     "SELECT piece_id FROM translation_failure WHERE kind = 'duel'"):
             assert {number for (number,) in rows(db, sql)} <= kept, sql
         for sql in ("SELECT entry_id FROM painting WHERE entry_id IS NOT NULL",
@@ -216,7 +221,7 @@ def test_nothing_of_an_open_duel_is_in_the_copy(live, source, target):
         assert rows(db, "PRAGMA foreign_key_check") == []
         # VACUUM leaves no page free: what is deleted would stand in one.
         assert rows(db, "PRAGMA freelist_count") == [(0,)]
-        assert rows(db, "PRAGMA journal_mode") == [("delete",)]
+        assert rows(db, "PRAGMA journal_mode") == [("wal",)]  # as the live one
 
 
 def test_a_duel_that_closes_while_the_copy_is_made_counts_as_open(live, source, target):
@@ -242,7 +247,7 @@ def test_a_duel_without_a_closing_time_counts_as_open(live, source, target):
 
 
 def test_no_reader_is_in_the_copy(live, source, target):
-    """Also none of a duel that has closed but has not been erased yet: it still has its salt and its numbers."""
+    """The votes stay as the site keeps them after a closing. Also none of a duel that has closed but has not been erased yet: it still has its salt and its numbers."""
     seed_site(live)
     numbers = [counting.agree(live, T0).number for _ in range(3)]
     kept = [value for row in rows(live, "SELECT reader_id, range_digest FROM reaction") for value in row]
@@ -253,7 +258,8 @@ def test_no_reader_is_in_the_copy(live, source, target):
     content = target.read_bytes()
     assert [text for text in (*numbers, *kept, "s" * 32) if text.encode() in content] == []
     with closing(open_db_frontdesk(target)) as db:
-        for table in ("reaction", "counted_reader", "counted_day"):
+        assert rows(db, "SELECT count(*), count(reader_id), count(range_digest) FROM reaction") == [(6, 0, 0)]
+        for table in ("counted_reader", "counted_day"):
             assert rows(db, f"SELECT count(*) FROM {table}") == [(0,)], table
         salts = [salt for (salt,) in rows(db, "SELECT range_salt FROM matchup WHERE range_salt IS NOT NULL")]
         assert len(salts) == len(set(salts)) == 2
@@ -316,7 +322,33 @@ def test_the_copied_duels_can_be_voted_on_and_the_faces_stay(live, source, targe
         assert {client.get(address.replace(".webp", ".json")).status_code for address in paintings} == {200}
         assert texts[matchup] == {f"An answer by {editor}.": editor for editor in NAMES}
     with closing(open_db_frontdesk(target)) as db:
-        assert rows(db, "SELECT kind, counted FROM reaction") == [("vote", 1)] * 2
+        assert rows(db, "SELECT kind, counted FROM reaction WHERE reader_id IS NOT NULL") == [("vote", 1)] * 2
+
+
+def test_a_closed_duel_shows_the_results_it_had_and_its_copy_begins_without_votes(live, source, target, visit):
+    closed = seed_site(live)
+    live.execute("UPDATE reaction SET counted = 0 WHERE id = 1")
+    clock = Clock()
+
+    def results(db_file):
+        visit(db_file, clock)
+        pages = [text_of(browser().get(f"{language}/matchup/{duel}")) for duel in closed for language in ("", "/el")]
+        with closing(open_db_frontdesk(db_file)) as db:
+            votes = rows(db, "SELECT matchup_id, kind, entry_id, counted, entry_order, created_at, language"
+                             " FROM reaction ORDER BY id")
+            shown = {view.id: [entry.votes for entry in view.entries] for view in list_matchups(db)}
+        return pages, votes, shown
+
+    pages, votes, shown = results(source)
+    assert list(shown.values()) == [[2, 1, 0], [1, 1, 0]]
+
+    prepare(source, target)
+
+    copied_pages, copied_votes, copied = results(target)
+    assert copied_pages == pages
+    assert copied_votes == votes
+    assert {duel: copied.pop(duel) for duel in closed} == shown
+    assert list(copied.values()) == [[0, 0, 0]] * 2
 
 
 def test_the_newest_whole_duels_are_copied_and_no_more_than_asked(live, source, target):
@@ -578,8 +610,16 @@ def test_the_caddy_block_holds_exactly_the_expected_lines():
         "https://preview.kirgoussios.com {",
         *_LIVE,
         *_NO_LOG,
+        "route {",
+        "@stranger {",
+        "header Authorization *",
+        'not vars_regexp {header.Authorization} "^Basic cHJldmlldz[opqr]"',
+        "}",
+        'header @stranger WWW-Authenticate "Basic realm=restricted"',
+        "respond @stranger 401",
         "basic_auth {",
         "preview @PASSWORD_HASH@",
+        "}",
         "}",
         "encode zstd gzip",
         'header Strict-Transport-Security "max-age=31536000"',
@@ -599,6 +639,15 @@ def test_the_caddy_block_holds_exactly_the_expected_lines():
         "redir https://preview.kirgoussios.com{uri} permanent",
         "}",
     ]
+
+
+def test_only_the_users_name_reaches_the_password_check():
+    [pattern] = re.findall(r'"(\^Basic [^"]+)"', (_PREVIEW / "Caddyfile.part").read_text(encoding="utf-8"))
+    for user, passes in (("preview", True), ("previe", False), ("preview1", False), ("previewer", False),
+                         ("Preview", False), ("admin", False), ("", False)):
+        for password in ("", "a", "~~~", "\u03b1\u03b2"):
+            header = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+            assert bool(re.search(pattern, header)) is passes, (user, password)
 
 
 def _blocks():
@@ -624,11 +673,26 @@ def test_taking_the_block_out_of_the_caddyfile_leaves_it_as_it_was():
     assert left.stdout == before + after
 
 
+def test_the_password_is_random_enough_for_a_quick_hash():
+    [block] = [block for block in _blocks() if "hash-password" in block]
+    [code] = re.findall(r"python3 -c '([^']+)'", block)
+    made = [subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+            for _ in range(2)]
+    [letters] = re.findall(r'choice\("(\w+)"\)', code)
+    assert len(set(letters)) == len(letters) and not set(letters) & set("0o1il5s2z8bvq9")
+    assert made[0] != made[1]
+    for password in made:
+        assert re.fullmatch(rf"[{letters}]{{4}}(-[{letters}]{{4}}){{3}}", password)
+    assert 16 * math.log2(len(letters)) >= 64
+    assert "caddy hash-password --algorithm bcrypt --bcrypt-cost 8" in block
+
+
 def test_the_look_afterwards_names_every_place():
     look = _blocks()[-1]
     for place in ("/var/lib/aiportal-preview", "/var/lib/private/aiportal-preview", "/run/aiportal-preview-conf",
                   "/run/aiportal-preview", "/opt/aiportal-preview", "/run/systemd/system/aiportal-preview.service",
-                  "/run/systemd/system/aiportal-preview.socket", "/etc/caddy/Caddyfile", "aiportal-preview-end"):
+                  "/run/systemd/system/aiportal-preview.socket", "/etc/caddy/Caddyfile", "aiportal-preview-end.timer",
+                  "aiportal-preview-end.service", "worktree /opt/aiportal-preview"):
         assert re.search(rf"{re.escape(place)}(?![\w-])", look), place
 
 

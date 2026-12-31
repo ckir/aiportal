@@ -1,5 +1,5 @@
-"""Makes the preview's database: a copy of the live one without its readers and without the duels whose
-voting is open, and with some closed duels opened again as new ones, to be voted on.
+"""Makes the preview's database: a copy of the live one without its readers' numbers and without the duels
+whose voting is open, and with some closed duels opened again as new ones, to be voted on.
 
     /opt/aiportal-preview/.venv/bin/python prepare_db.py SOURCE.db TARGET.db [--duels 4]
 
@@ -83,7 +83,7 @@ _ENTRIES = f"(SELECT id FROM entry WHERE matchup_id IN {_DUELS})"
 # In this order: what refers to a row goes before it. Parts and sources go with their translation and painting.
 _DELETIONS = (
     "DELETE FROM note",  # free text, which can name anybody
-    "DELETE FROM reaction",
+    f"DELETE FROM reaction WHERE matchup_id NOT IN {_DUELS}",
     "DELETE FROM counted_day",
     "DELETE FROM counted_reader",
     f"DELETE FROM translation WHERE kind = 'duel' AND piece_id NOT IN {_DUELS}",
@@ -252,6 +252,10 @@ def _write_out(db: sqlite3.Connection, target: Path) -> None:
                 raise PrepareError("the new file fails SQLite's check")
             if written.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise PrepareError("the new file has a row that refers to none")
+        # The live database's mode, which the front desk does not set. Closed again, the file stands alone.
+        with closing(sqlite3.connect(target, isolation_level=None)) as written:
+            if written.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
+                raise PrepareError("the new file cannot be put into WAL mode")
     except BaseException:
         for suffix in _COMPANIONS:
             target.with_name(target.name + suffix).unlink(missing_ok=True)
@@ -269,7 +273,8 @@ def prepare(source: Path, target: Path, *, duels: int, clock: Callable[[], datet
     with closing(_copied(source)) as db:
         with transaction(db):
             db.execute(_KEEP, (to_db(now),))
-            # Voters' numbers were made with it. The copies get their own.
+            # As `erase` leaves a closed duel, but in every duel: one may have closed without a firing since.
+            db.execute("UPDATE reaction SET reader_id = NULL, range_digest = NULL")
             db.execute("UPDATE matchup SET range_salt = NULL")
             # Before the deletions, so that no new number is one that an open duel had.
             again = _to_open_again(db, duels)
