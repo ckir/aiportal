@@ -170,7 +170,6 @@ def test_every_page_fits_every_width_and_says_nothing_to_the_console(site, play)
 # The front page
 
 
-@waits_for(3)
 @pytest.mark.parametrize("path", ["/", "/el/"], ids=["en", "el"])
 def test_the_front_page_is_light_enough_for_a_phone(play, path):
     seen = play("front-weight", path=path)
@@ -185,7 +184,6 @@ def test_the_front_page_is_light_enough_for_a_phone(play, path):
     assert ("text-greek" in asked) == (path == "/el/")
 
 
-@waits_for(3)
 @pytest.mark.parametrize(("path", "prompt"), [("/", PROMPT), ("/el/", PROMPT_EL)], ids=["en", "el"])
 def test_a_phone_first_shows_the_prompt_an_opening_and_the_whole_face(play, path, prompt):
     seen = play("first-view", path=path, prompt=prompt)
@@ -198,7 +196,6 @@ def test_a_phone_first_shows_the_prompt_an_opening_and_the_whole_face(play, path
     assert seen["face"]["height"] > 0
 
 
-@waits_for(3)
 def test_the_face_is_whole_at_once_for_who_wants_no_motion(play):
     seen = play("front-calm", path="/")
     assert seen["calm"]["face"] is not None, "no face in .frame .zoom"
