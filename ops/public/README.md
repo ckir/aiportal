@@ -202,6 +202,42 @@ once the site is right:
 rm -f /var/lib/aiportal/aiportal.db.replaced /var/lib/aiportal/aiportal.db.replaced-wal /var/lib/aiportal/aiportal.db.replaced-shm /var/lib/aiportal/aiportal.db.replaced-journal
 ```
 
+### Before the release with the gallery
+
+The site's texts travel compressed: one line of the Caddyfile, which the release does not install. In the working
+repository, with `COMMIT` checked out, first the difference:
+
+```sh
+diff /etc/caddy/Caddyfile ops/public/Caddyfile
+```
+
+The only difference must be one added line, `encode zstd gzip` under `request_header -Incremental`, in the block of
+`https://kirgoussios.com`. If there is anything else, or nothing, stop here. Otherwise:
+
+```sh
+old="/etc/caddy/Caddyfile.before-gallery-$(date -u +%Y%m%dT%H%M%SZ)" &&
+  new="$(mktemp -d)" && chmod 755 "$new" && install -m 644 ops/public/Caddyfile "$new/Caddyfile" &&
+  sudo test ! -e "$old" && sudo cp -p /etc/caddy/Caddyfile "$old" && echo "kept: $old" &&
+  sudo -u caddy caddy validate --adapter caddyfile --config "$new/Caddyfile" &&
+  sudo install -o root -g root -m 644 "$new/Caddyfile" /etc/caddy/Caddyfile &&
+  sudo systemctl reload caddy &&
+  rm -rf -- "$new"
+```
+
+The way back, if the site or the machine's other site does not answer afterwards. `CADDYFILE_COPY` is
+the file named after `kept:` above:
+
+```sh
+sudo install -o root -g root -m 644 CADDYFILE_COPY /etc/caddy/Caddyfile &&
+  sudo systemctl reload caddy
+```
+
+That the texts now travel compressed shows in a `content-encoding: zstd` line of the answer to:
+
+```sh
+curl -sSI -H 'Accept-Encoding: zstd' https://kirgoussios.com/about
+```
+
 ## Going back
 
 To take the site back to the old arrangement, the owner runs:
