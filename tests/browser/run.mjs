@@ -1,0 +1,794 @@
+// The scenarios of tests/test_frontdesk_browser.py, played in one Chrome: `node run.mjs URL`.
+//
+// One JSON object a line comes in, {"scenario": …, "path": …}, and one goes out for it: what was seen.
+// Nothing is judged here but that a page lacks what a scenario needs: {"missing": …}. {"error": …} is a
+// fault of these tools. With AIPORTAL_BROWSER_SHOTS=folder every scenario leaves pictures of its pages there.
+
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+import { launch, Missing } from "./cdp.mjs";
+
+const SITE = process.argv[2];
+const SHOTS = process.env.AIPORTAL_BROWSER_SHOTS;
+const PHONE = { width: 360, height: 740, scale: 3, touch: true };
+const TALL_PHONE = { width: 390, height: 844, scale: 3, touch: true };
+const DESK = { width: 1440, height: 900 };
+const PRESSES = 4; // of an arrow key before the next look: 88 units, less than any stroke of the tests is long
+const PAINTING = 2048; // the side of the square in which strokes are measured
+
+const last = (list) => list[list.length - 1];
+const pathOf = (url) => url.slice(SITE.length);
+
+/** Runs in the page ahead of its own scripts: what the scenarios ask with, and a record of what comes and goes. */
+function eyes() {
+  const words = (element) => element?.textContent.replace(/\s+/g, " ").trim() ?? null;
+
+  const opacity = (element) => {
+    let through = 1;
+    for (let one = element; one; one = one.parentElement) through *= Number(getComputedStyle(one).opacity);
+    return through;
+  };
+
+  const visible = (element) => {
+    if (!element?.checkVisibility({ visibilityProperty: true })) return false;
+    const { width, height } = element.getBoundingClientRect();
+    return width > 0 && height > 0 && opacity(element) > 0.99;
+  };
+
+  const onScreen = (element) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    return bottom > top && top >= -1 && bottom <= innerHeight + 1;
+  };
+
+  /** What is drawn on a canvas, from a small copy of it: the page's own context stays as it is. */
+  const drawing = (canvas) => {
+    const part = Math.min(1, 300 / Math.max(canvas.width, canvas.height, 1));
+    const copy = document.createElement("canvas");
+    copy.width = Math.max(1, Math.round(canvas.width * part));
+    copy.height = Math.max(1, Math.round(canvas.height * part));
+    const context = copy.getContext("2d", { willReadFrequently: true });
+    if (canvas.width && canvas.height) context.drawImage(canvas, 0, 0, copy.width, copy.height);
+    const pixels = new Uint32Array(context.getImageData(0, 0, copy.width, copy.height).data.buffer);
+    let painted = 0;
+    let sum = 0;
+    for (const pixel of pixels) {
+      if (pixel >>> 24) painted++;
+      sum = (Math.imul(sum, 31) + pixel) | 0;
+    }
+    return { painted, pixels: pixels.length, colours: new Set(pixels).size, sum };
+  };
+
+  const frames = async (count) => {
+    for (let one = 0; one < count; one++) await new Promise((resolve) => frame(resolve));
+  };
+
+  const cards = () =>
+    [...document.querySelectorAll("main article")].map((card) => {
+      const picture = card.querySelector("img");
+      return {
+        name: words(card.querySelector("h2")),
+        text: words(card.querySelector(".text")),
+        all: words(card),
+        picture: picture && { loaded: picture.complete && picture.naturalWidth > 0, visible: visible(picture) },
+      };
+    });
+
+  /** The page of a duel after a vote, once nothing on it moves or is missing any more. */
+  const finished = () =>
+    Boolean(document.querySelector(".reaction")) &&
+    !document.querySelector(".flight, main canvas") &&
+    [...document.querySelectorAll("main article img")].every((picture) => picture.complete && visible(picture));
+
+  const chosenPlace = (number) => {
+    const place = document.querySelector(`#card-${number} .canvas`);
+    return Boolean(place) && onScreen(place);
+  };
+
+  const flightCanvas = () => {
+    const flight = document.querySelector(".flight");
+    return flight?.matches("canvas") ? flight : (flight?.querySelector("canvas") ?? null);
+  };
+
+  /** Two looks at the flying words, the second 400 ms after the first. Null where none fly in time. */
+  const twoLooks = async (number) => {
+    const look = () => {
+      const canvas = flightCanvas();
+      const focus = document.activeElement.matches(".reaction");
+      return canvas && { ...drawing(canvas), place: chosenPlace(number), focus };
+    };
+    for (const end = performance.now() + 4000; performance.now() < end; await frames(1)) {
+      const first = look();
+      if (!first?.painted) continue;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return [first, look()];
+    }
+    return null;
+  };
+
+  // What comes and goes, in milliseconds of the page's clock. It is seen here at once, not when somebody asks.
+  const record = { sent: null, answered: null, flights: [], breaking: [], frames: [] };
+  const frame = window.requestAnimationFrame.bind(window); // the browser's own, whatever a test does to the page's
+
+  const countFrames = (before) =>
+    frame((now) => {
+      if (before) record.frames.push(Math.round(now - before));
+      if (document.querySelector(".flight")) countFrames(now);
+    });
+
+  const noteChange = () => {
+    const now = performance.now();
+    if (document.querySelector(".reaction")) record.answered ??= now;
+    const flying = Boolean(document.querySelector(".flight"));
+    const flight = record.flights.at(-1);
+    if (flying && (!flight || flight.to)) {
+      record.flights.push({ from: now, to: null });
+      countFrames(null);
+    }
+    if (!flying && flight && !flight.to) flight.to = now;
+    for (const card of document.querySelectorAll(".card.breaking")) {
+      if (!record.breaking.includes(card.id)) record.breaking.push(card.id);
+    }
+  };
+
+  const everything = { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] };
+  new MutationObserver(noteChange).observe(document, everything);
+  addEventListener("submit", () => (record.sent ??= performance.now()), true);
+
+  window.eyes = {
+    cards, chosenPlace, drawing, finished, frames, onScreen, opacity, record, twoLooks, visible, words,
+  };
+}
+
+async function open(browser, path, options) {
+  const page = await browser.open("about:blank", options);
+  await page.before(eyes);
+  await page.go(SITE + path);
+  return page;
+}
+
+/** Said at once, without waiting for something that no script will bring. */
+async function needScript(page) {
+  const found = await page.evaluate(() => Boolean(document.querySelector('script[type="module"][src]')));
+  if (!found) throw new Missing("the page has no script");
+}
+
+const shots = new Map(); // how many of each name
+
+/** Every scenario ends with one of each page it leaves; these calls are for moments on the way. */
+async function shoot(page, name) {
+  if (!SHOTS) return;
+  const number = (shots.get(name) ?? 0) + 1;
+  shots.set(name, number);
+  await page.screenshot(join(SHOTS, `${name}-${number}.png`));
+}
+
+// Any page
+
+/** All pages at all widths in one tab: what does not fit, what the console says, what is asked for elsewhere. */
+async function sweep(browser, { paths, widths }) {
+  const page = await browser.open("about:blank", DESK);
+  const seen = [];
+  for (const path of paths) {
+    page.clear();
+    await page.resize({ width: widths[0] });
+    await page.go(SITE + path);
+    const tooWide = [];
+    for (const width of widths) {
+      await page.resize({ width });
+      await page.until((wanted) => innerWidth === wanted, `a width of ${width}`, 3000, width);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+      if (wide > width) tooWide.push({ width, wide });
+      await shoot(page, `page${path.replaceAll("/", "_")}-${width}`);
+    }
+    const elsewhere = page.requests().map(({ url }) => url).filter((url) => !url.startsWith(`${SITE}/`));
+    seen.push({ path, tooWide, elsewhere, messages: page.messages() });
+  }
+  return { seen };
+}
+
+// The front page
+
+async function frontWeight(browser, { path }) {
+  const page = await open(browser, path, PHONE);
+  await page.quiet();
+  const fonts = await page.evaluate(() =>
+    [...document.fonts].filter(({ status }) => status === "loaded").map(({ family }) => family.replaceAll('"', "")),
+  );
+  return { fonts, requests: page.requests().map(({ url, bytes }) => ({ path: pathOf(url), bytes })) };
+}
+
+/** The bottoms of what the first view must hold. The opening is the first long link after the prompt. */
+async function firstView(browser, { path, prompt }) {
+  const page = await open(browser, path, TALL_PHONE);
+  await page.quiet();
+  return page.evaluate((wanted) => {
+    const links = [...document.querySelectorAll("main a")];
+    const firstLine = (element) => {
+      const text = document.createRange();
+      text.selectNodeContents(element);
+      const box = [...text.getClientRects()].find(({ width }) => width > 0);
+      return box ? { top: box.top, bottom: box.bottom } : null;
+    };
+    const heading = links.findIndex((link) => eyes.words(link) === wanted);
+    const opening = links.slice(heading + 1).find((link) => eyes.words(link).length > 40);
+    const face = document.querySelector(".frame")?.getBoundingClientRect();
+    const whole = links[heading]?.getBoundingClientRect();
+    return {
+      height: innerHeight,
+      scrolled: scrollY,
+      prompt: whole ? { top: whole.top, bottom: whole.bottom } : null,
+      opening: opening && links[heading].href === opening.href ? firstLine(opening) : null,
+      face: face ? { top: face.top, bottom: face.bottom, width: face.width, height: face.height } : null,
+    };
+  }, prompt);
+}
+
+/** The opening of the large face: for a reader who wants no motion, and for everyone else. */
+async function frontCalm(browser, { path }) {
+  const look = () => {
+    const edges = (selector) => {
+      const box = document.querySelector(selector)?.getBoundingClientRect();
+      return box ? [box.left, box.top, box.right, box.bottom].map(Math.round) : null;
+    };
+    const running = document.getAnimations().filter(({ playState }) => playState === "running").length;
+    return { running, all: document.getAnimations().length, frame: edges(".frame"), face: edges(".frame .zoom img") };
+  };
+  const calm = await open(browser, path, { ...DESK, calm: true });
+  const lively = await open(browser, path, DESK);
+  return { calm: await calm.evaluate(look), lively: await lively.evaluate(look) };
+}
+
+// The vote
+
+async function keyboardVote(browser, { path }) {
+  const page = await open(browser, path, { ...DESK, script: false });
+  const at = () => {
+    const { localName, value } = document.activeElement;
+    return localName === "button" ? value : localName;
+  };
+  const walk = async (end) => {
+    const passed = [];
+    for (let step = 0; step < 60; step++) {
+      await page.key("Tab");
+      const place = await page.evaluate(at);
+      if (/^\d+$/.test(place)) passed.push(place);
+      if (place === end) return passed;
+    }
+    throw new Missing(`Tab never comes to the button "${end}"`);
+  };
+  const order = await walk("skip");
+  await page.reload();
+  await walk("2");
+  const text = await page.evaluate(() => document.activeElement.closest("article").querySelector(".text").textContent);
+  await page.key("Enter");
+  await page.until(() => !document.querySelector("form button[value='1']"), "the page after the vote");
+  await allPictures(page);
+  await page.evaluate(eyes); // it does not run ahead of a page without scripts
+  return { order, text: text.replace(/\s+/g, " ").trim(), cards: await page.evaluate(() => eyes.cards()) };
+}
+
+/** The browser may fetch a picture only some time after the page. */
+function allPictures(page) {
+  const loaded = () => [...document.querySelectorAll("main article img")].every(({ naturalWidth }) => naturalWidth > 0);
+  return page.until(loaded, "all pictures", 5000);
+}
+
+const button = (choice) => (choice === "skip" ? "button[value='skip']" : `#card-${choice} button`);
+
+async function press(page, choice) {
+  await needScript(page);
+  page.clear();
+  await page.click(button(choice));
+}
+
+/** Waits for the finished page and tells what stands on it and what happened on the way. */
+async function outcome(page, limit = 6000) {
+  await page.until(() => document.querySelector(".reaction"), "the page after the vote");
+  await page.until(() => eyes.finished(), "the names and all pictures, without any overlay", limit);
+  const seen = await page.evaluate(() => ({
+    now: performance.now(),
+    path: location.pathname,
+    focus: document.activeElement.matches(".reaction"),
+    cards: eyes.cards(),
+    seals: document.querySelectorAll(".seal").length,
+    animations: document.getAnimations().length,
+    wide: document.documentElement.scrollWidth,
+    record: eyes.record,
+  }));
+  return { ...seen, messages: page.messages(), posts: page.requests().filter(({ method }) => method === "POST") };
+}
+
+/** The last card's button, by Enter, on a phone. */
+async function vote(browser, { path }) {
+  const page = await open(browser, path, PHONE);
+  await needScript(page);
+  const chosen = await page.evaluate(() => document.querySelectorAll("main article").length);
+  await page.box(button(chosen), true);
+  await page.evaluate((selector) => document.querySelector(selector).focus(), button(chosen));
+  page.clear();
+  await page.key("Enter");
+  const looks = await page.evaluate((number) => eyes.twoLooks(number), chosen);
+  if (!looks) throw new Missing("no words fly");
+  await shoot(page, "vote-flying");
+  const seen = await outcome(page);
+  const place = await page.evaluate((number) => eyes.chosenPlace(number), chosen);
+  return { ...seen, looks, place, chosen };
+}
+
+/** Everything but the strokes comes at once. */
+async function voteSlowStrokes(browser, { path }) {
+  const page = await open(browser, path, PHONE);
+  await page.delay("*.json", 10_000);
+  await press(page, 3);
+  await page.until(() => document.querySelector(".reaction"), "the page after the vote");
+  const atOnce = () => {
+    const { answered, breaking } = eyes.record;
+    const focus = document.activeElement.matches(".reaction");
+    if (focus && eyes.chosenPlace(3) && breaking.includes("card-3")) return performance.now() - answered;
+    return false;
+  };
+  const ready = await page.until(atOnce, "the focus, the picture's place on the screen and the breaking seal", 1000);
+  await page.until(() => performance.now() - eyes.record.answered >= 4000, "four seconds", 5000);
+  const finished = await page.evaluate(() => eyes.finished());
+  return { ...(await outcome(page)), ready, finished };
+}
+
+let kept = null; // the page between the two steps of a scenario
+
+/** The page is out of date where its token is spoilt, or voting closes between the steps. */
+async function refused(browser, { path, step, spoil }) {
+  if (step !== "vote") {
+    kept = await open(browser, path, DESK);
+    await needScript(kept);
+  }
+  if (step === "open") return {};
+  const page = kept;
+  if (spoil) await page.evaluate(() => void (document.querySelector("input[name=token]").value = "spoilt"));
+  await press(page, 1);
+  await page.until(() => !document.querySelector("form button"), "the page of the refusal");
+  const seen = await page.evaluate(() => ({
+    message: eyes.words(document.querySelector("main .notice")),
+    focus: document.activeElement.matches(".notice"),
+    path: location.pathname,
+  }));
+  await page.reload();
+  const { url, status } = last(page.requests().filter(({ type }) => type === "Document"));
+  return { ...seen, reloaded: { path: pathOf(url), status } };
+}
+
+/** The first POST goes wrong: it finds no server, or a gateway answers for the site. */
+async function votePostFails(browser, { path, fault }) {
+  const page = await open(browser, path, DESK);
+  const once = { once: true, method: "POST" };
+  if (fault === "blocked") await page.block("*/react", once);
+  else await page.answer("*/react", 502, "<!doctype html><title>502</title><p>Bad gateway", once);
+  await press(page, 2);
+  return outcome(page);
+}
+
+/** What the vote does not need fails. */
+async function voteWithout(browser, { path, without }) {
+  const page = await browser.open("about:blank", DESK);
+  await page.before(eyes);
+  if (without === "strokes") await page.block("*.json");
+  if (without === "picture") await page.block("*/answers/2/*.webp");
+  if (without === "canvas") await page.before(breakCanvas);
+  if (without === "drawing") await page.before(breakDrawing);
+  await page.go(SITE + path);
+  await press(page, 2);
+  return outcome(page);
+}
+
+/** No canvas can be had at all. */
+function breakCanvas() {
+  HTMLCanvasElement.prototype.getContext = () => {
+    throw new Error("no canvas in this test");
+  };
+}
+
+/** Drawing goes wrong only once the flight is there: in a frame, where no `await` hears of it. */
+function breakDrawing() {
+  const { prototype } = CanvasRenderingContext2D;
+  for (const name of ["clearRect", "drawImage", "fill", "fillRect", "fillText", "stroke", "strokeText"]) {
+    const draw = prototype[name];
+    prototype[name] = function (...args) {
+      if (document.querySelector(".flight")) throw new Error("no drawing in this test");
+      return draw.apply(this, args);
+    };
+  }
+}
+
+/** Away while the words fly, and back again. */
+async function voteHistory(browser, { path, front }) {
+  const page = await open(browser, front, DESK);
+  await page.go(SITE + path);
+  await press(page, 1);
+  await page.until(() => document.querySelector(".flight"), "flying words");
+  // A browser that keeps the page itself, not only its address, keeps what stands there after the page's own
+  // `pagehide`. This one does not keep a page of `no-store`, so the page leaves word of it.
+  await page.evaluate(() =>
+    addEventListener("pagehide", () => {
+      sessionStorage.setItem("left", Boolean(document.querySelector(".flight, main canvas")));
+    }),
+  );
+  await page.back();
+  const away = await page.evaluate(() => location.pathname);
+  await page.forward();
+  const again = await page.evaluate(() => ({
+    left: JSON.parse(sessionStorage.getItem("left")),
+    shown: Boolean(document.querySelector(".flight, main canvas")),
+  }));
+  return { ...(await outcome(page)), away, again };
+}
+
+/** What the server sends for the page's address now, card by card, beside what stands on the page. */
+async function sameAsServed(page) {
+  return page.evaluate(async () => {
+    const served = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
+    return {
+      shown: eyes.cards().map(({ all }) => all),
+      served: [...served.querySelectorAll("main article")].map(eyes.words),
+    };
+  });
+}
+
+/** Another tab of the same reader has voted for another answer meanwhile. */
+async function voteSecondTab(browser, { path }) {
+  const first = await open(browser, path, DESK);
+  await needScript(first);
+  const mine = await first.evaluate(() => eyes.cards()[0].text);
+  const second = await first.second("about:blank", DESK);
+  await second.before(eyes);
+  await second.go(SITE + path);
+  const other = await second.evaluate((text) => 1 + eyes.cards().findIndex((card) => card.text !== text), mine);
+  const theirs = await second.evaluate((number) => eyes.cards()[number - 1].text, other);
+  await press(second, other);
+  await second.until(() => document.querySelector(".reaction"), "the page after the vote");
+  await first.show();
+  await press(first, 1);
+  await first.until(() => document.querySelector(".reaction"), "the page after the vote");
+  await first.quiet();
+  return { ...(await outcome(first)), ...(await sameAsServed(first)), mine, theirs };
+}
+
+/** The translation comes between the steps: the page read in English comes back in Greek. */
+async function lateTranslation(browser, { path, step }) {
+  if (step === "open") {
+    kept = await open(browser, path, DESK);
+    await needScript(kept);
+    return { cards: await kept.evaluate(() => eyes.cards()) };
+  }
+  const page = kept;
+  await press(page, 1);
+  await page.until(() => document.querySelector(".reaction"), "the page after the vote");
+  await page.quiet();
+  return { ...(await outcome(page)), ...(await sameAsServed(page)) };
+}
+
+async function skip(browser, { path }) {
+  const page = await open(browser, path, DESK);
+  await press(page, "skip");
+  await page.until(() => document.querySelector(".reaction"), "the page after the skip");
+  await page.quiet();
+  return outcome(page);
+}
+
+async function closedDuel(browser, { path }) {
+  const page = await open(browser, path, DESK);
+  await allPictures(page);
+  await page.quiet();
+  return page.evaluate(() => ({
+    cards: eyes.cards(),
+    seals: document.querySelectorAll(".seal").length,
+    overlays: document.querySelectorAll(".flight, main canvas").length + eyes.record.flights.length,
+  }));
+}
+
+async function voteCalm(browser, { path }) {
+  const page = await open(browser, path, { ...PHONE, calm: true });
+  await press(page, 3);
+  await page.until(() => document.querySelector(".reaction"), "the page after the vote");
+  await page.until(() => eyes.chosenPlace(3), "the chosen card's picture on the screen", 300);
+  await page.quiet();
+  return outcome(page);
+}
+
+/** Every frame comes 90 ms late, as on a phone that is too slow; everything else is as fast as ever. */
+async function voteLateFrames(browser, { path }) {
+  const page = await browser.open("about:blank", DESK);
+  await page.before(eyes);
+  await page.before(lateFrames);
+  await page.go(SITE + path);
+  await press(page, 1);
+  await page.until(() => eyes.record.flights.length, "flying words", 4000);
+  return outcome(page);
+}
+
+function lateFrames() {
+  const ask = window.requestAnimationFrame.bind(window);
+  const forget = window.cancelAnimationFrame.bind(window);
+  const asked = new Map(); // by the timer's number, which the page is given: the browser's, once it is known
+  window.requestAnimationFrame = (draw) => {
+    const timer = setTimeout(() => {
+      asked.set(timer, ask((now) => {
+        asked.delete(timer);
+        draw(now);
+      }));
+    }, 90);
+    return timer;
+  };
+  window.cancelAnimationFrame = (timer) => {
+    clearTimeout(timer);
+    if (asked.has(timer)) forget(asked.get(timer));
+    asked.delete(timer);
+  };
+}
+
+// The glass
+
+const BOX = ".canvas[data-glass]";
+
+async function openGlass(browser, path, options) {
+  const page = await open(browser, path, options);
+  await needScript(page);
+  await page.box(BOX, true);
+  await page.until(() => document.querySelector(".glass"), "the glass");
+  await page.until(() => eyes.drawing(document.querySelector(".glass")).colours > 1, "something drawn in the glass");
+  await page.evaluate(() => eyes.frames(2));
+  return page;
+}
+
+/** Where the glass stands, in points from the painting's corner, and what is drawn in it. */
+function glassNow(page) {
+  return page.evaluate((selector) => {
+    const painting = document.querySelector(selector).getBoundingClientRect();
+    const canvas = document.querySelector(".glass");
+    const glass = canvas.getBoundingClientRect();
+    return {
+      x: glass.left + glass.width / 2 - painting.left,
+      y: glass.top + glass.height / 2 - painting.top,
+      radius: glass.width / 2,
+      side: painting.width,
+      drawing: eyes.drawing(canvas),
+      scrolled: scrollY,
+      path: location.pathname + location.hash,
+      sentence: eyes.words(document.querySelector(".heard blockquote")),
+    };
+  }, BOX);
+}
+
+/** The strokes as the server sends them, each with its middle, its sentence and the place of that sentence. */
+async function strokesOf(page) {
+  return page.evaluate(async (selector) => {
+    const data = await (await fetch(document.querySelector(selector).dataset.strokes)).json();
+    return data.strokes.map(([, , , , number, run, points]) => {
+      const [sentence, original, piece, id] = data.sentences[number];
+      const [label, href, language] = data.pieces[piece];
+      const middle = Math.floor(points.length / 4) * 2;
+      return {
+        run, sentence, original, label, language, id,
+        x: points[middle], y: points[middle + 1],
+        address: `${href}#${id}`, here: href === location.pathname,
+      };
+    });
+  }, BOX);
+}
+
+/** A place of the painting as a point on the screen, scrolled to its middle. */
+function pointOn(page, { x, y }) {
+  return page.evaluate(
+    (selector, across, down) => {
+      const box = () => document.querySelector(selector).getBoundingClientRect();
+      scrollTo({ top: scrollY + box().top + down * box().height - innerHeight / 2, behavior: "instant" });
+      return { x: box().left + across * box().width, y: box().top + down * box().height };
+    },
+    BOX,
+    x / PAINTING,
+    y / PAINTING,
+  );
+}
+
+/** What stands beside the painting. */
+function heard(page) {
+  return page.evaluate(() => {
+    const beside = document.querySelector(".heard");
+    const beneath = beside.querySelector(".beneath");
+    return {
+      visible: eyes.visible(beside),
+      sentence: eyes.words(beside.querySelector("blockquote")),
+      mark: eyes.words(beside.querySelector("blockquote mark")),
+      beneath: eyes.visible(beneath) ? { text: eyes.words(beneath), language: beneath.lang } : null,
+      from: eyes.words(beside.querySelector(".from")),
+      open: beside.querySelector("a.open").getAttribute("href"),
+    };
+  });
+}
+
+/** After a click or Enter: the address, and the element that has the focus. */
+async function opened(page, address) {
+  await page.until(
+    (wanted) => location.pathname + location.hash === wanted && document.activeElement?.id === location.hash.slice(1),
+    `the focus on ${address}`,
+    5000,
+    address,
+  );
+  return page.evaluate(() => ({
+    text: eyes.words(document.activeElement),
+    target: document.activeElement.matches(":target"),
+    onScreen: eyes.onScreen(document.activeElement),
+  }));
+}
+
+const legible = ({ x, y }) => [x, y].every((value) => value > PAINTING / 5 && value < (PAINTING * 4) / 5);
+
+/** The mouse goes to a stroke of this page and to one of the interview, and each is opened by a click. */
+async function glassMouse(browser, { path }) {
+  const visits = [];
+  let start = null;
+  for (const here of [true, false]) {
+    const page = await openGlass(browser, path, DESK);
+    start ??= { ...(await glassNow(page)), heard: await heard(page) };
+    const strokes = await strokesOf(page);
+    const { sentence: first } = await glassNow(page);
+    const wanted = strokes.find((stroke) => stroke.here === here && stroke.sentence !== first && legible(stroke));
+    const point = await pointOn(page, wanted);
+    await page.move(point);
+    await page.until(
+      (sentence) => eyes.words(document.querySelector(".heard blockquote")) === sentence,
+      `the sentence "${wanted.sentence}"`,
+      3000,
+      wanted.sentence,
+    );
+    const beside = await heard(page);
+    await shoot(page, "glass");
+    await page.click(point);
+    visits.push({ wanted, heard: beside, opened: await opened(page, wanted.address), messages: page.messages() });
+  }
+  return { start, visits };
+}
+
+/** Tab to the glass, arrow keys to another sentence, Enter: once for this page, once for the interview's. */
+async function glassKeys(browser, { path }) {
+  const visits = [];
+  for (const here of [true, false]) {
+    const page = await openGlass(browser, path, DESK);
+    const strokes = await strokesOf(page);
+    for (let step = 0; !(await page.evaluate(() => document.activeElement.matches(".glass"))); step++) {
+      if (step === 60) throw new Missing("Tab never comes to the glass");
+      await page.key("Tab");
+    }
+    const start = await glassNow(page);
+    const wanted = await arrowsTo(page, strokes, start, here);
+    const beside = await heard(page);
+    await page.key("Enter");
+    visits.push({ wanted, heard: beside, opened: await opened(page, wanted.address) });
+  }
+  return { visits };
+}
+
+/** Across the painting, a little down, and back, until another sentence of the wanted kind is there. */
+async function arrowsTo(page, strokes, start, here) {
+  const [there, back] = start.x < start.side / 2 ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+  const across = (key) => Array(12).fill(key);
+  const way = [...across(there), "ArrowDown", ...across(back), "ArrowDown", ...across(there)];
+  for (const key of way) {
+    for (let press = 0; press < PRESSES; press++) await page.key(key);
+    await page.evaluate(() => eyes.frames(2));
+    const sentence = await page.evaluate(() => eyes.words(document.querySelector(".heard blockquote")));
+    const found = strokes.find((stroke) => stroke.sentence === sentence && stroke.here === here);
+    if (found && sentence !== start.sentence) return found;
+  }
+  throw new Missing("the arrow keys bring no other sentence");
+}
+
+async function glassPhone(browser, { path }) {
+  const page = await openGlass(browser, path, PHONE);
+  return { start: await glassNow(page) };
+}
+
+async function glassTouch(browser, { path }) {
+  const page = await openGlass(browser, path, PHONE);
+  const strokes = await strokesOf(page);
+  const { sentence } = await glassNow(page);
+  const upperLeft = strokes
+    .filter((stroke) => stroke.sentence !== sentence && legible(stroke))
+    .sort((one, other) => one.x + one.y - other.x - other.y)[0];
+  const farAway = { x: PAINTING * 0.85, y: PAINTING * 0.8 };
+
+  const finger = await pointOn(page, upperLeft);
+  const side = (await glassNow(page)).side;
+  await page.tap(finger);
+  await page.until(
+    (wanted) => eyes.words(document.querySelector(".heard blockquote")) === wanted,
+    "the sentence under the finger",
+    3000,
+    upperLeft.sentence,
+  );
+  const wanted = { x: (upperLeft.x * side) / PAINTING, y: (upperLeft.y * side) / PAINTING };
+  const tapped = { ...(await glassNow(page)), wanted };
+
+  /** The finger goes from `from` by `by`; the glass and the page before and after. */
+  const pull = async (from, by) => {
+    const before = await glassNow(page);
+    await page.drag(from, { x: from.x + by.x, y: from.y + by.y });
+    await stillness(page);
+    return { before, after: await glassNow(page), by };
+  };
+
+  const up = { x: 0, y: -150 };
+  const middle = await pointOn(page, upperLeft);
+  const onGlass = await pull({ x: middle.x, y: middle.y - tapped.radius / 2 }, up);
+  const besideGlass = await pull(await pointOn(page, farAway), up);
+
+  await pointOn(page, upperLeft);
+  const handle = await page.box(".glass-handle");
+  await shoot(page, "glass-touch");
+  const byHandle = await pull(handle, { x: 50, y: -40 });
+
+  const before = await glassNow(page);
+  await page.resize({ height: PHONE.height - 60 });
+  await page.until((height) => innerHeight === height, "the lower screen", 3000, PHONE.height - 60);
+  await page.evaluate(() => eyes.frames(5));
+  return { tapped, onGlass, besideGlass, byHandle, handle, lower: { before, after: await glassNow(page) } };
+}
+
+/** Until the page scrolls no further. */
+function stillness(page) {
+  return page.evaluate(async () => {
+    let still = 0;
+    for (let before = null; still < 8; await eyes.frames(1)) {
+      still = scrollY === before ? still + 1 : 0;
+      before = scrollY;
+    }
+  });
+}
+
+const SCENARIOS = {
+  "sweep": sweep,
+  "front-weight": frontWeight,
+  "first-view": firstView,
+  "front-calm": frontCalm,
+  "keyboard-vote": keyboardVote,
+  "vote": vote,
+  "vote-slow-strokes": voteSlowStrokes,
+  "refused": refused,
+  "vote-post-fails": votePostFails,
+  "vote-without": voteWithout,
+  "vote-history": voteHistory,
+  "vote-second-tab": voteSecondTab,
+  "late-translation": lateTranslation,
+  "skip": skip,
+  "closed-duel": closedDuel,
+  "vote-calm": voteCalm,
+  "vote-late-frames": voteLateFrames,
+  "glass-mouse": glassMouse,
+  "glass-keys": glassKeys,
+  "glass-phone": glassPhone,
+  "glass-touch": glassTouch,
+};
+
+async function play(browser, command) {
+  // Not a second step: whatever a first one left open is of no use any more.
+  if (command.step !== "vote") await browser.closeContexts();
+  let staysOpen = false;
+  try {
+    const seen = await SCENARIOS[command.scenario](browser, command);
+    staysOpen = command.step === "open";
+    return seen;
+  } catch (error) {
+    return error instanceof Missing ? { missing: error.message } : { error: error.stack };
+  } finally {
+    for (const page of browser.pages()) await shoot(page, command.scenario).catch(() => {});
+    if (!staysOpen) await browser.closeContexts();
+  }
+}
+
+const browser = await launch();
+const lines = createInterface({ input: process.stdin });
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => lines.close());
+try {
+  for await (const line of lines) console.log(JSON.stringify(await play(browser, JSON.parse(line))));
+} finally {
+  await browser.close();
+}

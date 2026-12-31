@@ -1,0 +1,498 @@
+"""The site in a real browser: the look, the reading glass and the vote, on wide and narrow screens.
+
+`tests/browser/run.mjs` plays a scenario in headless Chrome and says what it saw; the judging is done here.
+The site is that of `browser_site.py`. To see the pages of one scenario, name a folder for their pictures:
+AIPORTAL_BROWSER_SHOTS=/tmp/shots uv run pytest tests/test_frontdesk_browser.py -k glass_on_a_phone
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from contextlib import suppress
+from pathlib import Path
+
+import pytest
+from browser_site import MODELS, PAINTED, PROMPT, PROMPT_EL, browser_site
+
+from aiportal.frontdesk.texts import text
+
+BROWSER = Path(__file__).parent / "browser"
+ANSWER_S = 60  # for one scenario
+END_S = 15
+# Chrome's own line about a request that a test has stopped; the page itself has said nothing.
+LOAD_FAILED = "error: Failed to load resource"
+
+Play = Callable[..., dict]
+
+
+def why_not() -> str | None:
+    """Why there can be no browser here. One that is there and does not start is no reason: the tests then fail."""
+    if os.environ.get("AIPORTAL_SKIP_BROWSER"):
+        return "AIPORTAL_SKIP_BROWSER is set"
+    if shutil.which("google-chrome") is None:
+        return "google-chrome is not installed"
+    if shutil.which("node") is None:
+        return "node is not installed"
+    version = subprocess.run(["node", "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    return None if int(version[1:].split(".")[0]) >= 22 else f"node 22 or later is needed, this is {version}"
+
+
+WHY_NOT = why_not()
+pytestmark = pytest.mark.skipif(WHY_NOT is not None, reason=str(WHY_NOT))
+
+
+def waits_for(task: int):
+    """The mark of a test whose subject is not built yet; that task takes it off.
+
+    Only a failed assertion is expected: a fault of the browser or of these tools is an error in any case."""
+    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"Task {task}")
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory):
+    with browser_site(tmp_path_factory.mktemp("browser-site")) as running:
+        yield running
+
+
+def end_group(group: int) -> None:
+    """Whatever is left of the browser, until nothing is."""
+    for _ in range(100):
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+
+
+@pytest.fixture(scope="module")
+def play(site):
+    """`play(scenario, **what it needs)`: what one scenario saw, in the one browser of the module."""
+    # The browser's profile and everything else it writes lies in here.
+    with tempfile.TemporaryDirectory(prefix="aiportal-browser-") as folder:
+        node = subprocess.Popen(
+            ["node", str(BROWSER / "run.mjs"), site.url],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "TMPDIR": folder},
+            start_new_session=True,  # a group of its own, Chrome with it, which can be ended as one
+        )
+
+        def ask(scenario: str, **needs) -> dict:
+            late = threading.Timer(ANSWER_S, end_group, (node.pid,))
+            late.start()
+            try:
+                print(json.dumps({"scenario": scenario, **needs}), file=node.stdin, flush=True)
+                line = node.stdout.readline()
+            finally:
+                late.cancel()
+            if not line:
+                raise RuntimeError(f"no answer from the browser to {scenario}")
+            seen = json.loads(line)
+            if "error" in seen:
+                raise RuntimeError(f"{scenario}: {seen['error']}")
+            assert "missing" not in seen, f"{scenario}: {seen['missing']}"
+            return seen
+
+        try:
+            yield ask
+        finally:
+            with suppress(BrokenPipeError):
+                node.stdin.close()
+            with suppress(subprocess.TimeoutExpired):
+                node.wait(END_S)
+            end_group(node.pid)
+            node.wait()
+            node.stdout.close()
+
+
+def author(answer: str) -> str:
+    """Who wrote this answer, by the thing that only its author writes of."""
+    return next(model.name for model in MODELS if model.thing in answer or model.thing_el in answer)
+
+
+def assert_revealed(seen: dict, models=PAINTED) -> None:
+    """Every author's name on its own answer, and every picture whole."""
+    assert sorted(card["name"] for card in seen["cards"]) == sorted(model.name for model in models)
+    for card in seen["cards"]:
+        assert card["name"] == author(card["text"])
+        painted = card["name"] in {model.name for model in PAINTED}
+        assert card["picture"] == ({"loaded": True, "visible": True} if painted else None)
+
+
+def flights(seen: dict) -> list[float]:
+    """How long each overlay was there, in milliseconds."""
+    return [flight["to"] - flight["from"] for flight in seen["record"]["flights"]]
+
+
+def own_messages(seen: dict) -> list[dict]:
+    return [message for message in seen["messages"] if not message["text"].startswith(LOAD_FAILED)]
+
+
+def votes(site, matchup: int) -> list[tuple[str, str | None]]:
+    """What is stored: "vote" or "skip", and the name of the model voted for."""
+    names = {model.id: model.name for model in MODELS}
+    rows = site.db.execute(
+        "SELECT reaction.kind, entry.editor_id FROM reaction LEFT JOIN entry ON entry.id = reaction.entry_id"
+        " WHERE reaction.matchup_id = ? ORDER BY reaction.id",
+        (matchup,),
+    )
+    return [(row["kind"], names.get(row["editor_id"])) for row in rows]
+
+
+# Every page
+
+
+def pages(site) -> list[str]:
+    english = ["/", "/arena", "/models", *(f"/models/{model.id}" for model in MODELS), "/about", "/privacy",
+               "/interviews", f"/interviews/{site.interview}", "/questions/q01",
+               f"/matchup/{site.duel}", f"/matchup/{site.closed_duel}"]
+    return english + ["/el" + path for path in english]
+
+
+def test_every_page_fits_every_width_and_says_nothing_to_the_console(site, play):
+    seen = play("sweep", paths=pages(site), widths=[360, 800, 1440])["seen"]
+    assert len(seen) == len(pages(site))
+    for one in seen:
+        # Asked for by the browser itself, as long as no page names an icon.
+        one["messages"] = [said for said in one["messages"] if not said["text"].endswith("/favicon.ico")]
+    assert [one for one in seen if one["tooWide"] or one["messages"] or one["elsewhere"]] == []
+
+
+# The front page
+
+
+@waits_for(3)
+@pytest.mark.parametrize("path", ["/", "/el/"], ids=["en", "el"])
+def test_the_front_page_is_light_enough_for_a_phone(play, path):
+    seen = play("front-weight", path=path)
+    weights = {request["path"]: request["bytes"] for request in seen["requests"]}
+    print(f"{path}: {sum(weights.values())} bytes", weights)
+    assert sum(request["bytes"] for request in seen["requests"]) <= 450_000
+    asked = " ".join(weights)
+    assert "/middle.webp" in asked  # the face is among what was weighed
+    assert "large.webp" not in asked
+    assert "stroke.woff2" not in asked
+    assert "Portal Text" in seen["fonts"]  # and so are the fonts
+    assert ("text-greek" in asked) == (path == "/el/")
+
+
+@waits_for(3)
+@pytest.mark.parametrize(("path", "prompt"), [("/", PROMPT), ("/el/", PROMPT_EL)], ids=["en", "el"])
+def test_a_phone_first_shows_the_prompt_an_opening_and_the_whole_face(play, path, prompt):
+    seen = play("first-view", path=path, prompt=prompt)
+    assert (seen["height"], seen["scrolled"]) == (844, 0)
+    for part in ("prompt", "opening", "face"):
+        assert seen[part] is not None, f"no {part}"
+        assert seen[part]["top"] >= 0
+        assert seen[part]["bottom"] <= 844, f"the {part} ends at {seen[part]['bottom']}"
+    assert seen["face"]["width"] > 0
+    assert seen["face"]["height"] > 0
+
+
+@waits_for(3)
+def test_the_face_is_whole_at_once_for_who_wants_no_motion(play):
+    seen = play("front-calm", path="/")
+    assert seen["calm"]["face"] is not None, "no face in .frame .zoom"
+    assert seen["calm"]["face"] == seen["calm"]["frame"]
+    assert seen["calm"]["all"] == 0
+    # The same page draws back from the close view for everyone else.
+    assert seen["lively"]["running"] > 0
+
+
+# The vote
+
+
+def test_a_duel_is_voted_on_by_keyboard_without_the_script(site, play):
+    with site.open_duel() as duel:
+        seen = play("keyboard-vote", path=f"/matchup/{duel}")
+        assert seen["order"] == ["1", "2", "3"]
+        assert [(card["name"], card["text"]) for card in seen["cards"]][1] == (author(seen["text"]), seen["text"])
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", author(seen["text"]))]
+
+
+def stopped_early(seen: dict) -> bool:
+    """Whether the flight ended because the machine had other work: four late frames among six."""
+    gaps = seen["record"]["frames"]
+    late = any(sum(gap > 67 for gap in gaps[at : at + 6]) >= 4 for at in range(len(gaps)))
+    return late and flights(seen)[0] < 1200
+
+
+@waits_for(6)
+def test_the_words_of_the_last_answer_paint_its_author_on_a_phone(site, play):
+    for again in (True, False):
+        with site.open_duel() as duel:
+            seen = play("vote", path=f"/matchup/{duel}")
+            stored = votes(site, duel)
+        print("milliseconds from frame to frame:", seen["record"]["frames"])
+        if not (again and stopped_early(seen)):
+            break
+        print("the machine was busy and the flight ended early: once more")
+    chosen = seen["cards"][seen["chosen"] - 1]
+    assert_revealed(seen)
+    assert len(seen["posts"]) == 1
+    assert stored == [("vote", chosen["name"])]
+    assert len(flights(seen)) == 1
+    assert flights(seen)[0] >= 1200
+    first, second = seen["looks"]
+    assert second is not None, "the overlay was gone 400 ms later"
+    for look in (first, second):
+        assert 0 < look["painted"] < look["pixels"]
+        assert look["place"], "the picture's place is not on the screen while the words fly"
+        assert look["focus"], "the focus is not on the result line while the words fly"
+    assert first["sum"] != second["sum"]
+    assert seen["now"] - seen["record"]["sent"] <= 3500
+    assert seen["place"], "the picture is not on the screen after the flight"
+    assert seen["focus"]
+    assert seen["messages"] == []
+    assert seen["wide"] <= 360
+
+
+@waits_for(6)
+def test_a_vote_whose_strokes_are_slow_shows_all_else_at_once(site, play):
+    with site.open_duel() as duel:
+        seen = play("vote-slow-strokes", path=f"/matchup/{duel}")
+        assert seen["ready"] <= 1000
+        assert seen["finished"], "after four seconds the picture does not stand there"
+        assert flights(seen) == []
+        assert_revealed(seen)
+        assert seen["focus"]
+
+
+@waits_for(6)
+def test_a_vote_from_a_page_out_of_date_is_refused_in_the_page(site, play):
+    with site.open_duel() as duel:
+        path = f"/matchup/{duel}"
+        seen = play("refused", path=path, spoil=True)
+        assert votes(site, duel) == []
+    assert seen["message"] == text("out_of_date", "en")
+    assert seen["focus"]
+    assert seen["path"] == path
+    assert seen["reloaded"] == {"path": path, "status": 200}
+
+
+@waits_for(6)
+def test_a_vote_after_the_close_is_refused_in_the_page(site, play):
+    with site.open_duel() as duel:
+        path = f"/matchup/{duel}"
+        play("refused", path=path, step="open")
+        site.close_voting(duel)
+        seen = play("refused", path=path, step="vote")
+        assert votes(site, duel) == []
+    assert seen["message"] == text("voting_closed", "en")
+    assert seen["focus"]
+    assert seen["path"] == path
+    assert seen["reloaded"] == {"path": path, "status": 200}
+
+
+@waits_for(6)
+@pytest.mark.parametrize("fault", ["blocked", "gateway"])
+def test_a_vote_that_gets_no_page_of_the_site_is_sent_again_by_the_browser(site, play, fault):
+    with site.open_duel() as duel:
+        path = f"/matchup/{duel}"
+        seen = play("vote-post-fails", path=path, fault=fault)
+        assert [post["type"] for post in seen["posts"]] == ["Fetch", "Document"]
+        assert seen["path"] == path
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", seen["cards"][1]["name"])]
+
+
+@waits_for(6)
+def test_no_overlay_comes_back_with_the_page(site, play):
+    with site.open_duel() as duel:
+        path = f"/matchup/{duel}"
+        seen = play("vote-history", path=path, front="/")
+        assert seen["away"] == "/"
+        assert seen["path"] == path
+        assert seen["again"] == {"left": False, "shown": False}
+        assert_revealed(seen)
+
+
+@waits_for(6)
+@pytest.mark.parametrize("without", ["strokes", "picture", "canvas", "drawing"])
+def test_a_stored_vote_shows_names_and_pictures_whatever_else_fails(site, play, without):
+    with site.open_duel() as duel:
+        seen = play("vote-without", path=f"/matchup/{duel}", without=without)
+        chosen = seen["cards"][1]
+        if without == "picture":  # its place is there all the same, with the picture's words
+            assert chosen["picture"] == {"loaded": False, "visible": True}
+            chosen["picture"]["loaded"] = True
+        assert_revealed(seen)
+        assert votes(site, duel) == [("vote", chosen["name"])]
+        assert len(seen["posts"]) == 1
+        assert seen["focus"]
+        assert own_messages(seen) == []
+
+
+@waits_for(6)
+def test_a_vote_after_one_in_a_second_tab_shows_that_one(site, play):
+    with site.open_duel() as duel:
+        seen = play("vote-second-tab", path=f"/matchup/{duel}")
+        assert author(seen["mine"]) != author(seen["theirs"])
+        assert votes(site, duel) == [("vote", author(seen["theirs"]))]
+        assert seen["shown"] == seen["served"]
+        assert_revealed(seen)
+        assert flights(seen) == []
+        assert seen["focus"]
+
+
+@waits_for(6)
+def test_a_translation_that_comes_before_the_vote_shows_its_own_cards(site, play):
+    with site.open_duel(translated=False) as duel:
+        path = f"/el/matchup/{duel}"
+        read = play("late-translation", path=path, step="open")
+        site.translate(duel)
+        seen = play("late-translation", path=path, step="vote")
+        assert votes(site, duel) == [("vote", author(read["cards"][0]["text"]))]
+        assert seen["cards"][0]["text"] != read["cards"][0]["text"]
+        assert seen["shown"] == seen["served"]
+        assert_revealed(seen)
+        assert flights(seen) == []
+        assert seen["focus"]
+
+
+@waits_for(6)
+def test_a_skip_breaks_the_seals_and_nothing_flies(site, play):
+    with site.open_duel() as duel:
+        seen = play("skip", path=f"/matchup/{duel}")
+        assert votes(site, duel) == [("skip", None)]
+        assert sorted(seen["record"]["breaking"]) == ["card-1", "card-2", "card-3"]
+        assert flights(seen) == []
+        assert_revealed(seen)
+        assert seen["focus"]
+
+
+def test_a_closed_duel_shows_its_authors_without_seal_or_flight(site, play):
+    seen = play("closed-duel", path=f"/matchup/{site.closed_duel}")
+    assert_revealed(seen, MODELS)
+    assert seen["seals"] == 0
+    assert seen["overlays"] == 0
+
+
+@waits_for(6)
+def test_a_vote_without_motion_shows_the_chosen_picture_at_once(site, play):
+    with site.open_duel() as duel:
+        seen = play("vote-calm", path=f"/matchup/{duel}")
+        assert votes(site, duel) == [("vote", seen["cards"][2]["name"])]
+        assert_revealed(seen)
+        assert seen["seals"] == 0
+        assert seen["record"]["breaking"] == []
+        assert flights(seen) == []
+        assert seen["animations"] == 0
+        assert seen["focus"]
+
+
+@waits_for(6)
+def test_a_flight_whose_frames_come_late_gives_way_to_the_picture(site, play):
+    with site.open_duel() as duel:
+        seen = play("vote-late-frames", path=f"/matchup/{duel}")
+        assert len(flights(seen)) == 1
+        assert flights(seen)[0] <= 1200
+        assert_revealed(seen)
+
+
+# The reading glass
+
+
+def assert_hears(visit: dict, *, greek: bool) -> None:
+    """The sentence of the stroke beside the painting, and its element opened with the focus on it."""
+    wanted, heard, opened = visit["wanted"], visit["heard"], visit["opened"]
+    assert heard["visible"]
+    assert heard["sentence"] == wanted["sentence"]
+    assert heard["mark"] in heard["sentence"]
+    assert heard["beneath"] == ({"text": wanted["original"], "language": "en"} if greek else None)
+    assert wanted["label"] in heard["from"]
+    assert heard["open"] == wanted["address"]
+    assert opened == {"text": wanted["sentence"], "target": True, "onScreen": True}
+
+
+def assert_beside_the_face(glass: dict) -> None:
+    """Something is drawn in the glass, and the painting's middle is not under it."""
+    middle = glass["side"] / 2
+    assert glass["drawing"]["painted"] > 0
+    assert glass["drawing"]["colours"] > 10
+    assert (glass["x"] - middle) ** 2 + (glass["y"] - middle) ** 2 > glass["radius"] ** 2
+
+
+@waits_for(5)
+@pytest.mark.parametrize("language", ["en", "el"])
+def test_the_glass_reads_the_stroke_under_the_mouse_and_a_click_opens_it(play, language):
+    greek = language == "el"
+    seen = play("glass-mouse", path=f"{'/el' if greek else ''}/models/{PAINTED[0].id}")
+    assert_beside_the_face(seen["start"])
+    assert seen["start"]["heard"]["visible"]
+    for visit in seen["visits"]:
+        assert visit["heard"]["sentence"] != seen["start"]["sentence"]
+        assert visit["heard"]["mark"] == visit["wanted"]["run"]
+        assert_hears(visit, greek=greek)
+        assert visit["messages"] == []
+
+
+@waits_for(5)
+@pytest.mark.parametrize("language", ["en", "el"])
+def test_the_glass_is_led_by_arrow_keys_and_enter_opens_the_sentence(play, language):
+    greek = language == "el"
+    seen = play("glass-keys", path=f"{'/el' if greek else ''}/models/{PAINTED[0].id}")
+    for visit in seen["visits"]:
+        assert_hears(visit, greek=greek)
+
+
+@waits_for(5)
+def test_the_glass_on_a_phone_begins_wholly_on_the_painting(play):
+    glass = play("glass-phone", path=f"/models/{PAINTED[0].id}")["start"]
+    assert_beside_the_face(glass)
+    for place in (glass["x"], glass["y"]):
+        assert place - glass["radius"] >= -1
+        assert place + glass["radius"] <= glass["side"] + 1
+
+
+def place_of(glass: dict) -> tuple[float, float]:
+    return pytest.approx((glass["x"], glass["y"]), abs=2)
+
+
+@waits_for(5)
+def test_a_finger_places_the_glass_pulls_it_by_its_handle_and_scrolls_everywhere_else(play):
+    path = f"/models/{PAINTED[0].id}"
+    seen = play("glass-touch", path=path)
+    tapped = seen["tapped"]
+    assert tapped["path"] == path
+    assert (tapped["x"], tapped["y"]) == pytest.approx((tapped["wanted"]["x"], tapped["wanted"]["y"]), abs=2)
+    for drag in (seen["onGlass"], seen["besideGlass"]):
+        assert drag["after"]["scrolled"] - drag["before"]["scrolled"] > 75
+        assert (drag["after"]["x"], drag["after"]["y"]) == place_of(drag["before"])
+        assert drag["after"]["path"] == path
+    handle, pulled = seen["handle"], seen["byHandle"]
+    assert min(handle["width"], handle["height"]) >= 44
+    assert pulled["after"]["scrolled"] == pulled["before"]["scrolled"]
+    moved = (pulled["after"]["x"] - pulled["before"]["x"], pulled["after"]["y"] - pulled["before"]["y"])
+    assert moved == pytest.approx((pulled["by"]["x"], pulled["by"]["y"]), abs=4)
+    before, after = seen["lower"]["before"], seen["lower"]["after"]
+    assert (after["x"], after["y"]) == place_of(before)
+    assert after["drawing"] == before["drawing"]
+
+
+# The script's pure functions
+
+
+@pytest.mark.parametrize("name", [
+    pytest.param("prepare", marks=waits_for(5)),
+    pytest.param("strokeAt", marks=waits_for(5)),
+    pytest.param("sameCards", marks=waits_for(6)),
+    pytest.param("Pace", marks=waits_for(6)),
+])
+def test_the_scripts_own_functions(name):
+    ran = subprocess.run(
+        ["node", "--test", "--test-reporter=tap", f"--test-name-pattern=^{name} ", str(BROWSER / "site.test.mjs")],
+        check=False, capture_output=True, text=True, timeout=ANSWER_S,
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert int(re.search(r"^# pass (\d+)$", ran.stdout, re.MULTILINE)[1]) > 1  # the pattern found them

@@ -29,7 +29,10 @@ jobs:
           python-version: "3.14"
           enable-cache: false
       - run: uv sync --locked
+      # Without the tests in a real browser, which are run on the owner's machine.
       - run: uv run --no-sync pytest -q
+        env:
+          AIPORTAL_SKIP_BROWSER: "1"
 
   release:
     needs: test
