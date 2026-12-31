@@ -1026,19 +1026,45 @@ def test_a_child_that_cannot_be_started_fails_this_painting_alone(newsroom, monk
 # What an open duel may not give away.
 
 
-def _imported(source: str) -> set[str]:
-    """The names a module takes from the paintings and the translations; "*" for one of those modules whole."""
-    found = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            found.update("*" for one in node.names if one.name.startswith(("aiportal.paintings", "aiportal.translation")))
-        elif isinstance(node, ast.ImportFrom) and node.module == "aiportal":
-            found.update("*" for one in node.names if one.name.startswith(("paintings", "translation")))
-        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
-            ("aiportal.paintings", "aiportal.translation")
-        ):
-            found.update(one.name for one in node.names)
-    return found
+# All that the front desk may take from the paintings and the translations.
+_ALLOWED = {
+    "face_store.py": {("aiportal.paintings", name) for name in ("VISIBLE", "visible_answer", "visible_face")},
+    "pages.py": {("aiportal.translations", name) for name in ("Piece", "shown")},
+    "reading.py": {
+        ("aiportal.translations", name)
+        for name in ("Piece", "Translated", "piece_of", "public_translation", "texts_of")
+    },
+}
+_NAMED = re.compile(r"\baiportal\.(paintings|translation)")
+
+
+def _taken(source: str) -> tuple[set[tuple[str, str]], bool]:
+    """What a front desk module imports by `from … import` from the paintings and the translations, as module and
+    name; and whether its other code names them, or takes `aiportal` whole. Comments and docstrings do not count."""
+    imports, whole = set(), False
+
+    class Rest(ast.NodeTransformer):
+        def visit_ImportFrom(self, node):
+            # A relative import, as from a module that lies in aiportal/frontdesk.
+            above = ["aiportal", "frontdesk"][: 3 - node.level] if node.level else []
+            module = ".".join([*above, *filter(None, [node.module])])
+            found = {(module, one.name) for one in node.names if _NAMED.match(f"{module}.{one.name}")}
+            imports.update(found)
+            return None if found else node
+
+        def visit_Import(self, node):
+            nonlocal whole
+            whole = whole or any(one.name == "aiportal" for one in node.names)
+            return node
+
+        def visit_Expr(self, node):
+            # A docstring, or another string that does nothing.
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                return None
+            return self.generic_visit(node)
+
+    rest = ast.unparse(Rest().visit(ast.parse(source)))
+    return imports, whole or _NAMED.search(rest) is not None
 
 
 def test_no_table_or_note_of_a_failure_names_an_open_duels_author_to_the_front_desk(newsroom, g, caplog, capfd):
@@ -1048,25 +1074,40 @@ def test_no_table_or_note_of_a_failure_names_an_open_duels_author_to_the_front_d
     # `note` holds the newsroom's own notes, a stopped step's among them.
     failure = query("painting_failure|translation_failure|translator_rest|note")
     painting, translation = query("painting|painting_source"), query("translation|translation_part")
-    unwanted = re.compile("fail|work|make|store|remake", re.IGNORECASE)
     assert failure.search("SELECT 1 FROM painting_failure") and failure.search("join translation_failure")
     assert failure.search("UPDATE translator_rest") and failure.search("insert into note")
     assert painting.search("FROM painting WHERE") and painting.search("join painting_source AS used")
     assert translation.search("FROM translation WHERE") and translation.search("JOIN translation_part")
-    assert unwanted.search("work_paintings") and unwanted.search("EngineFailed")
-    assert _imported("from aiportal.paintings import x\nfrom aiportal.translations import y as z") == {"x", "y"}
-    assert _imported("from aiportal import db, paintings\nimport aiportal.translations") == {"*"}
+    for source, imports in (
+        ("from aiportal.paintings import x as z", {("aiportal.paintings", "x")}),
+        ("def f():\n    from aiportal.translations import y", {("aiportal.translations", "y")}),
+        ("from aiportal.translation_admin import y", {("aiportal.translation_admin", "y")}),
+        ("from aiportal.paintings import *", {("aiportal.paintings", "*")}),
+        ("from aiportal import db, paintings", {("aiportal", "paintings")}),
+        ("from .. import translations", {("aiportal", "translations")}),
+        ("from ..paintings import x", {("aiportal.paintings", "x")}),
+    ):
+        assert _taken(source) == (imports, False), source
+    for source in (
+        "import aiportal.paintings",
+        "import aiportal.translations as t",
+        "import aiportal",
+        "import aiportal as a",
+        "x = aiportal.paintings.x",
+        'importlib.import_module("aiportal.paintings")',
+        'importlib.import_module("aiportal." "translation_admin")',
+    ):
+        assert _taken(source) == (set(), True), source
+    harmless = '"""Of `aiportal.paintings`."""\n# aiportal.translations\nfrom aiportal import db\nfrom . import feed\n'
+    assert _taken(harmless + 'def f():\n    """aiportal.paintings"""') == (set(), False)
     modules = list((Path(paintings.__file__).parent / "frontdesk").rglob("*.py"))
-    assert {path.name for path in modules} >= {"face_store.py", "pages.py", "reading.py"}
+    assert {path.name for path in modules} >= _ALLOWED.keys()
     for path in modules:
         name, source = path.name, path.read_text(encoding="utf-8")
         assert not failure.search(source), path
         assert name == "face_store.py" or not painting.search(source), path
         assert name in ("face_store.py", "reading.py") or not translation.search(source), path
-        names = _imported(source)
-        assert name in ("face_store.py", "pages.py", "reading.py") or not names, path
-        # A whole module would bring every name with it.
-        assert "*" not in names and not [one for one in names if unwanted.search(one)], path
+        assert _taken(source) == (_ALLOWED.get(name, set()), False), path
     caplog.set_level(logging.DEBUG)
     add_portrait(newsroom)
     add_portrait(newsroom, OTHER)

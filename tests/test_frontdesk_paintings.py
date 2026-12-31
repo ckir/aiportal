@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from flask import abort
 from frontdesk_app import (
     CONFIG,
     COOKIE,
@@ -30,6 +31,7 @@ from frontdesk_data import (
     entry_ids,
     painted_bytes,
 )
+from werkzeug.exceptions import NotFound
 
 from aiportal.frontdesk import face_store
 from aiportal.frontdesk.app import create_app
@@ -95,11 +97,11 @@ def whole(response):
     return response.status_code, response.data, sorted(response.headers)
 
 
-def refused_like_an_unknown_duel(client, matchup, positions=range(5)):
+def refused_like_an_unknown_duel(client, matchup, positions=range(5), **request):
     for position in positions:
         for address, unknown in zip(answer_addresses(matchup, position), answer_addresses(999, position), strict=True):
             for method in ("get", "head"):
-                answer, other = getattr(client, method)(address), getattr(client, method)(unknown)
+                answer, other = (getattr(client, method)(path, **request) for path in (address, unknown))
                 assert answer.status_code == 404, address
                 assert whole(answer) == whole(other), address
                 assert "Set-Cookie" not in answer.headers
@@ -158,10 +160,29 @@ def test_other_cookies_open_nothing_and_change_no_refusal(app, db):
     old = browser("198.51.100.9")
     old.set_cookie(OLD_COOKIE, SIGNER.reader_cookie("a" * 32))
     refused_like_an_unknown_duel(old, first)
+    # A number of this site's own making, for this duel, that never voted in it.
+    cookie = SIGNER.vote_cookie({first: "c" * 32})
+    assert SIGNER.read_votes(cookie) == {first: "c" * 32}
+    unvoted = browser("198.51.100.9")
+    unvoted.set_cookie(COOKIE, cookie)
+    refused_like_an_unknown_duel(unvoted, first)
     for name in (COOKIE, OLD_COOKIE):
         forged = browser("198.51.100.9")
         forged.set_cookie(name, "x.y")
         refused_like_an_unknown_duel(forged, first)
+
+
+@pytest.mark.parametrize("headers", [
+    {"Range": "bytes=0-3"},
+    {"If-None-Match": "*"},
+    {"If-None-Match": '"a-tag"'},
+    {"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"},
+])
+def test_a_request_for_a_part_or_a_change_gets_the_same_refusal(app, db, headers):
+    matchup = open_duel(db)
+    refused_like_an_unknown_duel(browser(), matchup, headers=headers)
+    assert whole(browser().get(f"/matchup/{matchup}/answers/1/en.webp", headers=headers)) == whole(
+        browser().get("/matchup/999/answers/1/en.webp"))
 
 
 def test_a_voter_known_by_the_old_cookie_sees_the_paintings(app, db):
@@ -438,6 +459,25 @@ def test_a_piece_that_is_no_longer_to_be_seen_gives_no_strokes(app, db, clock):
     assert data() is None
     stored["pieces"][2][1] = 999  # a row that is missing
     assert data() is None
+
+
+@pytest.mark.parametrize("error", [NotFound, ValueError, sqlite3.OperationalError])
+@pytest.mark.parametrize("rolled_back", [False, True])  # as SQLite does by itself after some errors
+def test_a_snapshot_ends_whatever_happens_inside(db, error, rolled_back):
+    with pytest.raises(error), snapshot(db):
+        db.execute("SELECT count(*) FROM painting").fetchone()
+        assert db.in_transaction
+        if rolled_back:
+            db.execute("ROLLBACK")
+        if error is NotFound:
+            abort(404)
+        raise error
+    assert not db.in_transaction
+    add_portrait(db)
+    with snapshot(db):
+        assert db.in_transaction
+        assert db.execute("SELECT count(*) FROM portrait").fetchone()[0] == 1
+    assert not db.in_transaction
 
 
 @pytest.mark.xfail(strict=True, reason="Task 8 gives the pages these ids")
