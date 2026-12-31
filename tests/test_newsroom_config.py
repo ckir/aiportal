@@ -70,7 +70,7 @@ def test_shipped_files_load(shipped_roster):
 
 
 def test_the_shipped_voting_time_is_what_the_privacy_page_says(shipped_roster):
-    # "It ends when the last of them closes, at most a day later."
+    # "It ends when the last of them closes, at most a day after your vote or skip."
     assert load_newsroom_config(load_settings({}).newsroom_file, shipped_roster).voting_hours <= 24
 
 

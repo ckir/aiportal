@@ -8,7 +8,7 @@ not_before = "06:00"
 matchup_size = 3
 deadline_minutes = 180
 retry_limit_minutes = 15
-# at most 24: the privacy page says the voting cookie ends "at most a day later"
+# at most 24: the privacy page says the voting cookie ends "at most a day after your vote or skip"
 voting_hours = 24
 # how much of a reader's IPv4 address makes one "network" for voting (design 6.7)
 vote_range_v4_bits = 24

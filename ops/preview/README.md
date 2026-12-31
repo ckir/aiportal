@@ -19,8 +19,10 @@ Nothing of a duel whose voting is open or whose edition is unfinished: no text, 
 call. No reader's number, no digest of an address, no counted reader and no note. The votes of closed duels are there
 without who gave them, as the site itself keeps them after a closing, so their results show. What was left out is never
 written to the disk. The newest four closed duels that have a Greek translation and a portrait of every author are
-there a second time, as new duels open for 7 days and without votes, so that there is something to vote on. The closed originals stay, because the faces are painted from them, so their pages,
-their authors' pages and the lists tell who wrote the same answers in the copies.
+there a second time, as new duels open for 7 days and without votes, so that there is something to vote on. The closed
+originals stay, because the faces are painted from them, so their pages, their authors' pages and the lists tell who
+wrote the same answers in the copies. The privacy page's "at most a day" about the voting cookie is not true on the
+preview, where the cookie lives until those duels close.
 
 Withdrawn portraits, interviews and translations are in the copy too, the portraits with their pictures; no page
 shows them, and on the host only root can enter the folder.

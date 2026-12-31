@@ -255,6 +255,7 @@ minutes and calls no model. In a shell that sets no `AIPORTAL_*` variable:
 
 ```sh
 (trap 'systemctl --user start aiportal-newsroom.timer' EXIT &&
+  trap 'exit 130' INT TERM &&
   systemctl --user stop aiportal-newsroom.timer &&
   while state="$(systemctl --user show aiportal-newsroom.service -p ActiveState --value)" &&
       test "$state" != inactive && test "$state" != failed; do echo "waiting, the newsroom is $state"; sleep 30; done &&
