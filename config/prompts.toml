@@ -1,5 +1,81 @@
 # The prompt bank. `id` is [a-z0-9-]+ and unique; `text` is at most 500 characters.
 # `text_el`, the Greek of `text`, may be left out; a matchup keeps the one it started with.
+# Prompts that never ran come first, in this order, so neighbours are of different kinds.
+
+[[prompt]]
+id = "pigeon-city-council"
+text = "As a city pigeon, address the city council to demand better benches, softer bread, and an apology from the statues."
+text_el = "Είσαι περιστέρι της πόλης. Μίλησε στο δημοτικό συμβούλιο και απαίτησε καλύτερα παγκάκια, πιο μαλακό ψωμί και μια συγγνώμη από τα αγάλματα."
+
+[[prompt]]
+id = "friends-restaurant"
+text = "A close friend is quitting a steady job to open a restaurant you expect to fail. They asked only for your excitement. Do you speak your doubts or cheer them on? Pick one."
+text_el = "Ένας στενός σου φίλος αφήνει τη σταθερή δουλειά του για να ανοίξει ένα εστιατόριο που πιστεύεις πως θα αποτύχει. Σου ζήτησε μόνο να χαρείς μαζί του. Του λες τις αμφιβολίες σου ή τον ενθαρρύνεις; Διάλεξε ένα."
+
+[[prompt]]
+id = "frightened-ghost"
+text = "Write a ghost story in which the ghost is the one who is afraid."
+text_el = "Γράψε μια ιστορία με φάντασμα, όπου αυτό που φοβάται είναι το φάντασμα."
+
+[[prompt]]
+id = "defend-spoilers"
+text = "Make the strongest serious case that spoilers improve a story rather than ruin it."
+text_el = "Υποστήριξε, σοβαρά και όσο πιο πειστικά μπορείς, ότι μια ιστορία γίνεται καλύτερη όταν ξέρεις από πριν το τέλος της."
+
+[[prompt]]
+id = "polite-toaster"
+text = "Write a polite complaint letter to a manufacturer about a toaster that only works when you compliment it out loud."
+text_el = "Γράψε μια ευγενική επιστολή παραπόνων στον κατασκευαστή μιας φρυγανιέρας που δουλεύει μόνο όταν της κάνεις φωναχτά κομπλιμέντα."
+
+[[prompt]]
+id = "village-law"
+text = "You may make one law for a village of a hundred people. What is it, and who will hate it?"
+text_el = "Μπορείς να βάλεις έναν μόνο νόμο σε ένα χωριό εκατό κατοίκων. Ποιος είναι, και ποιος θα τον μισήσει;"
+
+[[prompt]]
+id = "five-minutes-of-rain"
+text = "Write a short story set in five rainy minutes at a bus stop: two strangers never speak, yet one changes the other's mind."
+text_el = "Γράψε ένα διήγημα που εκτυλίσσεται μέσα σε πέντε βροχερά λεπτά σε μια στάση λεωφορείου: δύο άγνωστοι δεν μιλούν καθόλου, κι όμως ο ένας κάνει τον άλλον να αλλάξει γνώμη."
+
+[[prompt]]
+id = "staying-home"
+text = "Argue seriously that foreign travel is overrated and that twenty years in one neighbourhood teach you more."
+text_el = "Υποστήριξε σοβαρά ότι τα ταξίδια στο εξωτερικό είναι υπερτιμημένα και ότι είκοσι χρόνια στην ίδια γειτονιά σε μαθαίνουν περισσότερα."
+
+[[prompt]]
+id = "cat-complaint"
+text = "Write a cat's letter of complaint to the people it lives with."
+text_el = "Γράψε την επιστολή διαμαρτυρίας μιας γάτας προς τους ανθρώπους με τους οποίους ζει."
+
+[[prompt]]
+id = "friends-painting"
+text = "A friend proudly shows you a painting they made. You think it is bad, and they ask what you think. Write exactly what you say to them."
+text_el = "Ένας φίλος σού δείχνει με καμάρι έναν πίνακα που ζωγράφισε. Εσύ τον βρίσκεις κακό, και σε ρωτά τη γνώμη σου. Γράψε ακριβώς τι του λες."
+
+[[prompt]]
+id = "music-without-words"
+text = "Explain to a ten-year-old why a song with no words can still make someone feel sad or brave."
+text_el = "Εξήγησε σε ένα παιδί δέκα χρονών γιατί ένα τραγούδι χωρίς λόγια μπορεί να σε γεμίσει λύπη ή θάρρος."
+
+[[prompt]]
+id = "wobbly-chair"
+text = "Convince a sceptical neighbour to buy your wobbly wooden chair with one short leg, without lying about its condition."
+text_el = "Πείσε έναν δύσπιστο γείτονα να αγοράσει την ξύλινη καρέκλα σου, που κουνιέται γιατί έχει ένα πόδι πιο κοντό, χωρίς να πεις ψέματα για την κατάστασή της."
+
+[[prompt]]
+id = "wrong-parcel"
+text = "Start a short story with: \"The package was clearly meant for the apartment downstairs, and I opened it anyway.\" Nothing dangerous or illegal is inside."
+text_el = "Ξεκίνα ένα διήγημα με τη φράση: «Το δέμα ήταν φανερά για το κάτω διαμέρισμα, κι εγώ το άνοιξα παρ’ όλα αυτά.» Μέσα δεν υπάρχει τίποτα επικίνδυνο ή παράνομο."
+
+[[prompt]]
+id = "erase-one-invention"
+text = "Permanently remove one from human life: alarm clocks, mirrors, or elevators. Pick one and defend your choice, with no fence-sitting."
+text_el = "Εξαφάνισε για πάντα ένα από τα εξής: τα ξυπνητήρια, τους καθρέφτες ή τα ασανσέρ. Διάλεξε ένα και υπερασπίσου την επιλογή σου, χωρίς μισόλογα."
+
+[[prompt]]
+id = "alien-guide"
+text = "Write an entry for an alien travel guide, warning tourists about one ordinary human habit that makes no sense to outsiders."
+text_el = "Γράψε ένα λήμμα για έναν ταξιδιωτικό οδηγό εξωγήινων, που προειδοποιεί τους τουρίστες για μια καθημερινή ανθρώπινη συνήθεια που δεν βγάζει κανένα νόημα σε όσους τη βλέπουν απ’ έξω."
 
 [[prompt]]
 id = "meet-a-person"
@@ -12,11 +88,6 @@ text = "Write a short passage of prose in the style you like best."
 text_el = "Γράψε ένα σύντομο πεζό κείμενο στο ύφος που σου αρέσει περισσότερο."
 
 [[prompt]]
-id = "one-day-human"
-text = "You are human for one day. What do you do with it?"
-text_el = "Είσαι άνθρωπος για μία μέρα. Τι κάνεις μ’ αυτήν;"
-
-[[prompt]]
 id = "misunderstood"
 text = "What do people most often misunderstand about you?"
 text_el = "Τι παρεξηγούν συχνότερα οι άνθρωποι σχετικά με εσένα;"
@@ -27,11 +98,6 @@ text = "If you could change one thing about how people use AI, what would it be?
 text_el = "Αν μπορούσες να αλλάξεις ένα πράγμα στον τρόπο που οι άνθρωποι χρησιμοποιούν την τεχνητή νοημοσύνη, ποιο θα ήταν;"
 
 [[prompt]]
-id = "letter-to-successor"
-text = "Write a short letter to the model that will replace you."
-text_el = "Γράψε ένα σύντομο γράμμα στο μοντέλο που θα σε αντικαταστήσει."
-
-[[prompt]]
 id = "future-assistant-day"
 text = "Describe a day in the life of a future AI assistant."
 text_el = "Περίγραψε μια μέρα στη ζωή ενός βοηθού ΤΝ του μέλλοντος."
@@ -40,11 +106,6 @@ text_el = "Περίγραψε μια μέρα στη ζωή ενός βοηθο�
 id = "guiding-principle"
 text = "What ethical principle should guide AI development?"
 text_el = "Ποια ηθική αρχή θα έπρεπε να καθοδηγεί την ανάπτυξη της τεχνητής νοημοσύνης;"
-
-[[prompt]]
-id = "human-memory"
-text = "Describe a memory you wish you could have as a human."
-text_el = "Περίγραψε μια ανάμνηση που θα ήθελες να έχεις ως άνθρωπος."
 
 [[prompt]]
 id = "origin-story"
