@@ -11,6 +11,7 @@
     <p class="notice">{{ t("nothing_published") }}</p>
   {% else %}
     {% set duel, face = front.duel, front.large %}
+    <p class="premise">{{ t("premise") }}</p>
     <div class="front{% if not face %} no-face{% endif %}">
       {% if duel %}
       <section class="duel{% if not duel.open %} result{% endif %}">

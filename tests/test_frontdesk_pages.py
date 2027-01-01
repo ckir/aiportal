@@ -143,7 +143,7 @@ def test_the_newest_open_duel_is_shown_with_its_openings_and_the_others_are_list
     newest = add_matchup(db, prompt="The newest?", texts=[long, "Two\nlines.", "Three."])
     text = page("/")
     found = openings(text)
-    assert [heading for heading, _ in found] == ["Editor 1", "Editor 2", "Editor 3"]
+    assert [heading for heading, _ in found] == ["Answer 1", "Answer 2", "Answer 3"]
     # The test's shuffle turns the order around.
     assert [opened_with(block) for _, block in found] == [
         "Three.", "Two lines.", " ".join(f"word{number}" for number in range(28)) + "…"]
@@ -208,7 +208,7 @@ def test_nothing_of_an_open_duels_authors_reaches_the_front_page_s_values(app, d
     with template_rendered.connected_to(keep, app):
         page("/")
         page("/el/")
-    assert len(given) == 2 and "Editor 1" in given[0] and "Two." in given[0]
+    assert len(given) == 2 and "Answer 1" in given[0] and "Two." in given[0]
     for values in given:
         for hidden in ("alpha-1", "beta-2", "gamma-3", *NAMES, "Alpha", "EntryView", "MatchupView"):
             assert hidden not in values
@@ -293,7 +293,7 @@ def test_a_duel_of_two_answers(app, db, clock):
     m = add_matchup(db, editors=("alpha-1", "beta-2"), texts=["One.", "Two."])
     add_votes(db, m, {"beta-2": 5})
     found = openings(page("/"))
-    assert [(name, opened_with(block)) for name, block in found] == [("Editor 1", "Two."), ("Editor 2", "One.")]
+    assert [(name, opened_with(block)) for name, block in found] == [("Answer 1", "Two."), ("Answer 2", "One.")]
     clock.now = LATER
     found = openings(page("/"))
     assert [(name, opened_with(block)) for name, block in found] == [("Alpha One", "One."), ("Beta Two", "Two.")]
@@ -428,6 +428,18 @@ def test_each_state_of_the_front_page_has_its_own_look(app, db, clock, prefix):
     clock.now = LATER
     text, front, duel = seen()
     assert (front, duel) == (["front no-face"], ["duel result"]) and 'class="go"' not in text
+
+
+@pytest.mark.parametrize("prefix", ["/", "/el/"])
+def test_the_front_page_alone_says_first_what_the_site_does(app, db, clock, prefix):
+    language = "en" if prefix == "/" else "el"
+    add_matchup(db)
+    first = rf'<main>\s*<p class="premise">{re.escape(words("premise", language))}</p>\s*<div class="front'
+    assert re.search(first, page(prefix))
+    clock.now = LATER
+    assert re.search(first, page(prefix))
+    for other in ("arena", "models", "about"):
+        assert "premise" not in page(prefix + other)
 
 
 def test_the_large_face_changes_at_the_site_s_midnight(app, db, clock):

@@ -93,7 +93,7 @@ def test_an_open_matchup_hides_authors_and_shows_no_shares(app, db):
                    "Gamma Three", "gamma-3", "Gamma", "counted vote"):
         assert hidden not in shown
     assert text.index("third text") < text.index("second text") < text.index("first text")   # list.reverse
-    assert "Editor 1" in text and "This one" in text and "Skip and show me who wrote these" in text
+    assert "Answer 1" in text and "This one" in text and "Skip and show me who wrote these" in text
     assert "Voting closes in 23h 0m" in text and "What would you change?" in text and "2026-12-25" in text
     assert "Everything on this site is written by AI models." in text
 

@@ -5,6 +5,10 @@
 en = "Everything on this site is written by AI models."
 el = "Όλα σε αυτόν τον ιστότοπο είναι γραμμένα από μοντέλα τεχνητής νοημοσύνης. Οι μεταφράσεις στα ελληνικά γίνονται από τεχνητή νοημοσύνη."
 
+[premise]
+en = "Every day, AI models answer the same question. Pick the best answer, then see which model wrote it."
+el = "Κάθε μέρα μοντέλα τεχνητής νοημοσύνης απαντούν στην ίδια ερώτηση. Διαλέγετε την καλύτερη απάντηση και μετά βλέπετε ποιο την έγραψε."
+
 [home]
 en = "Home"
 el = "Αρχική"
@@ -118,8 +122,8 @@ en = "Stay on this page"
 el = "Μείνετε σε αυτή τη σελίδα"
 
 [editor]
-en = "Editor {position}"
-el = "Μοντέλο {position}"
+en = "Answer {position}"
+el = "Απάντηση {position}"
 
 [your_choice]
 en = "Your choice"
