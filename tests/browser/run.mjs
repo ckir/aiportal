@@ -735,6 +735,7 @@ async function modelWithout(browser, { path, without }) {
       face: { loaded: face.complete && face.naturalWidth > 0, visible: eyes.visible(face) },
       glasses: document.querySelectorAll(".glass, .glass-handle, .glass-ready").length,
       heard: eyes.visible(document.querySelector(".heard")),
+      room: document.querySelector(".heard").offsetHeight,
       words: eyes.words(document.querySelector(".portrait .sheet")),
       wordsVisible: eyes.visible(document.querySelector(".portrait .sheet .text")),
       answers: [...document.querySelectorAll("article.piece")].filter(eyes.visible).map(eyes.words),
@@ -743,6 +744,29 @@ async function modelWithout(browser, { path, without }) {
   }, BOX);
   const failed = page.requests().filter(({ refused, status }) => refused || status >= 400).length;
   return { ...seen, faults: seen.refused + failed, messages: page.messages() };
+}
+
+/** What moves on a model's page from its first frame until the glass stands, without the reader's doing. */
+async function modelStill(browser, { path, width, height }) {
+  const page = await browser.open("about:blank", { width, height, scale: 2, touch: width < 800 });
+  await page.before(eyes);
+  // The strokes come late, as on a slow line: the page has been drawn without the glass.
+  await page.delay("*/strokes.json", 700);
+  await page.go(SITE + path);
+  await page.until(() => document.querySelector(".glass-ready"), "the glass");
+  return page.evaluate(async () => {
+    await eyes.frames(5);
+    const shifts = await new Promise((done) => {
+      const found = [];
+      new PerformanceObserver((list) => found.push(...list.getEntries())).observe({ type: "layout-shift", buffered: true });
+      setTimeout(() => done(found), 200);
+    });
+    return {
+      shift: shifts.reduce((sum, { value }) => sum + value, 0),
+      moved: shifts.flatMap(({ sources }) => sources.map(({ node }) => node?.className || node?.nodeName)),
+      heard: eyes.visible(document.querySelector(".heard")),
+    };
+  });
 }
 
 /** Where the glass stands, in points from the painting's corner, and what is drawn in it. */
@@ -1491,6 +1515,7 @@ const SCENARIOS = {
   "flight-interrupted": flightInterrupted,
   "flight-watched": flightWatched,
   "model-without": modelWithout,
+  "model-still": modelStill,
   "glass-mouse": glassMouse,
   "glass-plain": glassPlain,
   "glass-widths": glassWidths,

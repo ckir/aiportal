@@ -12,11 +12,18 @@ from aiportal.db import to_db, transaction
 from aiportal.gateway import Attempt, GatewayUnreachable
 from aiportal.newsroom import Newsroom, _clean, _close_attempt, _on_duty, _open_attempt
 from aiportal.portrait_config import Painter
-from aiportal.portrait_words import check_words, painter_prompt, question
+from aiportal.portrait_words import (
+    SHORT_QUESTION,
+    check_words,
+    painter_prompt,
+    question,
+)
 from aiportal.roster import Editor, authorship_ok
 
 # Kept words that a painter has failed this often are given up, so that they cannot hold a model for good.
 _PICTURE_TRIES = 3
+# After this many refused descriptions in a row a model is asked the short question.
+_REFUSED_WORDS = 2
 
 
 @dataclass(frozen=True)
@@ -178,6 +185,17 @@ def _take_no_reply(
         return _note_failure(newsroom, editor_id, step, reason, made_by, began)
 
 
+def _refused_lately(newsroom: Newsroom, editor_id: str) -> bool:
+    """True when the model's last descriptions were all refused for what they say. A call that brought no answer, or
+    the answer of another model, tells nothing about this one and does not count."""
+    last = newsroom.db.execute(
+        "SELECT accepted FROM attempt WHERE editor_id = ? AND purpose = 'portrait' AND outcome = 'answered'"
+        " AND (accepted = 1 OR check_codes != '[\"wrong_author\"]') ORDER BY id DESC LIMIT ?",
+        (editor_id, _REFUSED_WORDS),
+    ).fetchall()
+    return len(last) == _REFUSED_WORDS and not any(row["accepted"] for row in last)
+
+
 def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str, began: datetime) -> int | Failed | Unreached:
     """Ask the model who it would be; the id of the row that keeps words that passed."""
     config = newsroom.portraits
@@ -187,10 +205,11 @@ def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str, began: date
             "SELECT words FROM portrait WHERE state = 'public' AND editor_id != ? ORDER BY id", (editor.id,)
         )
     ]
+    asked = SHORT_QUESTION if _refused_lately(newsroom, editor.id) else question(others)
     attempt_id = _open_attempt(newsroom, editor.id, "portrait")
     reply = newsroom.client.complete(
         editor.id,
-        [{"role": "user", "content": question(others)}],
+        [{"role": "user", "content": asked}],
         purpose="portrait",
         max_tokens=config.portrait_max_tokens,
         timeout_s=config.portrait_timeout_s,

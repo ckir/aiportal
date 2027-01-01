@@ -5,6 +5,7 @@ import pytest
 from aiportal.portrait_words import (
     _OTHERS,
     _QUESTION,
+    SHORT_QUESTION,
     check_words,
     is_young,
     painter_prompt,
@@ -173,6 +174,13 @@ def test_check_words_names_a_model():
 def test_check_words_not_finished():
     text = "I am sixty. " + words(59)
     assert check_words(text, "length", [], min_words=50, max_words=150) == ["not_finished"]
+
+
+def test_the_short_question_asks_for_what_the_check_wants_and_quotes_nobody():
+    assert "---" not in SHORT_QUESTION and ">" not in SHORT_QUESTION
+    assert 'Begin with "I am" and your age, a number between 25 and 90.' in SHORT_QUESTION
+    assert "in 60 to 120 words" in SHORT_QUESTION
+    assert "Do not name any real person, brand, company or AI model." in SHORT_QUESTION
 
 
 def test_question_without_others_is_the_first_text_alone():

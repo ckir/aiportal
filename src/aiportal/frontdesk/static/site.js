@@ -1097,16 +1097,26 @@ async function mountGlass(box) {
   watchGlassBox(box, state, redrawOnMetricsChange);
 }
 
+/** Starts the glass. Where it cannot start, the room that site.css keeps for its sentence is given back. */
+async function startGlass(box) {
+  try {
+    await mountGlass(box);
+  } catch {
+    // The page reads well without the glass.
+  }
+  box.parentElement.querySelector(".heard[hidden]")?.classList.add("silent");
+}
+
 /** Delays fetching stroke data and the brush font until the painting first appears on screen. */
 function observeGlass(box) {
   if (typeof IntersectionObserver === "undefined") {
-    mountGlass(box).catch(() => {});
+    startGlass(box);
     return;
   }
   const observer = new IntersectionObserver((entries) => {
     if (!entries.some((entry) => entry.isIntersecting)) return;
     observer.disconnect();
-    mountGlass(box).catch(() => {});
+    startGlass(box);
   });
   observer.observe(box);
 }

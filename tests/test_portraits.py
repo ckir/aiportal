@@ -29,6 +29,7 @@ from aiportal.interview_config import load_interview_config
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import load_newsroom_config, load_prompts
 from aiportal.portrait_config import load_portrait_config
+from aiportal.portrait_words import SHORT_QUESTION
 from aiportal.portraits import Failed, Made, Unreached, remake, repaint, work_portrait
 from aiportal.roster import Roster
 from aiportal.settings import load_settings
@@ -164,6 +165,11 @@ def question_to(g, model_id):
     return next(body["messages"][0]["content"] for body in bodies if body["model"] == model_id)
 
 
+def questions_to(g, model_id):
+    bodies = [json.loads(request.content) for request in completions(g)]
+    return [body["messages"][0]["content"] for body in bodies if body["model"] == model_id]
+
+
 def prompts_painted(g):
     return [json.loads(r.content)["prompt"] for r in completions(g) if r.url.path == "/v1/images/generations"]
 
@@ -283,6 +289,60 @@ def test_a_copy_of_anothers_portrait_is_not_painted_and_asked_again_the_next_day
     no_edition_today(newsroom)
     answers(g, B, words(MARKS[B]))
     assert work_portrait(newsroom) == "made"
+
+
+def refuse_b(newsroom, g, *days):
+    """B's words on each of these mornings, None for an error of its host; the timer's outcome of each."""
+    outcomes = []
+    for text in days:
+        if text is None:
+            g.server_error(B)
+        else:
+            answers(g, B, text)
+        outcomes.append(work_portrait(newsroom))
+        newsroom.clock.now += timedelta(days=1)
+        no_edition_today(newsroom)
+    return outcomes
+
+
+def test_after_two_refused_descriptions_a_model_is_asked_the_short_question(newsroom, g):
+    add_portrait(newsroom, A, "public", words(MARKS[A]))
+    ready_to_paint(newsroom, g, B)
+    copy = words(MARKS[A])
+    assert refuse_b(newsroom, g, copy, copy, copy) == ["failed"] * 3
+
+    first, second, third = questions_to(g, B)
+    assert "> " + copy in first and first == second
+    assert third == SHORT_QUESTION
+    # The short question quotes nobody, and a copy is refused as before.
+    assert [row[3] for row in failures(newsroom)] == ["copied"] * 3
+    answers(g, B, words(MARKS[B]))
+    assert work_portrait(newsroom) == "made"
+    assert questions_to(g, B)[-1] == SHORT_QUESTION
+
+
+def test_an_error_of_the_host_or_another_author_does_not_shorten_the_question(newsroom, g):
+    add_portrait(newsroom, A, "public", words(MARKS[A]))
+    ready_to_paint(newsroom, g, B)
+    copy = words(MARKS[A])
+    assert refuse_b(newsroom, g, copy, None, None) == ["failed"] * 3
+    g.answer(B, words(MARKS[B]), routed_via="host/up/somebody-else")
+    assert work_portrait(newsroom) == "failed"
+    newsroom.clock.now += timedelta(days=1)
+    no_edition_today(newsroom)
+    answers(g, B, copy)
+    assert work_portrait(newsroom) == "failed"
+    assert SHORT_QUESTION not in questions_to(g, B)
+
+
+def test_the_refusals_of_one_model_do_not_shorten_anothers_question(newsroom, g):
+    add_portrait(newsroom, A, "public", words(MARKS[A]))
+    ready_to_paint(newsroom, g, B)
+    copy = words(MARKS[A])
+    refuse_b(newsroom, g, copy, copy)
+    answers(g, C, words(MARKS[C]))
+    remake(newsroom, newsroom.roster.get(C), painter(newsroom), "command")
+    assert questions_to(g, C)[-1] != SHORT_QUESTION
 
 
 def test_a_remake_may_be_like_the_models_own_last_portrait(newsroom, g):

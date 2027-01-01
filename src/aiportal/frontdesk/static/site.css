@@ -396,8 +396,12 @@ h1 + .matchups { margin-top: 1.2rem; }
 .sitter .canvas { position: relative; aspect-ratio: 1; }
 figcaption > .meta { margin-top: 1rem; }
 
-/* What the glass reads, beside the painting. */
-.heard { margin-top: 1rem; }
+/* What the glass reads, beside the painting. Its room is kept from the first frame, so that nothing moves when the
+   glass arrives; on a phone it reaches below the screen. Without scripts, or once the glass has given up, there is none. */
+.heard { min-height: 22rem; margin-top: 1rem; }
+@media (scripting: enabled) {
+  .heard[hidden]:not(.silent) { display: block !important; visibility: hidden; }
+}
 .hint { margin-bottom: 0.7rem; font-size: 0.95rem; }
 .by-touch { display: none; }
 @media (pointer: coarse) {

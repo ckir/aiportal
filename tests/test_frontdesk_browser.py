@@ -578,6 +578,7 @@ def test_a_models_page_stays_readable_where_the_glass_cannot_start(play, without
     assert seen["face"] == {"loaded": True, "visible": True}
     assert seen["glasses"] == 0
     assert not seen["heard"]
+    assert seen["room"] == 0, "an empty place is left where the glass would speak"
     assert seen["wordsVisible"]
     assert model.thing in seen["words"]
     assert len(seen["answers"]) == 1
@@ -585,6 +586,14 @@ def test_a_models_page_stays_readable_where_the_glass_cannot_start(play, without
     assert own_messages(seen) == []
     if without != "script":
         assert seen["faults"] > 0, "nothing has failed in this test"
+
+
+@pytest.mark.parametrize("language", ["", "/el"])
+@pytest.mark.parametrize(("width", "height"), [(360, 740), (390, 844), (430, 932), (768, 1024), (1440, 900)])
+def test_nothing_moves_on_a_models_page_when_the_glass_arrives(play, language, width, height):
+    seen = play("model-still", path=f"{language}/models/{PAINTED[0].id}", width=width, height=height)
+    assert seen["heard"]
+    assert seen["shift"] < 0.02, seen["moved"]
 
 
 def assert_hears(visit: dict, *, greek: bool) -> None:
