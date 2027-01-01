@@ -7,7 +7,7 @@
   {% from "_text.html" import reading with context %}
   {# Given only while the duel is open and this reader has neither voted nor skipped. #}
   {% set sealed = time_left is not none %}
-  <header>
+  <header{% if shown.prompt | length > 80 %} class="wordy"{% endif %}>
     <p class="label">{{ t("prompt_label") }}</p>
     <h1{% if shown.prompt_language != language %} lang="{{ shown.prompt_language }}"{% endif %}>{{ shown.prompt }}</h1>
     <p class="meta">{{ t("published") }} <time datetime="{{ date }}">{{ date }}</time>{% if sealed %} · {{ t("closes_in", time=time_left) }}{% endif %}</p>

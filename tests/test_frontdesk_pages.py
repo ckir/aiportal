@@ -431,6 +431,14 @@ def test_each_state_of_the_front_page_has_its_own_look(app, db, clock, prefix):
     assert (front, duel) == (["front no-face"], ["duel result"]) and 'class="go"' not in text
 
 
+@pytest.mark.parametrize(("length", "wordy"), [(80, False), (81, True)])
+def test_a_long_question_is_set_smaller_on_both_pages(app, db, length, wordy):
+    m = add_matchup(db)
+    db.execute("UPDATE matchup SET prompt_text = ? WHERE id = ?", ("q" * length, m))
+    assert ('<section class="duel wordy">' in page("/")) is wordy
+    assert ('<header class="wordy">' in page(f"/matchup/{m}")) is wordy
+
+
 @pytest.mark.parametrize("prefix", ["/", "/el/"])
 def test_the_front_page_alone_says_first_what_the_site_does(app, db, clock, prefix):
     language = "en" if prefix == "/" else "el"
