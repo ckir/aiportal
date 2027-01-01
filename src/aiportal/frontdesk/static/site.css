@@ -397,10 +397,14 @@ h1 + .matchups { margin-top: 1.2rem; }
 figcaption > .meta { margin-top: 1rem; }
 
 /* What the glass reads, beside the painting. Its room is kept from the first frame, so that nothing moves when the
-   glass arrives; on a phone it reaches below the screen. Without scripts, or once the glass has given up, there is none. */
+   glass arrives; on a phone it reaches below the screen. There is none without scripts, once the glass has given up,
+   or after the seconds in which a script that never came would have spoken. */
 .heard { min-height: 22rem; margin-top: 1rem; }
 @media (scripting: enabled) {
-  .heard[hidden]:not(.silent) { display: block !important; visibility: hidden; }
+  .heard[hidden]:not(.silent) { display: block !important; visibility: hidden; animation: no-glass 0s 10s forwards; }
+}
+@keyframes no-glass {
+  to { height: 0; min-height: 0; margin: 0; padding: 0; border-width: 0; overflow: hidden; }
 }
 .hint { margin-bottom: 0.7rem; font-size: 0.95rem; }
 .by-touch { display: none; }
@@ -531,9 +535,18 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
   .sitter .canvas, .sitter .plain { grid-area: 1 / 1 / span 3; }
   .sitter:not(.no-portrait) > header { grid-area: 1 / 2; align-self: end; }
   .heard { grid-area: 2 / 2; min-height: 17rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
+  /* As high as the glass's first sentence, one of the longest; a Greek one has the original under it. */
+  .heard[hidden] { min-height: 28rem; }
+  html[lang="el"] .heard[hidden] { min-height: 46rem; }
   figcaption > .meta { grid-area: 3 / 2; }
   figcaption > .sheet { grid-area: 4 / 1 / auto / span 2; justify-self: center; width: 100%; max-width: var(--sheet); margin-top: 3rem; }
 
+}
+
+/* The column beside the painting is wider, and the same sentence lower. */
+@media (min-width: 70rem) {
+  .heard[hidden] { min-height: 22rem; }
+  html[lang="el"] .heard[hidden] { min-height: 34rem; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

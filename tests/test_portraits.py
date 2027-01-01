@@ -319,6 +319,9 @@ def test_after_two_refused_descriptions_a_model_is_asked_the_short_question(news
     answers(g, B, words(MARKS[B]))
     assert work_portrait(newsroom) == "made"
     assert questions_to(g, B)[-1] == SHORT_QUESTION
+    # Words that passed end the row of refusals.
+    remake(newsroom, newsroom.roster.get(B), painter(newsroom), "command")
+    assert questions_to(g, B)[-1] == first
 
 
 def test_an_error_of_the_host_or_another_author_does_not_shorten_the_question(newsroom, g):

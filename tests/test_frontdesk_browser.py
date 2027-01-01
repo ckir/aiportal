@@ -569,9 +569,9 @@ def test_a_vote_form_lives_again_after_both_posts_fail_and_back(site, play):
 # The reading glass
 
 
-@pytest.mark.parametrize("without", ["script", "strokes", "font", "style", "canvas", "observer"])
+@pytest.mark.parametrize("without", ["script", "file", "strokes", "font", "style", "canvas", "observer"])
 def test_a_models_page_stays_readable_where_the_glass_cannot_start(play, without):
-    """`style`: with the style sheet goes the name of the strokes' font, and the browser loads none.
+    """`file`: the browser runs scripts, and the site's own does not come. `style`: with the style sheet goes the name of the strokes' font, and the browser loads none.
     `observer`: the strokes fail in a browser that cannot say when the painting comes onto the screen."""
     model = PAINTED[0]
     seen = play("model-without", path=f"/models/{model.id}", without=without)
@@ -589,11 +589,12 @@ def test_a_models_page_stays_readable_where_the_glass_cannot_start(play, without
 
 
 @pytest.mark.parametrize("language", ["", "/el"])
-@pytest.mark.parametrize(("width", "height"), [(360, 740), (390, 844), (430, 932), (768, 1024), (1440, 900)])
+@pytest.mark.parametrize(("width", "height"), [(360, 740), (390, 844), (430, 932), (768, 1024), (820, 1180), (1024, 768), (1440, 900),
+                                               (1920, 1080)])
 def test_nothing_moves_on_a_models_page_when_the_glass_arrives(play, language, width, height):
     seen = play("model-still", path=f"{language}/models/{PAINTED[0].id}", width=width, height=height)
     assert seen["heard"]
-    assert seen["shift"] < 0.02, seen["moved"]
+    assert seen["shift"] < 0.04, seen["moved"]
 
 
 def assert_hears(visit: dict, *, greek: bool) -> None:

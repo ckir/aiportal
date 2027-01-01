@@ -712,6 +712,7 @@ async function modelWithout(browser, { path, without }) {
   const page = await browser.open("about:blank", { ...DESK, script });
   await page.before(eyes);
   if (without === "strokes" || without === "observer") await page.block("*/strokes.json");
+  if (without === "file") await page.block("*/site.js");
   if (without === "font") await page.answer("*/stroke.woff2", 404, "");
   // Without the style sheet nothing names the font of the strokes, and none is loaded.
   if (without === "style") await page.block("*/site.css");
@@ -721,7 +722,9 @@ async function modelWithout(browser, { path, without }) {
   if (script) await needScript(page);
   else await page.evaluate(eyes); // it does not run ahead of a page without scripts
   await page.box(BOX, true);
-  if (script) {
+  // No script is there to give the room back: the style sheet does it, after seconds that nobody waits for here.
+  if (without === "file") await page.evaluate(() => document.getAnimations().forEach((one) => one.finish()));
+  else if (script) {
     // The glass has begun: it has asked for all it needs, and every answer is there.
     for (const file of without === "style" ? ["/strokes.json"] : ["/strokes.json", "/stroke.woff2"]) {
       await page.asked(file);
@@ -750,8 +753,14 @@ async function modelWithout(browser, { path, without }) {
 async function modelStill(browser, { path, width, height }) {
   const page = await browser.open("about:blank", { width, height, scale: 2, touch: width < 800 });
   await page.before(eyes);
-  // The strokes come late, as on a slow line: the page has been drawn without the glass.
-  await page.delay("*/strokes.json", 700);
+  // Sentences as long as the longest of a real painting, where the glass begins.
+  const [strokes] = (await (await fetch(SITE + path)).text()).match(/[^"]*strokes\.json/);
+  const data = await (await fetch(SITE + strokes)).json();
+  const long = (text) => text && `${text} `.repeat(9).slice(0, 300);
+  data.sentences = data.sentences.map(([text, original, ...rest]) => [long(text), long(original), ...rest]);
+  await page.answer("*/strokes.json", 200, JSON.stringify(data));
+  // The glass comes late, as on a slow line: the page has been drawn without it.
+  await page.delay("*/stroke.woff2", 700);
   await page.go(SITE + path);
   await page.until(() => document.querySelector(".glass-ready"), "the glass");
   return page.evaluate(async () => {
