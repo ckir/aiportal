@@ -1109,6 +1109,7 @@ async function startGlass(box) {
 
 /** Delays fetching stroke data and the brush font until the painting first appears on screen. */
 function observeGlass(box) {
+  box.parentElement.querySelector(".heard")?.classList.add("awaited");
   if (typeof IntersectionObserver === "undefined") {
     startGlass(box);
     return;

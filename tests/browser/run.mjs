@@ -762,8 +762,11 @@ async function modelStill(browser, { path, width, height }) {
   // The glass comes late, as on a slow line: the page has been drawn without it.
   await page.delay("*/stroke.woff2", 700);
   await page.go(SITE + path);
+  await page.asked("/stroke.woff2");
+  // The script has come, so the style sheet must no longer count the seconds after which the room would close.
+  const counting = await page.evaluate(() => document.getAnimations().length);
   await page.until(() => document.querySelector(".glass-ready"), "the glass");
-  return page.evaluate(async () => {
+  const seen = await page.evaluate(async () => {
     await eyes.frames(5);
     const shifts = await new Promise((done) => {
       const found = [];
@@ -776,6 +779,7 @@ async function modelStill(browser, { path, width, height }) {
       heard: eyes.visible(document.querySelector(".heard")),
     };
   });
+  return { ...seen, counting };
 }
 
 /** Where the glass stands, in points from the painting's corner, and what is drawn in it. */

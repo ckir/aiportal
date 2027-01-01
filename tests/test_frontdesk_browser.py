@@ -594,6 +594,7 @@ def test_a_models_page_stays_readable_where_the_glass_cannot_start(play, without
 def test_nothing_moves_on_a_models_page_when_the_glass_arrives(play, language, width, height):
     seen = play("model-still", path=f"{language}/models/{PAINTED[0].id}", width=width, height=height)
     assert seen["heard"]
+    assert seen["counting"] == 0
     assert seen["shift"] < 0.04, seen["moved"]
 
 
