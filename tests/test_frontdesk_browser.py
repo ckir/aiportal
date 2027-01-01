@@ -598,6 +598,13 @@ def test_nothing_moves_on_a_models_page_when_the_glass_arrives(play, language, w
     assert seen["shift"] < 0.04, seen["moved"]
 
 
+def test_the_room_of_the_glass_stays_for_a_reader_who_comes_in_below_it(play):
+    seen = play("model-below", path=f"/models/{PAINTED[0].id}")
+    assert seen["scrolled"] > 0 and not seen["begun"]
+    assert seen["counting"] == 0
+    assert seen["room"] > 300
+
+
 def assert_hears(visit: dict, *, greek: bool) -> None:
     """The sentence of the stroke beside the painting, and its element opened with the focus on it."""
     wanted, heard, opened = visit["wanted"], visit["heard"], visit["opened"]

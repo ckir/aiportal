@@ -762,7 +762,7 @@ async function modelStill(browser, { path, width, height }) {
   // The glass comes late, as on a slow line: the page has been drawn without it.
   await page.delay("*/stroke.woff2", 700);
   await page.go(SITE + path);
-  await page.asked("/stroke.woff2");
+  await page.asked("/strokes.json"); // the font is still on its way, and the glass waits for it
   // The script has come, so the style sheet must no longer count the seconds after which the room would close.
   const counting = await page.evaluate(() => document.getAnimations().length);
   await page.until(() => document.querySelector(".glass-ready"), "the glass");
@@ -780,6 +780,21 @@ async function modelStill(browser, { path, width, height }) {
     };
   });
   return { ...seen, counting };
+}
+
+/** A reader who comes by a link to a sentence far below the painting: the glass has not begun, and its room stays. */
+async function modelBelow(browser, { path }) {
+  const page = await browser.open("about:blank", PHONE);
+  const ids = [...(await (await fetch(SITE + path)).text()).matchAll(/<span id="([^"]+)"/g)].map(([, id]) => id);
+  await page.go(`${SITE}${path}#${ids.at(-1)}`);
+  await needScript(page);
+  await page.quiet();
+  const seen = await page.evaluate(() => ({
+    scrolled: scrollY,
+    counting: document.getAnimations().length,
+    room: document.querySelector(".heard").offsetHeight,
+  }));
+  return { ...seen, begun: page.requests().some(({ url }) => url.endsWith("/strokes.json")) };
 }
 
 /** Where the glass stands, in points from the painting's corner, and what is drawn in it. */
@@ -1529,6 +1544,7 @@ const SCENARIOS = {
   "flight-watched": flightWatched,
   "model-without": modelWithout,
   "model-still": modelStill,
+  "model-below": modelBelow,
   "glass-mouse": glassMouse,
   "glass-plain": glassPlain,
   "glass-widths": glassWidths,
