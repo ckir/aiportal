@@ -251,7 +251,7 @@ class Line:
 @dataclass(frozen=True)
 class Opening:
     """The beginning of an answer. It holds nothing else, so that nothing about an author can be sent."""
-    heading: str  # "Editor n"; the author's name once the duel is closed
+    heading: str  # "Answer n"; the author's name once the duel is closed
     text: str
     share: str | None
 

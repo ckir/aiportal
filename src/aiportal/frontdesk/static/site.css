@@ -481,7 +481,8 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
     .result .slips article + article { display: block; }
     .result .slips article + article p:last-child { overflow: hidden; height: 0; }
     .day { display: none; }  /* when it closes matters more here */
-    .hidden-authors { display: none; }  /* the first sentence of the page says it */
+    /* The first sentence of the page says it. A screen reader that goes from heading to heading has not read that. */
+    .hidden-authors { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
     .go { display: block; padding: 0.7rem 0.5rem; }
     .face-of-day > a { width: min(100%, 48vh); margin: 0 auto; }
 

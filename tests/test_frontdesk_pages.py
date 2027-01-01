@@ -433,13 +433,16 @@ def test_each_state_of_the_front_page_has_its_own_look(app, db, clock, prefix):
 @pytest.mark.parametrize("prefix", ["/", "/el/"])
 def test_the_front_page_alone_says_first_what_the_site_does(app, db, clock, prefix):
     language = "en" if prefix == "/" else "el"
-    add_matchup(db)
-    first = rf'<main>\s*<p class="premise">{re.escape(words("premise", language))}</p>\s*<div class="front'
+    matchup, interview = add_matchup(db), add_interview(db)
+    said = words("premise", language)
+    assert said.startswith({"en": "Every day, AI models", "el": "Κάθε μέρα μοντέλα"}[language])
+    first = rf'<main>\s*<p class="premise">{re.escape(said)}</p>\s*<div class="front'
     assert re.search(first, page(prefix))
     clock.now = LATER
     assert re.search(first, page(prefix))
-    for other in ("arena", "models", "about"):
-        assert "premise" not in page(prefix + other)
+    for other in ("arena", "models", "about", "privacy", "interviews", f"interviews/{interview}", f"matchup/{matchup}"):
+        text = page(prefix + other)
+        assert said not in text and 'class="premise"' not in text
 
 
 def test_the_large_face_changes_at_the_site_s_midnight(app, db, clock):
