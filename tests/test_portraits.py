@@ -336,6 +336,44 @@ def test_an_error_of_the_host_or_another_author_does_not_shorten_the_question(ne
     answers(g, B, copy)
     assert work_portrait(newsroom) == "failed"
     assert SHORT_QUESTION not in questions_to(g, B)
+    # Nor do they end the row: the two copies stand on either side of them.
+    newsroom.clock.now += timedelta(days=1)
+    no_edition_today(newsroom)
+    assert work_portrait(newsroom) == "failed"
+    assert questions_to(g, B)[-1] == SHORT_QUESTION
+
+
+def test_any_refusal_of_the_words_counts_not_only_a_copy(newsroom, g):
+    ready_to_paint(newsroom, g, A, B)
+    add_portrait(newsroom, A, "public", words(MARKS[A]))
+    assert refuse_b(newsroom, g, "I am sixty-one. Short.", words(age="sixteen"), words(MARKS[B])) == [
+        "failed", "failed", "made",
+    ]
+    assert questions_to(g, B)[-1] == SHORT_QUESTION
+    assert questions_to(g, B).count(SHORT_QUESTION) == 1
+
+
+def other_work(newsroom, purpose, accepted):
+    newsroom.db.execute(
+        "INSERT INTO attempt (editor_id, purpose, started_at, outcome, check_codes, accepted)"
+        " VALUES (?, ?, ?, 'answered', ?, ?)",
+        (B, purpose, to_db(newsroom.clock.now), "[]" if accepted else '["too_short"]', accepted),
+    )
+
+
+@pytest.mark.parametrize("purpose", ["interview", "painting"])
+def test_the_models_other_work_has_no_part_in_the_portraits_question(newsroom, g, purpose):
+    add_portrait(newsroom, A, "public", words(MARKS[A]))
+    ready_to_paint(newsroom, g, B)
+    copy = words(MARKS[A])
+    for _ in range(2):
+        other_work(newsroom, purpose, 0)
+    refuse_b(newsroom, g, copy)
+    assert SHORT_QUESTION not in questions_to(g, B)
+    other_work(newsroom, purpose, 1)
+    refuse_b(newsroom, g, copy, copy)
+    assert SHORT_QUESTION not in questions_to(g, B)[:2]
+    assert questions_to(g, B)[-1] == SHORT_QUESTION
 
 
 def test_the_refusals_of_one_model_do_not_shorten_anothers_question(newsroom, g):
