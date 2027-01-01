@@ -294,6 +294,7 @@ def test_a_duel_of_two_answers(app, db, clock):
     add_votes(db, m, {"beta-2": 5})
     found = openings(page("/"))
     assert [(name, opened_with(block)) for name, block in found] == [("Answer 1", "Two."), ("Answer 2", "One.")]
+    assert [name for name, _ in openings(page("/el/"))] == ["Απάντηση 1", "Απάντηση 2"]
     clock.now = LATER
     found = openings(page("/"))
     assert [(name, opened_with(block)) for name, block in found] == [("Alpha One", "One."), ("Beta Two", "Two.")]

@@ -34,6 +34,7 @@ from browser_site import (
 
 from aiportal.brushwork import SIZE
 from aiportal.frontdesk.texts import text
+from aiportal.newsroom_config import load_prompts
 
 BROWSER = Path(__file__).parent / "browser"
 ANSWER_S = 60  # for one scenario
@@ -231,6 +232,31 @@ def test_a_phone_first_shows_the_prompt_an_opening_and_the_whole_face(play, path
         assert seen[part]["bottom"] <= 844, f"the {part} ends at {seen[part]['bottom']}"
     assert seen["face"]["width"] > 0
     assert seen["face"]["height"] > 0
+
+
+BANK = load_prompts(Path(__file__).parents[1] / "config" / "prompts.toml")
+
+
+@pytest.mark.parametrize("language", ["en", "el"])
+def test_a_phone_s_first_view_holds_the_face_whatever_the_question(site, play, language):
+    def texts(prompt):
+        return {"en": prompt.text, "el": prompt.text_el}
+
+    # The longest of those set large, and the longest of all.
+    questions = sorted((texts(prompt)[language] for prompt in BANK), key=len)
+    large = [question for question in questions if len(question) <= 80]
+    column = {"en": "prompt_text", "el": "prompt_text_el"}[language]
+    before = site.db.execute(f"SELECT {column} FROM matchup WHERE id = ?", (site.duel,)).fetchone()[0]
+    ends = {}
+    try:
+        for question in {*large[-3:], *questions[-3:]}:
+            site.db.execute(f"UPDATE matchup SET {column} = ? WHERE id = ?", (question, site.duel))
+            seen = play("first-view", path={"en": "/", "el": "/el/"}[language], prompt=question)
+            ends[question] = seen["face"]["bottom"]
+    finally:
+        site.db.execute(f"UPDATE matchup SET {column} = ? WHERE id = ?", (before, site.duel))
+    print(ends)
+    assert {question: end for question, end in ends.items() if end > 844} == {}
 
 
 def test_the_face_is_whole_at_once_for_who_wants_no_motion(play):

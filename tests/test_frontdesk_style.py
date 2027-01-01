@@ -210,6 +210,10 @@ def test_what_is_cut_for_a_phone_is_whole_on_paper():
     everywhere = CSS.replace(narrow, "")
     assert "line-clamp" in narrow and "article + article { display: none; }" in narrow
     assert "line-clamp" not in everywhere and "article + article" not in everywhere
+    # Out of sight only, so that a screen reader still says it.
+    [hidden] = re.findall(r"\.hidden-authors \{(.*?)\}", narrow)
+    assert "clip-path: inset(50%)" in hidden and "position: absolute" in hidden and "display" not in hidden
+    assert ".hidden-authors { position" not in everywhere
 
 
 def test_greek_on_an_english_page_is_in_the_reader_s_own_font():

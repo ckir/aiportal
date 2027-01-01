@@ -14,7 +14,7 @@
     <p class="premise">{{ t("premise") }}</p>
     <div class="front{% if not face %} no-face{% endif %}">
       {% if duel %}
-      <section class="duel{% if not duel.open %} result{% endif %}">
+      <section class="duel{% if not duel.open %} result{% endif %}{% if duel.line.title | length > 80 %} long{% endif %}">
         <div class="kick">
           <h1>{% if duel.open %}{{ t("open_for_voting") }}{% else %}{{ t("latest_result") }}{% endif %}</h1>
           {% if not duel.open %}<p class="notice">{{ t("none_open") }}</p>{% endif %}

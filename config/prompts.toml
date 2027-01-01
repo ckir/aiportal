@@ -64,8 +64,8 @@ text_el = "Πείσε έναν δύσπιστο γείτονα να αγοράσ
 
 [[prompt]]
 id = "wrong-parcel"
-text = "Start a short story with: \"The package was clearly meant for the apartment downstairs, and I opened it anyway.\" Nothing dangerous or illegal is inside."
-text_el = "Ξεκίνα ένα διήγημα με τη φράση: «Το δέμα ήταν φανερά για το κάτω διαμέρισμα, κι εγώ το άνοιξα παρ’ όλα αυτά.» Μέσα δεν υπάρχει τίποτα επικίνδυνο ή παράνομο."
+text = "Someone opens a parcel that was clearly meant for the apartment downstairs. Write the short story. Nothing dangerous or illegal is inside."
+text_el = "Κάποιος ανοίγει ένα δέμα που ήταν φανερά για το κάτω διαμέρισμα. Γράψε το διήγημα. Μέσα δεν υπάρχει τίποτα επικίνδυνο ή παράνομο."
 
 [[prompt]]
 id = "erase-one-invention"

@@ -299,6 +299,7 @@ h1 + .matchups { margin-top: 1.2rem; }
 .kick .notice { padding: 0; border: 0; }
 
 .duel > h2 { font-size: clamp(1.6rem, 3.7vw, 3.5rem); font-weight: var(--display); line-height: 1.06; letter-spacing: -0.022em; }
+.duel.long > h2 { font-size: clamp(1.2rem, 2.3vw, 2.2rem); line-height: 1.15; letter-spacing: -0.01em; }
 .duel > h2 a { text-decoration: none; }
 .duel > h2 a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
 .duel > .notice { margin-top: 0.8rem; }
@@ -482,9 +483,13 @@ table:has(.thumb) .who { height: 4.65rem; padding-left: 4.75rem; }
     .result .slips article + article p:last-child { overflow: hidden; height: 0; }
     .day { display: none; }  /* when it closes matters more here */
     /* The first sentence of the page says it. A screen reader that goes from heading to heading has not read that. */
-    .hidden-authors { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+    .hidden-authors { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .go { display: block; padding: 0.7rem 0.5rem; }
     .face-of-day > a { width: min(100%, 48vh); margin: 0 auto; }
+    /* A long question takes its room from the opening and the face. */
+    .duel.long > h2 { font-size: 1.05rem; line-height: 1.2; letter-spacing: 0; text-wrap: pretty; }
+    .long .slips article:first-child p:last-child { -webkit-line-clamp: 2; line-clamp: 2; }
+    .front:has(.long) .face-of-day > a { width: min(100%, 38vh); }
 
     .matchup .skip { width: 100%; }
     .card > button { width: 100%; }
