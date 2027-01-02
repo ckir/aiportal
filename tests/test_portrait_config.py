@@ -165,6 +165,12 @@ def test_a_painter_on_a_space_is_the_backup(tmp_path):
     assert config.painter(None).space is None and config.painter(None).credited == "flux-2-klein-9b"
 
 
+def test_a_credit_without_a_space_is_shown_but_makes_no_backup(tmp_path):
+    config = load(tmp_path, _with('name = "own-name"\nid = "x-4b"\ncredit = "x-4b"\n'))
+    assert config.painter("own-name").credited == "x-4b"
+    assert config.backup is None
+
+
 def test_without_a_space_there_is_no_backup():
     assert load_portrait_config(Path(FROZEN_ENV["AIPORTAL_PORTRAIT_FILE"])).backup is None
 

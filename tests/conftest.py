@@ -23,6 +23,8 @@ FROZEN_ENV = {
     "AIPORTAL_PORTRAIT_FILE": str(_DATA / "portraits.toml"),
     # Both switches off: a test of translating or painting names `portal.toml` itself.
     "AIPORTAL_PORTAL_FILE": str(_DATA / "portal-off.toml"),
+    # No such file: without an entry these settings would name the owner's real token.
+    "AIPORTAL_SPACE_TOKEN_FILE": str(_DATA / "no-such-hf.token"),
 }
 
 

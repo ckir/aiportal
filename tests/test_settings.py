@@ -2,6 +2,7 @@ import traceback
 from pathlib import Path
 
 import pytest
+from conftest import FROZEN_ENV
 
 from aiportal.settings import (
     SETTING_NAMES,
@@ -137,6 +138,11 @@ def test_space_token_file_has_a_default_and_can_be_set():
     assert load_settings({}).space_token_file == Path.home() / ".config/aiportal/hf.token"
     s = load_settings({"AIPORTAL_SPACE_TOKEN_FILE": "~/t"})
     assert s.space_token_file == Path.home() / "t"
+
+
+def test_the_frozen_settings_name_no_token_of_the_owner():
+    path = load_settings(FROZEN_ENV).space_token_file
+    assert not path.is_relative_to(Path.home() / ".config") and not path.exists()
 
 
 def write(path, text):
