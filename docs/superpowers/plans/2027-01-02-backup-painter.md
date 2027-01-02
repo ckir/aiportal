@@ -115,7 +115,7 @@ def test_the_first_painter_may_not_be_on_a_space(tmp_path): ...   # "the first p
 - Create: `src/aiportal/space.py`, `tests/space_standin.py`, `tests/test_space.py`
 - Modify: `src/aiportal/gateway.py:248-310,367-471`
 
-**Interfaces — Consumes:** `gateway.Attempt`, `Painting`, `RoutedVia`, `_monotonic`, `_MAX_BODY_BYTES`.
+**Interfaces — Consumes:** `gateway.Attempt`, `Painting`, `RoutedVia`, `_TRANSPORT_ERRORS`; the clock always as `gateway._monotonic()`, through the module, so that one patch holds for both files.
 **Produces:**
 
 ```python
@@ -171,7 +171,7 @@ The false Space answers 404 to any request without `Authorization: Bearer <TOKEN
 | `test_a_refused_stage_question` | 404, 401, 302 → `SpaceRefused` with that `status_code`; the redirect is not followed |
 | `test_an_answer_without_a_stage` | `[]`, `{}`, `{"stage": 1}`, `{"stage": "sleeping now"}`, `{"stage": "A" * 41}`, text that is no JSON, a gzip body → `SpaceRefused`, `status_code is None` |
 | `test_waking_paints_nothing` | `POST HOST/gradio_api/call/paint` with body `{"data": []}`; all four timeouts 10 |
-| `test_waking_needs_no_answer` | `ReadTimeout`, `ReadError`, 404, 500, 200 → returns None; `ConnectError`, `ConnectTimeout` → `SpaceUnreached` |
+| `test_waking_needs_no_answer` | `ReadTimeout`, `WriteTimeout`, `PoolTimeout`, `ReadError`, `RemoteProtocolError`, `LocalProtocolError`, 404, 500, 200, a compressed body → returns None; `ConnectError`, `ConnectTimeout` → `SpaceUnreached` |
 | `test_a_picture_is_painted` | `Painting(picture=b"png", painted_by="flux-2-klein-4b")`; `attempt`: `answered`, 200, purpose `painting`, `routed_via_raw == "huggingface/ckir/portrait-painter/flux-2-klein-4b"`; the call's `data == [prompt, "flux-2-klein-4b", seed]`, `type(seed) is int and 0 <= seed <= 2147483647`; `asked() == ["call", "events", "picture"]`; each with the token; one log line |
 | `test_the_seed_changes` | 5 paintings, more than one seed |
 | `test_the_event_id_is_checked` | `""`, `"a/b"`, `".."`, `"a?b"`, `"a#b"`, `"a" * 101`, `"é"`, `"a\n"`, `7`, missing, `[]` as the body → `error`; `asked() == ["call"]` |
@@ -182,10 +182,11 @@ The false Space answers 404 to any request without `Authorization: Bearer <TOKEN
 | `test_the_address_of_the_picture_is_judged` | each of the bad addresses below → `error`, no picture asked |
 | `test_the_address_is_read_as_the_library_reads_it` | host in capitals and `:443` → fetched from the lower-case host; a space in the file name → fetched as `%20` |
 | `test_a_fault_of_a_step` | for each of `call`, `events`, `picture`: 404 and 500 → `error` with that `status_code`; 429 → `refused`; 302 to another host → `error`, not followed; `ReadTimeout` → `timeout` |
-| `test_only_a_first_call_without_a_connection_is_unreached` | `ConnectError`, `ConnectTimeout` in `call` → `unreachable`; in `events` and `picture` → `error` and `timeout` |
+| `test_only_a_first_call_without_a_connection_is_unreached` | `ConnectError`, `ConnectTimeout` in `call` → `unreachable`; in `events` and `picture` → `error` and `timeout`, `status_code is None` in all |
 | `test_the_three_steps_share_one_deadline` | `gateway._monotonic` patched; each step takes 50 of 120 s: the steps' read timeouts are 60, 60, 20; a step that leaves nothing → `timeout` and the next is not asked |
 | `test_a_body_too_long_or_compressed` | for each step, with `gateway._MAX_BODY_BYTES` small, and with `Content-Encoding: gzip` → `error` |
 | `test_an_empty_picture_is_an_error` | `b""` → `error`, `picture is None` |
+| `test_an_error_that_quotes_the_token_is_not_repeated` | `LocalProtocolError(f"... {TOKEN}")` in `stage`, `wake` and each step of `paint`: the token in no result, exception, `__context__`, `__cause__`, log line or log message |
 | `test_no_proxy_of_the_environment_is_used` | as `test_client_ignores_proxy_environment` in `test_gateway.py` |
 | `test_the_line_end_of_a_token_file_does_no_harm` | a 0600 file `TOKEN + "\r\n"` read by `read_gateway_key` gives a client whose header is exactly `Bearer TOKEN` |
 
@@ -210,7 +211,7 @@ Bad addresses: `http://…` on the host; another host; `HOST + ":444/…"`; `htt
 - [ ] **Step 4: Implement `space.py`.** What the tests leave open:
   - A stage is `[A-Z_]{1,40}`, by `fullmatch`; anything else is no stage.
   - `SpaceUnreached` and `SpaceRefused` are raised after the `try`, as `list_models` does, and carry this code's own words.
-  - In `paint` the three steps run inside one `_logged` call and give one `Attempt`: `model_id` the painter's id, `status_code` of the last answer, `routed_via` always set. `painted_by` is the painter asked for, only with a picture.
+  - In `paint` the three steps run inside one `_logged` call and give one `Attempt`: `model_id` the painter's id, `status_code` of the answer of the step that ended it, None when that step brought none (so a lost connection in the second step is `error`, not `error 200`), `routed_via` always set. `painted_by` is the painter asked for, only with a picture.
   - Each step's timeout is `httpx.Timeout(left, read=min(left, 60))`, `left` being what the deadline leaves; `left <= 0` ends it as a timeout.
   - The stream is read whole by `send_bounded`, decoded as UTF-8 with replacement and split at `\n` only, as `_read_stream` does; an event ends at a blank line or the end of the text, and its data are its first `data:` line.
   - The address: a string, without `?`, `#` or a `.`/`..` part in `urllib.parse.unquote` of it; then `httpx.URL`, whose `scheme`, `host`, `port` (None), `userinfo` (empty) and decoded `path` (begins with `/gradio_api/file=`, no such part) are checked; that very `httpx.URL` is fetched.
@@ -223,7 +224,7 @@ Bad addresses: `http://…` on the host; another host; `HOST + ":444/…"`; `htt
 ### Task 3: The timer
 
 **Files:**
-- Modify: `src/aiportal/portraits.py`, `src/aiportal/newsroom.py:45-57,565-575,611-613`, `src/aiportal/cli.py` (`make_client` 98; `_newsroom_run`)
+- Modify: `src/aiportal/portraits.py`, `src/aiportal/newsroom.py:45-57,565-575,593-618`, `src/aiportal/cli.py` (`make_client` 98; `_newsroom_run`)
 - Test: `tests/test_portraits.py`, `tests/test_newsroom.py`, `tests/test_cli.py`
 
 **Interfaces — Consumes:** Task 1's `Painter.credited`, `PortraitConfig.backup`; Task 2's `SpaceClient`, stages, exceptions, `StandInSpace`.
@@ -239,7 +240,8 @@ class Unreached:
     who: str = "gateway"             # or "painter"
 
 def remake(newsroom, editor, painter, made_by, space: SpaceClient | None = None) -> Made | Failed | Unreached
-def repaint(newsroom, editor_id, painter, made_by, space: SpaceClient | None = None) -> Made | Failed | Unreached
+def repaint(newsroom, editor_id, painter, made_by, space: SpaceClient | None = None, began: datetime | None = None) -> Made | Failed | Unreached
+    # `began`: when the try began, now without it; its day is the day a failure is noted for
     # `space`: the open client of painter.space; the caller opens and closes it
 def words_to_paint(db: sqlite3.Connection, editor_id: str) -> int | None    # the id repaint would paint
 def pictures_work() -> bool                                                 # `_pictures_work`, now public
@@ -258,7 +260,7 @@ def make_space_client(settings: Settings, space: str) -> SpaceClient
 | `test_the_usual_painter_goes_first_each_day` | Space `PAUSED`; on days two and three the first call of the day is the usual painter's |
 | `test_the_third_day_still_has_its_backup` | usual 502, Space failing until day three: on day three `failed`, `made`, though the words have had their three tries |
 | `test_new_words_on_the_fourth_day` | both failing: day four asks the model anew, and after the usual painter's failure the backup paints the **new** words, by the earlier day's failure on old ones |
-| `test_the_backups_failures_are_not_the_usual_painters` | rows with `backup: error 500` by the timer on two days and one usual failure: kept words are not given up |
+| `test_the_backups_failures_are_not_the_usual_painters` | rows with `backup: error 500` by the timer on two days and one usual failure: kept words are not given up. And an earlier day with `backup: error 500` by the timer only, with a usual failure today → None: the backup's row is no earlier failure of the usual painter; the same with the two days changed about |
 | `test_what_makes_no_model_due_for_the_backup` | parametrized, each None and no request to the Space: no failure today; failure today only; today's failure by a command; the earlier one by a command; today's with step `words`; either one `pillow_missing`; today's before the words were kept; words not kept; a withdrawn, replaced or public portrait; the backup failed today by the timer |
 | `test_a_failed_command_does_not_stop_the_backup` | a `backup: timeout` of today by `command` → `made` |
 | `test_the_stages` | each row of the spec's table: result, steps asked, failure row. Reasons: `backup: stage PAUSED`, `backup: stage RUNTIME_ERROR`, `backup: stage error 404`, `backup: stage unreadable`; painting faults `backup: error 500`, `backup: timeout`, `backup: refused`, `backup: one_colour` for a picture that `pictures.prepare` refuses |
@@ -272,9 +274,10 @@ def make_space_client(settings: Settings, space: str) -> SpaceClient
 | `test_an_unforeseen_fault_ends_the_backup_only` | `open_space` raises `RuntimeError("secret words")`: `work_translations` and `work_paintings` still run, note `backup_error` is `RuntimeError`, `secret words` in neither log nor note |
 | `test_the_owners_later_word_stands` | the portrait changes while the backup paints → stored `replaced`, as the usual painter's test does |
 | `test_a_paused_space_costs_one_question_a_day` | four firings of one day after the usual failure → one `stage` request, one failure row |
+| `test_a_try_across_midnight_counts_for_the_day_it_began` | the clock passes midnight during the stage question, then a stage of `PAUSED`, and then a painting that fails: the failure row has the day before, and the new day begins with the usual painter |
 | `test_a_space_painter_by_command` | `remake(..., "command", space)` with the gateway's model disconnected → `Unreached("gateway")`; with the Space's first call lost → `Unreached("painter")`; `repaint` stores `credited`; without Pillow the reason is `backup: pillow_missing`; refused words have no prefix |
 
-  `test_cli.py`: `newsroom-run` with a Space painter in the file, a due model and no token file ends 0, prints `portrait=none` with `note=backup_token`, and the duel is published as in `test_a_bad_portraits_file_does_not_stop_the_matchup`; with an open (0644) and an empty file the same.
+  `test_cli.py`: `newsroom-run` twice with a Space painter in the file, a model due for the backup and no token file, both ending 0. The first publishes the duel as in `test_a_bad_portraits_file_does_not_stop_the_matchup` and does not come to the portraits (it called models); the second, with nothing else due, prints `portrait=none` and `note=backup_token`. With an open (0644) and an empty file the same.
 - [ ] **Step 2:** `uv run pytest -q tests/test_portraits.py` → the new ones FAIL (no `work_backup`).
 - [ ] **Step 3: Implement.**
   - The gates of `work_portrait` (switch, hour, open edition) move into one function that both parts call.
@@ -282,6 +285,7 @@ def make_space_client(settings: Settings, space: str) -> SpaceClient
   - `_paint` calls `space.paint` when `painter.space` is set, else `newsroom.client.paint`; `_publish` stores `painter.credited`; the prefix is put on in one place, for step `picture` only.
   - `run_once`: when `work_portrait` was asked and gave None, `_guarded(newsroom, "backup_error", lambda: work_backup(newsroom), <log>)`. The log line is made as `_log_painting_error` makes it, class and places only; share its body.
   - `_newsroom_run` passes `open_space=lambda space: make_space_client(settings, space)`.
+  - `work_backup` reads the clock once, at its start: that reading gives the gates, the day of the query and `began`.
   - The client is opened only once a model is due, and always closed.
 - [ ] **Step 4:** `uv run pytest -q tests/test_portraits.py tests/test_newsroom.py tests/test_cli.py tests/test_space.py` → all pass; ruff.
 - [ ] **Step 5: Commit** `Newsroom: from the second day a painter on the owner's Space steps in`.
@@ -304,14 +308,14 @@ def make_space_client(settings: Settings, space: str) -> SpaceClient
 | `test_a_space_painter_by_command` | remake with `--painter space-flux-2-klein-4b` → `(0, "portrait 1 of glm-5.3 is public, painted by flux-2-klein-4b\n", "")`; repaint with `space-z-image-turbo` → `painted by z-image-turbo`; the gateway's painter is never asked |
 | `test_the_space_is_woken_before_the_lock_and_the_model` | `SLEEPING, APP_STARTING, RUNNING`: stdout begins with `waking the painter, this takes about two minutes\n`; at each stage question the newsroom's lock is free and the model has not been asked |
 | `test_a_space_that_cannot_paint_stops_the_command` | each message of `wait_until_awake`'s table as `no portrait made: <message>\n` on stderr, status 1; no portrait, failure or attempt row; model not asked |
-| `test_what_costs_nothing_is_checked_first` | unknown model, unknown painter, repaint without words, no Pillow (`no portrait made: Pillow is missing`), no token file, token file 0644: status 1, its message, and no request to the Space or the gateway |
+| `test_what_costs_nothing_is_checked_first` | unknown model, unknown painter, repaint without words, no Pillow (`no portrait made: Pillow is missing`), no token file, token file 0644, and for both commands an empty database file and no key file of the gateway: status 1, its message (the last two: the message of today), and no request to the Space or the gateway |
 | `test_a_run_in_progress_after_the_wake` | lock held: `a newsroom run is in progress; try again when it has finished`, status 1, the model not asked |
 | `test_who_was_not_reached_is_named` | `no portrait made: the gateway was not reached`; `no portrait made: the painter was not reached` |
 | `test_no_command_uses_the_backup_by_itself` | usual painter 502, no `--painter`: `picture: error 502`, the Space never asked |
 
-  In `test_portrait_admin.py`: `painters: flux-2-klein-9b (default), flux-2-dev, space-x (backup), space-y`; with `space_fault="m"` a next line `the painters on a Space cannot be used: m`; without a Space painter the list is as now and `test_cli.py` shows that the token file is not read then.
+  In `test_portrait_admin.py`: `painters: flux-2-klein-9b (default), flux-2-dev, space-x (backup), space-y`; with `space_fault="m"` a next line `the painters on a Space cannot be used: m`; without a Space painter the list is as now and `test_cli.py` shows that the token file is not read then. In `test_cli.py` with `space_cli`: `portraits` marks the backup; with a good token file there is no fault line; without the file, and with it 0644, the fault line stands and the status is 0.
 - [ ] **Step 2:** `uv run pytest -q tests/test_cli.py tests/test_portrait_admin.py` → the new ones FAIL.
-- [ ] **Step 3: Implement.** One client, opened before the waiting, serves both the waiting and the painting. `say` prints at once (`flush=True`). The words are looked for in a read-only connection that is closed before the waiting; `repaint` looks again under the lock. Without a Space painter the order of the checks and every message stay as they are. The success line names `painter.credited`.
+- [ ] **Step 3: Implement.** One client, opened before the waiting, serves both the waiting and the painting. `say` prints at once (`flush=True`). With a Space painter the gateway's client is opened before the waiting too, for its key, and the words are looked for through `open_db_frontdesk`, as the command opens the database later; that connection is closed before the waiting, and both commands open it. `repaint` looks again under the lock. Without a Space painter the order of the checks and every message stay as they are. The success line names `painter.credited`.
 - [ ] **Step 4: Texts.** README: `portraits` row adds the backup's mark; the portraits passage gets a paragraph: when the default painter fails for a second day on a model's first portrait, the first painter with a `space` tries, on the owner's private Hugging Face Space; its read-only token is alone in `~/.config/aiportal/hf.token`, private to its owner (`chmod 600`), never printed or logged; without it there is no backup and the rest goes on; the Space sleeps when unused and a command waits for it up to five minutes. The older design's line 107 gets: `From the second day the timer has a backup: 2027-01-02-backup-painter-design.md.`
 - [ ] **Step 5:** the four test files of Tasks 3 and 4 and `tests/test_space.py` → all pass; ruff; then the whole suite, `uv run pytest -q` → all pass, `node --test tests/browser/site.test.mjs` → `fail 0`.
 - [ ] **Step 6: Commit** `Portraits: the Space's painters by command, and the backup in the list`.
