@@ -186,3 +186,6 @@ Names of functions and the split into tasks; where the shared reading with the d
 
 - A Space that falls asleep between the stage question and the painting call: a failure of that day; the next day repairs it.
 - The answer when the GPU allowance is used up stays unmeasured (`UNVERIFIED-ACCEPTED`): reaching it would spend the day's allowance; any fault is one failure of the day.
+- "An earlier day" may be long ago: a model that has had no face since then is not in its first day without one, so the backup may paint on the first day of a new fault.
+- Words that were given up after three tries are not offered to the backup again: each day the model is asked for new ones, and those are. A model whose new words are refused for days stays without a face, as today.
+- The former release does not know `AIPORTAL_SPACE_TOKEN_FILE`: as long as going back to it is possible, the settings files leave it out and the default place is used.
