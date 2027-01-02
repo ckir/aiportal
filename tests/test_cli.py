@@ -2153,11 +2153,8 @@ def test_what_costs_nothing_is_checked_first(
     if case not in ("words", "empty-database"):
         with closing(open_db(database)) as db:
             add_portrait(db, PORTRAIT_MODEL, "words")
-    if case == "words":
+    if case in ("words", "pillow"):
         # What comes later in the order is wrong too, and is not what is said.
-        space_cli.token_file.unlink()
-    elif case == "pillow":
-
         def missing():
             raise pictures.PictureToolMissing
 
