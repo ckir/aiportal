@@ -293,6 +293,14 @@ def test_other_events_and_comments_are_passed_over(space, text):
     assert standin.asked() == STEPS
 
 
+def test_an_error_with_a_picture_list_gives_no_picture(space):
+    standin, client = space
+    standin.paint(b"png")
+    standin.on("events", _stream(EVENTS.replace("event: complete", "event: error")))
+    assert _is_failure(_paint(client), "error", 200)
+    assert standin.asked() == ["call", "events"]
+
+
 def test_the_first_end_decides(space):
     standin, client = space
     standin.paint(b"png")

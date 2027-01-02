@@ -83,7 +83,9 @@ class Attempt:
 class Painting:
     attempt: Attempt
     picture: bytes | None
-    painted_by: str | None  # the answer's own word, never the painter that was asked
+    # From the gateway the answer's own word, never the painter that was asked. A Space names
+    # none and refuses a name it does not have: there this is the painter asked for.
+    painted_by: str | None
 
 
 class GatewayUnreachable(Exception):

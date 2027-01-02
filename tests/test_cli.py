@@ -1,4 +1,5 @@
 import fcntl
+import io
 import json
 import logging
 import os
@@ -2139,6 +2140,7 @@ def test_a_space_that_cannot_paint_stops_the_command(
         ("empty-database", "portrait-remake", "has schema version 0; this program knows"),
         ("empty-database", "portrait-repaint", "has schema version 0; this program knows"),
         ("no-key", "portrait-remake", "cannot read key file {}: No such file or directory"),
+        ("no-token-no-key", "portrait-remake", NOT_READ),
     ],
 )
 def test_what_costs_nothing_is_checked_first(
@@ -2160,7 +2162,10 @@ def test_what_costs_nothing_is_checked_first(
 
         monkeypatch.setattr("aiportal.pictures.load", missing)
         space_cli.token_file.unlink()
-    elif case == "no-token":
+    elif case in ("no-token", "no-token-no-key"):
+        # Without a key file too, the token file is the one named.
+        if case == "no-token-no-key":
+            monkeypatch.setattr(cli, "make_client", REAL_MAKE_CLIENT)
         space_cli.token_file.unlink()
         message = message.format(space_cli.token_file)
     elif case == "open-token":
@@ -2196,6 +2201,66 @@ def test_a_run_in_progress_after_the_wake(portraits_cli, space_cli, portrait_db,
     assert portraits_cli.requests == []
     assert portrait_states(portrait_db) == [(1, "words")]
     assert (rows(portrait_db, "portrait_failure"), rows(portrait_db, "attempt")) == (0, 0)
+
+
+def keep_the_clients(monkeypatch, name):
+    """The list of the clients that `cli.<name>` makes from now on."""
+    made, make = [], getattr(cli, name)
+
+    def keeping(*args):
+        made.append(make(*args))
+        return made[-1]
+
+    monkeypatch.setattr(cli, name, keeping)
+    return made
+
+
+@pytest.mark.parametrize("case", ["made", "paused", "locked"])
+def test_the_clients_of_the_waiting_are_closed(monkeypatch, space_cli, portrait_db, tmp_path, capsys, case):
+    of_the_space = keep_the_clients(monkeypatch, "make_space_client")
+    of_the_gateway = keep_the_clients(monkeypatch, "make_client")
+    if case == "paused":
+        space_cli.stages = ["PAUSED"]
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        if case == "locked":
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        code, _, _ = run(capsys, "portrait-remake", PORTRAIT_MODEL, *ON_THE_SPACE)
+
+    assert code == (0 if case == "made" else 1)
+    assert [client._http.is_closed for client in of_the_space + of_the_gateway] == [True, True]
+
+
+def test_a_remake_on_a_space_makes_one_client_of_the_gateway(monkeypatch, space_cli, portrait_db, capsys):
+    of_the_gateway = keep_the_clients(monkeypatch, "make_client")
+
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL, *ON_THE_SPACE)[0] == 0
+
+    assert len(of_the_gateway) == 1
+
+
+def test_the_waking_is_said_at_once_into_a_pipe(monkeypatch, space_cli, portrait_db):
+    class Piped(io.StringIO):
+        """As a pipe: what is written is seen only when it is flushed."""
+
+        seen = ""
+
+        def flush(self):
+            self.seen = self.getvalue()
+
+    piped = Piped()
+    seen = []
+
+    def awake(request):
+        seen.append(piped.seen)
+        return httpx.Response(200, json={"stage": "RUNNING"})
+
+    space_cli.stages = ["SLEEPING", awake]
+    monkeypatch.setattr(sys, "stdout", piped)
+
+    assert cli.main(["portrait-remake", PORTRAIT_MODEL, *ON_THE_SPACE]) == 0
+
+    assert seen == [WAKING]
 
 
 def test_who_was_not_reached_is_named(portraits_cli, space_cli, portrait_db, roster, capsys):
