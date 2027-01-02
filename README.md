@@ -96,7 +96,7 @@ file only and is never printed or logged.
 | `uv run aiportal suggestions` | lists the new questions the models suggested, for interviews (`i1`) and for the daily edition (`p1`); `--all` adds those already handled |
 | `uv run aiportal suggestions --done <id> ...` | marks suggestions as handled, one by one (`p7 i2`) or a range (`p1-p7`) |
 | `uv run aiportal wording-update` | gives stored matchup prompts and interview titles the Greek of `config/prompts.toml` and `config/interview.toml`; a prompt whose English differs is left alone |
-| `uv run aiportal portraits` | lists every portrait with its number: model, date, painter, public or not; and the painters to choose from |
+| `uv run aiportal portraits` | lists every portrait with its number: model, date, painter, public or not; and the painters to choose from, the backup marked `(backup)` |
 | `uv run aiportal portrait-remake <model> [--painter NAME]` | new words and a new picture |
 | `uv run aiportal portrait-repaint <model> [--painter NAME]` | the same words, a new picture |
 | `uv run aiportal portrait-withdraw <model>` | takes the portrait down at once |
@@ -154,6 +154,13 @@ public portrait's, else those of the portrait changed last. Remake and repaint r
 withdraw and restore act at once. The free Cloudflare allowance, shared by everything that uses
 the Cloudflare key in the gateway, is about nine pictures a day by the default painter, by the
 gateway's own estimate.
+
+When the default painter fails for a second day on a model's first portrait, the first painter
+with a `space` tries, on the owner's private Hugging Face Space. Its read-only token is alone in
+`~/.config/aiportal/hf.token`, private to its owner (`chmod 600`), and is never printed or logged.
+Without it there is no backup and the rest goes on; `portraits` says so in a line of its own. The
+Space sleeps when unused, and a command that names one of its painters waits for it, up to five
+minutes. No command uses the backup by itself.
 
 `config/portal.toml` holds the settings of the translations into Greek and of the paintings: a
 switch for each, the limits of their calls and of their time, the translators, the first being

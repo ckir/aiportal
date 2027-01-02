@@ -21,7 +21,7 @@ from conftest import FROZEN_ENV, KEY
 from frontdesk_app import OPERATOR, OPERATOR_TOML
 from frontdesk_data import add_matchup, add_votes
 from newsroom_data import START, Clock, translated
-from space_standin import TOKEN, StandInSpace
+from space_standin import EVENTS, TOKEN, StandInSpace
 from test_db import (
     schema_not_utf_8,
     stored_text_not_utf_8,
@@ -37,14 +37,14 @@ from test_translations import add_interview as add_translated_interview
 from test_translations import add_portrait as add_translated_portrait
 from werkzeug.serving import make_server
 
-from aiportal import cli, paintings, pictures
+from aiportal import cli, gateway, paintings, pictures
 from aiportal.db import SCHEMA_VERSION, open_db, to_db
 from aiportal.frontdesk.app import create_app
 from aiportal.frontdesk.config import load_frontdesk_config
 from aiportal.frontdesk.server import SilentRequestHandler
 from aiportal.gateway import GatewayClient
 from aiportal.newsroom import ANSWER_INSTRUCTIONS
-from aiportal.settings import SettingsError, load_settings
+from aiportal.settings import SettingsError, load_settings, read_gateway_key
 from aiportal.space import SpaceClient
 from aiportal.testing.standin import StandInGateway
 
@@ -1685,6 +1685,7 @@ def run(capsys, *argv):
     code = cli.main(list(argv))
     captured = capsys.readouterr()
     assert KEY not in captured.out + captured.err
+    assert TOKEN not in captured.out + captured.err
     return code, captured.out, captured.err
 
 
@@ -1977,6 +1978,289 @@ def test_stored_words_of_a_model_that_cannot_be_asked_are_repainted(portraits_cl
     assert run(capsys, "portrait-repaint", UNKNOWN_UPSTREAM) == (
         0, f"portrait 1 of {UNKNOWN_UPSTREAM} is public, painted by flux-2-klein-9b\n", ""
     )
+
+
+# A painter on the owner's Space, by command.
+
+SPACE_PAINTERS = SPACE_PAINTER + """
+[[painters]]
+name = "space-z-image-turbo"
+id = "z-image-turbo"
+space = "ckir/portrait-painter"
+credit = "z-image-turbo"
+"""
+ON_THE_SPACE = ("--painter", "space-flux-2-klein-4b")
+PAINT_COMMANDS = ["portrait-remake", "portrait-repaint"]
+WAKING = "waking the painter, this takes about two minutes\n"
+NOT_READ = "cannot read Hugging Face token file {}: No such file or directory"
+OPEN_TO_OTHERS = "Hugging Face token file {} is readable or writable by group or others; run chmod 600"
+
+
+@pytest.fixture
+def space_cli(monkeypatch, portraits_cli, tmp_path):
+    """The two painters on a Space in the portraits' file, a good token file, and a Space that is awake
+    and paints. The waiting passes on a false clock."""
+    portraits = tmp_path / "portraits.toml"
+    portraits.write_text(Path(PORTRAITS_ON).read_text(encoding="utf-8") + SPACE_PAINTERS, encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", str(portraits))
+    token_file = tmp_path / "hf.token"
+    token_file.write_text(TOKEN + "\n", encoding="utf-8")
+    token_file.chmod(0o600)
+    monkeypatch.setenv("AIPORTAL_SPACE_TOKEN_FILE", str(token_file))
+    standin = StandInSpace()
+    standin.paint(PICTURE)
+    standin.token_file = token_file
+
+    def make_space_client(settings, space):
+        # The token file is read as the real one reads it; only the way to the Space is the stand-in's.
+        token = read_gateway_key(settings.space_token_file, kind="Hugging Face token file")
+        return SpaceClient(space, token, transport=standin.transport, call_log=settings.data_dir / "calls.jsonl")
+
+    monkeypatch.setattr(cli, "make_space_client", make_space_client)
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(gateway, "_monotonic", lambda: clock.now)
+    monkeypatch.setattr("aiportal.space._sleep", lambda seconds: setattr(clock, "now", clock.now + seconds))
+    return standin
+
+
+def rows(db, table):
+    return db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+
+
+def space_painters_asked(standin):
+    return [json.loads(request.content)["data"][1] for request in standin.requests if _is_call(request)]
+
+
+def _is_call(request):
+    return request.method == "POST" and json.loads(request.content) != {"data": []}
+
+
+def lost(request):
+    raise httpx.ConnectError("no route", request=request)
+
+
+def test_a_space_painter_by_command(portraits_cli, space_cli, portrait_db, tmp_path, capsys):
+    public = f"of {PORTRAIT_MODEL} is public, painted by"
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL, *ON_THE_SPACE) == (
+        0, f"portrait 1 {public} flux-2-klein-4b\n", ""
+    )
+    assert run(capsys, "portrait-repaint", PORTRAIT_MODEL, "--painter", "space-z-image-turbo") == (
+        0, f"portrait 2 {public} z-image-turbo\n", ""
+    )
+
+    assert painters_asked(portraits_cli) == []
+    assert space_painters_asked(space_cli) == ["flux-2-klein-4b", "z-image-turbo"]
+    assert [tuple(row) for row in portrait_db.execute("SELECT state, painter, made_by FROM portrait ORDER BY id")] == [
+        ("replaced", "flux-2-klein-4b", "command"),
+        ("public", "z-image-turbo", "command"),
+    ]
+    assert TOKEN not in (tmp_path / "data" / "calls.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_repaint_on_a_space_needs_no_key_of_the_gateway(monkeypatch, space_cli, portrait_db, tmp_path, capsys):
+    add_portrait(portrait_db, PORTRAIT_MODEL, "words")
+    monkeypatch.setattr(cli, "make_client", REAL_MAKE_CLIENT)
+    assert not (tmp_path / "gateway.key").exists()
+
+    assert run(capsys, "portrait-repaint", PORTRAIT_MODEL, *ON_THE_SPACE) == (
+        0, f"portrait 1 of {PORTRAIT_MODEL} is public, painted by flux-2-klein-4b\n", ""
+    )
+
+
+def test_the_space_is_woken_before_the_lock_and_the_model(portraits_cli, space_cli, portrait_db, tmp_path, capsys):
+    seen = []
+
+    def stage(name):
+        def behave(request):
+            with cli._newsroom_lock(tmp_path / "data") as free:
+                seen.append((name, free, len(portraits_cli.requests)))
+            return httpx.Response(200, json={"stage": name})
+
+        return behave
+
+    space_cli.stages = [stage("SLEEPING"), stage("APP_STARTING"), stage("RUNNING")]
+    held = []
+    space_cli.on("events", lambda request: lock_is_held(tmp_path, held)() or httpx.Response(200, text=EVENTS))
+
+    code, out, err = run(capsys, "portrait-remake", PORTRAIT_MODEL, *ON_THE_SPACE)
+
+    assert (code, err) == (0, "")
+    assert out == WAKING + f"portrait 1 of {PORTRAIT_MODEL} is public, painted by flux-2-klein-4b\n"
+    assert seen == [("SLEEPING", True, 0), ("APP_STARTING", True, 0), ("RUNNING", True, 0)]
+    assert space_cli.asked() == ["stage", "wake", "stage", "stage", "call", "events", "picture"]
+    assert held == [True]  # the painting itself is under the lock, as the usual painter's is
+
+
+@pytest.mark.parametrize("command", PAINT_COMMANDS)
+@pytest.mark.parametrize(
+    ("stages", "message", "said"),
+    [
+        (["PAUSED"], "the painter is not running (PAUSED)", ""),
+        (["SLEEPING", "RUNTIME_ERROR"], "the painter is not running (RUNTIME_ERROR)", WAKING),
+        ([lambda request: httpx.Response(200, json={})], "the painter's answer was not understood", ""),
+        (
+            [lambda request: httpx.Response(404)],
+            "the painter refused the question (status 404); check the token file",
+            "",
+        ),
+        ([lambda request: httpx.Response(503)], "the painter cannot be reached", ""),
+        ([lost], "the painter cannot be reached", ""),
+        (["APP_STARTING"], "the painter did not wake (APP_STARTING)", WAKING),
+    ],
+    ids=["paused", "broke", "no-stage", "refused", "503", "lost", "never-awake"],
+)
+def test_a_space_that_cannot_paint_stops_the_command(
+    portraits_cli, space_cli, portrait_db, capsys, command, stages, message, said
+):
+    add_portrait(portrait_db, PORTRAIT_MODEL, "words")
+    space_cli.stages = stages
+
+    assert run(capsys, command, PORTRAIT_MODEL, *ON_THE_SPACE) == (1, said, f"no portrait made: {message}\n")
+
+    assert portrait_states(portrait_db) == [(1, "words")]
+    assert (rows(portrait_db, "portrait_failure"), rows(portrait_db, "attempt")) == (0, 0)
+    assert portraits_cli.requests == []
+    assert set(space_cli.asked()) <= {"stage", "wake"}
+
+
+@pytest.mark.parametrize(
+    ("case", "command", "message"),
+    [
+        ("model", "portrait-remake", "no-such is not on the roster"),
+        ("painter", "portrait-remake", NO_PAINTER_X + ", space-flux-2-klein-4b, space-z-image-turbo"),
+        ("painter", "portrait-repaint", NO_PAINTER_X + ", space-flux-2-klein-4b, space-z-image-turbo"),
+        ("words", "portrait-repaint", f"{PORTRAIT_MODEL} has no words to paint; use portrait-remake"),
+        ("pillow", "portrait-remake", "no portrait made: Pillow is missing"),
+        ("pillow", "portrait-repaint", "no portrait made: Pillow is missing"),
+        ("no-token", "portrait-remake", NOT_READ),
+        ("no-token", "portrait-repaint", NOT_READ),
+        ("open-token", "portrait-remake", OPEN_TO_OTHERS),
+        ("open-token", "portrait-repaint", OPEN_TO_OTHERS),
+        ("empty-database", "portrait-remake", "has schema version 0; this program knows"),
+        ("empty-database", "portrait-repaint", "has schema version 0; this program knows"),
+        ("no-key", "portrait-remake", "cannot read key file {}: No such file or directory"),
+    ],
+)
+def test_what_costs_nothing_is_checked_first(
+    monkeypatch, portraits_cli, space_cli, tmp_path, capsys, case, command, message
+):
+    database = tmp_path / "data" / "aiportal.db"
+    argv = [command, PORTRAIT_MODEL, *ON_THE_SPACE]
+    if case == "model":
+        argv[1] = "no-such"
+    elif case == "painter":
+        argv[3] = "x"
+    if case not in ("words", "empty-database"):
+        with closing(open_db(database)) as db:
+            add_portrait(db, PORTRAIT_MODEL, "words")
+    if case == "words":
+        # What comes later in the order is wrong too, and is not what is said.
+        space_cli.token_file.unlink()
+    elif case == "pillow":
+
+        def missing():
+            raise pictures.PictureToolMissing
+
+        monkeypatch.setattr("aiportal.pictures.load", missing)
+        space_cli.token_file.unlink()
+    elif case == "no-token":
+        space_cli.token_file.unlink()
+        message = message.format(space_cli.token_file)
+    elif case == "open-token":
+        space_cli.token_file.chmod(0o644)
+        message = message.format(space_cli.token_file)
+    elif case == "empty-database":
+        database.write_bytes(b"")
+        message = f"database {database} {message} {SCHEMA_VERSION}"
+    elif case == "no-key":
+        monkeypatch.setattr(cli, "make_client", REAL_MAKE_CLIENT)
+        message = message.format(tmp_path / "gateway.key")
+
+    assert run(capsys, *argv) == (1, "", message + "\n")
+
+    assert space_cli.requests == [] and portraits_cli.requests == []
+    if case != "empty-database":
+        assert stored(tmp_path, "SELECT count(*) FROM portrait_failure") == [(0,)]
+
+
+@pytest.mark.parametrize("command", PAINT_COMMANDS)
+def test_a_run_in_progress_after_the_wake(portraits_cli, space_cli, portrait_db, tmp_path, capsys, command):
+    add_portrait(portrait_db, PORTRAIT_MODEL, "words")
+    space_cli.stages = ["SLEEPING", "RUNNING"]
+    with (tmp_path / "data" / "newsroom.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        assert run(capsys, command, PORTRAIT_MODEL, *ON_THE_SPACE) == (
+            1, WAKING, "a newsroom run is in progress; try again when it has finished\n"
+        )
+
+    # The painter is awake for the next try, and nothing else was asked or stored.
+    assert space_cli.asked() == ["stage", "wake", "stage"]
+    assert portraits_cli.requests == []
+    assert portrait_states(portrait_db) == [(1, "words")]
+    assert (rows(portrait_db, "portrait_failure"), rows(portrait_db, "attempt")) == (0, 0)
+
+
+def test_who_was_not_reached_is_named(portraits_cli, space_cli, portrait_db, roster, capsys):
+    portraits_cli.disconnect(PORTRAIT_MODEL)
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL, *ON_THE_SPACE) == (
+        1, "", "no portrait made: the gateway was not reached\n"
+    )
+
+    answers(portraits_cli, roster, PORTRAIT_MODEL, WORDS)
+    space_cli.on("call", lost)
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL, *ON_THE_SPACE) == (
+        1, "", "no portrait made: the painter was not reached\n"
+    )
+    assert rows(portrait_db, "portrait_failure") == 0
+
+
+def test_no_command_uses_the_backup_by_itself(portraits_cli, space_cli, portrait_db, capsys):
+    portraits_cli._behaviours[DEFAULT_PAINTER] = lambda request: httpx.Response(502, text="private gateway text")
+    kept = "no portrait made: picture: error 502; the words are kept: portrait-repaint paints them\n"
+
+    assert run(capsys, "portrait-remake", PORTRAIT_MODEL) == (1, "", kept)
+    assert run(capsys, "portrait-repaint", PORTRAIT_MODEL) == (1, "", kept)
+
+    assert space_cli.requests == []
+
+
+SPACE_PAINTERS_LINE = (
+    "painters: flux-2-klein-9b (default), flux-2-klein-4b, flux-2-dev, flux-1-schnell, lucid-origin,"
+    " phoenix-1.0, space-flux-2-klein-4b (backup), space-z-image-turbo"
+)
+CANNOT_BE_USED = "the painters on a Space cannot be used: "
+
+
+def test_the_list_marks_the_backup_and_says_when_its_token_file_cannot_be_used(space_cli, capsys):
+    code, out, err = run(capsys, "portraits")
+    assert (code, out.splitlines()[-1], err) == (0, SPACE_PAINTERS_LINE, "")
+
+    space_cli.token_file.chmod(0o644)
+    code, out, err = run(capsys, "portraits")
+    assert (code, err) == (0, "")
+    assert out.splitlines()[-2:] == [SPACE_PAINTERS_LINE, CANNOT_BE_USED + OPEN_TO_OTHERS.format(space_cli.token_file)]
+
+    space_cli.token_file.unlink()
+    code, out, err = run(capsys, "portraits")
+    assert (code, err) == (0, "")
+    assert out.splitlines()[-2:] == [SPACE_PAINTERS_LINE, CANNOT_BE_USED + NOT_READ.format(space_cli.token_file)]
+    assert space_cli.requests == []
+
+
+def test_the_list_without_a_painter_on_a_space_does_not_read_the_token_file(
+    monkeypatch, portraits_cli, tmp_path, capsys
+):
+    token_file = tmp_path / "hf.token"
+    token_file.write_text(TOKEN, encoding="utf-8")
+    token_file.chmod(0o644)
+    monkeypatch.setenv("AIPORTAL_SPACE_TOKEN_FILE", str(token_file))
+
+    code, out, err = run(capsys, "portraits")
+
+    assert (code, err) == (0, "")
+    assert out.splitlines()[-1].startswith("painters: flux-2-klein-9b (default), ")
+    assert CANNOT_BE_USED not in out
 
 
 # The translations' commands.

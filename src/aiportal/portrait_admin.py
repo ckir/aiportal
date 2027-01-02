@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from aiportal.db import from_db, to_db, transaction
 from aiportal.interview_admin import _check_id, printable
-from aiportal.portrait_config import Painter
+from aiportal.portrait_config import Painter, backup_of
 from aiportal.roster import Roster
 
 
@@ -22,6 +22,7 @@ class ListingConfig:
 
     timezone: ZoneInfo  # the owner's, from the newsroom's settings
     painters: tuple[Painter, ...]  # the first is the default; none when the portraits' settings cannot be used
+    space_fault: str | None = None  # why the token file of the painters on a Space cannot be used
 
 
 def one_line(text: str) -> str:
@@ -54,8 +55,14 @@ def list_portraits(db: sqlite3.Connection, roster: Roster, config: ListingConfig
     if without:
         lines.append(f"without a portrait: {', '.join(without)}")
     if config.painters:
-        default, *others = (painter.name for painter in config.painters)
+        backup = backup_of(config.painters)
+        default, *others = (
+            f"{painter.name} (backup)" if painter is backup else painter.name for painter in config.painters
+        )
         lines.append(f"painters: {', '.join([f'{default} (default)', *others])}")
+    if config.space_fault is not None:
+        # Said here, so that it is seen before the day the backup is needed.
+        lines.append(f"the painters on a Space cannot be used: {one_line(config.space_fault)}")
     return lines
 
 

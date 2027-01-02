@@ -9,7 +9,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -56,12 +56,25 @@ from aiportal.portrait_admin import (
 )
 from aiportal.portrait_admin import restore as restore_portrait
 from aiportal.portrait_admin import withdraw as withdraw_portrait
-from aiportal.portrait_config import Painter, PortraitConfig, load_portrait_config
-from aiportal.portraits import Failed, Made, Unreached, remake, repaint
+from aiportal.portrait_config import (
+    Painter,
+    PortraitConfig,
+    backup_of,
+    load_portrait_config,
+)
+from aiportal.portraits import (
+    Failed,
+    Made,
+    Unreached,
+    pictures_work,
+    remake,
+    repaint,
+    words_to_paint,
+)
 from aiportal.readers import agreed, by_day, by_language, votes_by_language
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
-from aiportal.space import SpaceClient
+from aiportal.space import SpaceClient, wait_until_awake
 from aiportal.translation_admin import (
     list_translations,
     show_translation,
@@ -104,10 +117,13 @@ def make_client(settings: Settings) -> GatewayClient:
     )
 
 
+def _space_token(settings: Settings) -> str:
+    return read_gateway_key(settings.space_token_file, kind="Hugging Face token file")
+
+
 def make_space_client(settings: Settings, space: str) -> SpaceClient:
     """The client of a painter's Space; SettingsError when the token file cannot be used."""
-    token = read_gateway_key(settings.space_token_file, kind="Hugging Face token file")
-    return SpaceClient(space, token, call_log=settings.data_dir / "calls.jsonl")
+    return SpaceClient(space, _space_token(settings), call_log=settings.data_dir / "calls.jsonl")
 
 
 def _now() -> datetime:
@@ -777,7 +793,14 @@ def _portrait_command(args: argparse.Namespace) -> int:
                 if portraits_error is not None:
                     print(portraits_error, file=sys.stderr)
                 painters = () if portraits is None else portraits.painters
-                lines = list_portraits(db, roster, ListingConfig(config.timezone, painters))
+                space_fault = None
+                # Without a painter on a Space the token file is nobody's business.
+                if backup_of(painters) is not None:
+                    try:
+                        _space_token(settings)
+                    except SettingsError as error:
+                        space_fault = str(error)
+                lines = list_portraits(db, roster, ListingConfig(config.timezone, painters, space_fault))
         except ValueError as error:
             print(error, file=sys.stderr)
             return 1
@@ -815,29 +838,70 @@ def _paint_command(args: argparse.Namespace) -> int:
         print(f"no painter {one_line(args.painter)!r}; choose from: {names}", file=sys.stderr)
         return 1
     config = load_newsroom_config(settings.newsroom_file, roster)
-    try:
-        with _newsroom_lock(settings.data_dir) as locked:
-            if not locked:
-                print("a newsroom run is in progress; try again when it has finished", file=sys.stderr)
+    # Every client that the waiting for a Space opens is closed on each way out of here.
+    with ExitStack() as clients:
+        space = waited_with = None
+        if painter.space is not None:
+            ready = _space_ready(args, settings, painter, clients)
+            if ready is None:
                 return 1
-            # As the front desk opens it: a command about a portrait never creates or upgrades a database.
-            with closing(open_db_frontdesk(settings.db_file)) as db, make_client(settings) as client:
-                # No prompts: a portrait uses none, and a bad prompts file must not stop one.
-                newsroom = Newsroom(db, client, roster, (), config, clock=_now, portraits=portraits)
-                if args.command == "portrait-remake":
-                    outcome = remake(newsroom, editor, painter, "command")
-                else:
-                    try:
-                        outcome = repaint(newsroom, args.model_id, painter, "command")
-                    except ValueError as error:  # there are no words to paint
-                        print(one_line(str(error)), file=sys.stderr)
-                        return 1
-                line = _portrait_outcome(db, args.model_id, painter, outcome)
-    except OSError as error:
-        return _cannot_use(error, settings.data_dir)
+            space, waited_with = ready
+        try:
+            with _newsroom_lock(settings.data_dir) as locked:
+                if not locked:
+                    print("a newsroom run is in progress; try again when it has finished", file=sys.stderr)
+                    return 1
+                # As the front desk opens it: a command about a portrait never creates or upgrades a database.
+                with (
+                    closing(open_db_frontdesk(settings.db_file)) as db,
+                    # After a wait the gateway's client is open already, or for a repaint not needed.
+                    (make_client(settings) if space is None else nullcontext(waited_with)) as client,
+                ):
+                    # No prompts: a portrait uses none, and a bad prompts file must not stop one.
+                    newsroom = Newsroom(db, client, roster, (), config, clock=_now, portraits=portraits)
+                    if args.command == "portrait-remake":
+                        outcome = remake(newsroom, editor, painter, "command", space)
+                    else:
+                        try:
+                            outcome = repaint(newsroom, args.model_id, painter, "command", space)
+                        except ValueError as error:  # there are no words to paint
+                            print(one_line(str(error)), file=sys.stderr)
+                            return 1
+                    line = _portrait_outcome(db, args.model_id, painter, outcome)
+        except OSError as error:
+            return _cannot_use(error, settings.data_dir)
     made = isinstance(outcome, Made) and outcome.public
     print(line, file=sys.stdout if made else sys.stderr)
     return 0 if made else 1
+
+
+def _space_ready(
+    args: argparse.Namespace, settings: Settings, painter: Painter, clients: ExitStack
+) -> tuple[SpaceClient, GatewayClient | None] | None:
+    """The open client of an awake Space, and for a remake the gateway's; None when it has said why not.
+
+    All of this is before the newsroom's lock, so that no firing is lost to the waiting. What costs
+    nothing comes first: a Space is not woken for a command that could not use it.
+    """
+    remakes = args.command == "portrait-remake"
+    # Opened as the command opens it under the lock, so that a database it cannot use is said now.
+    with closing(open_db_frontdesk(settings.db_file)) as db:
+        has_words = words_to_paint(db, args.model_id) is not None
+    fault = None
+    if not remakes and not has_words:
+        fault = f"{one_line(args.model_id)} has no words to paint; use portrait-remake"
+    elif not pictures_work():
+        fault = "no portrait made: Pillow is missing"
+    if fault is None:
+        space = clients.enter_context(make_space_client(settings, painter.space))
+        # A repaint asks the gateway nothing: it needs neither the gateway nor its key.
+        client = clients.enter_context(make_client(settings)) if remakes else None
+        fault = wait_until_awake(space, lambda text: print(text, flush=True))
+        if fault is None:
+            return space, client
+        fault = f"no portrait made: {fault}"
+    print(fault, file=sys.stderr)
+    return None
 
 
 def _portrait_outcome(
@@ -848,13 +912,13 @@ def _portrait_outcome(
     if isinstance(outcome, Made):
         number = outcome.portrait_id
         if outcome.public:
-            return f"portrait {number} of {name} is public, painted by {painter.name}"
+            return f"portrait {number} of {name} is public, painted by {painter.credited}"
         return (
             f"portrait {number} of {name} is kept but not public: the portrait was changed while it was painted;"
             f" portrait-restore {number} shows it"
         )
     if isinstance(outcome, Unreached):
-        return "no portrait made: the gateway was not reached"
+        return f"no portrait made: the {outcome.who} was not reached"
     line = f"no portrait made: {outcome.step}: {one_line(outcome.reason)}"
     states = {row["state"] for row in db.execute("SELECT state FROM portrait WHERE editor_id = ?", (model_id,))}
     if "public" in states:

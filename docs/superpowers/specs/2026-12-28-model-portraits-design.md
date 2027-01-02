@@ -104,7 +104,7 @@ judge a face and that a bad picture stays public until it is withdrawn.
 - Repainting needs words that passed, a portrait's or kept ones; without any, the command says to remake.
 - A remake or a repaint that comes while the newsroom is running says that a run is in progress and stops; it
   never works beside it. Withdraw and restore act at once.
-- Without `--painter` the default is used. A failing painter is reported; no other is tried in its place.
+- Without `--painter` the default is used. A failing painter is reported; no other is tried in its place. From the second day the timer has a backup: 2027-01-02-backup-painter-design.md.
 - A command that fails changes nothing about when the timer tries next.
 
 ### Painters

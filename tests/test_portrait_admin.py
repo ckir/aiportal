@@ -75,6 +75,22 @@ def test_no_portraits(db):
     ]
 
 
+def test_the_first_painter_on_a_space_is_marked_as_the_backup(db):
+    painters = (
+        Painter("flux-2-klein-9b", "@cf/flux-2-klein-9b"),
+        Painter("flux-2-dev", "@cf/flux-2-dev"),
+        Painter("space-x", "x", "owner/space", "x"),
+        Painter("space-y", "y", "owner/space"),
+    )
+    line = "painters: flux-2-klein-9b (default), flux-2-dev, space-x (backup), space-y"
+
+    assert list_portraits(db, ROSTER, ListingConfig(ATHENS, painters))[-1] == line
+    assert list_portraits(db, ROSTER, ListingConfig(ATHENS, painters, space_fault="m"))[-2:] == [
+        line,
+        "the painters on a Space cannot be used: m",
+    ]
+
+
 def test_a_model_without_an_upstream_id_cannot_be_asked(db):
     roster = Roster((*ROSTER.editors[:2], Editor("glm-5.3", "glm-5.3", "family", "maker", ())))
 
