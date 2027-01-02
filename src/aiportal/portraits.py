@@ -1,6 +1,6 @@
 """The portraits: a model describes itself as a human, a painter paints the words, the site shows both.
 
-No gateway call is made inside a transaction.
+No call to the gateway or to a Space is made inside a transaction.
 """
 
 import sqlite3

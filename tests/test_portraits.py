@@ -1255,10 +1255,6 @@ def test_a_failed_command_does_not_stop_the_backup(newsroom, standin):
     assert work_backup(newsroom) == "made"
 
 
-def _no_stage(standin):
-    standin.stages = [status(200, json={"state": "RUNNING"})]
-
-
 STAGES = [
     # What the Space does, the firing's result, the steps asked, and the reason of the failure noted.
     ({"stage": "RUNNING"}, "made", 4, None),
@@ -1488,6 +1484,66 @@ def test_an_unforeseen_fault_ends_the_backup_only(newsroom, standin, monkeypatch
         assert "secret words" not in text
     assert all("secret words" not in row["detail"] for row in rows(newsroom, "SELECT detail FROM note"))
     assert one(newsroom, "SELECT at FROM note WHERE kind = 'last_run'")["at"] == to_db(newsroom.clock.now)
+
+
+def test_a_fault_in_the_middle_of_the_painting_ends_the_backup_only(newsroom, standin, monkeypatch, caplog):
+    seen = []
+    other_parts(monkeypatch, seen)
+    newsroom = replace(backed(newsroom, standin), portal=object())
+    no_edition_today(newsroom)
+    due_for_the_backup(newsroom)
+    open_rows = []
+
+    def breaks(request):
+        open_rows.extend(rows(newsroom, "SELECT id FROM attempt WHERE purpose = 'painting' AND outcome IS NULL"))
+        raise RuntimeError("secret words")
+
+    standin.on("call", breaks)
+
+    with caplog.at_level(logging.DEBUG):
+        result = run_once(newsroom)
+
+    assert len(open_rows) == 1  # the fault came after the attempt's row was written
+    [client] = newsroom.open_space.clients
+    assert client._http.is_closed
+    assert (result["portrait"], result["translation"], result["painting"]) == (None, "made", "made")
+    assert (result["note"], seen) == ("backup_error", ["translations", "paintings"])
+    note = one(newsroom, "SELECT detail FROM note WHERE kind = 'backup_error'")
+    assert json.loads(note["detail"])["text"] == "RuntimeError"
+    [record] = [record for record in caplog.records if record.name == "aiportal.newsroom"]
+    assert "the backup painter failed: RuntimeError at " in record.getMessage()
+    for text in (caplog.text, *(str(record.__dict__) for record in caplog.records)):
+        assert "secret words" not in text
+    assert all("secret words" not in row["detail"] for row in rows(newsroom, "SELECT detail FROM note"))
+    assert backup_failures(newsroom) == []
+    assert one(newsroom, "SELECT outcome FROM attempt")["outcome"] is None
+
+    standin.paint(PICTURE)
+    assert fire(newsroom) == "made"
+
+    first, second = rows(newsroom, "SELECT outcome, check_codes, accepted FROM attempt ORDER BY id")
+    assert tuple(first) == ("error", '["interrupted"]', 0)
+    assert (second["outcome"], second["accepted"]) == ("answered", 1)
+
+
+def test_no_request_to_the_space_is_made_inside_a_transaction(newsroom, standin):
+    inside = []
+
+    def watched(request):
+        # Also for the waking call, which the stand-in leaves without an answer.
+        try:
+            return standin._handle(request)
+        finally:
+            inside.append((standin.asked()[-1], newsroom.db.in_transaction))
+
+    standin.transport = httpx.MockTransport(watched)
+    standin.stages = ["SLEEPING", "RUNNING"]
+    newsroom = backed(newsroom, standin)
+    due_for_the_backup(newsroom)
+
+    assert [work_backup(newsroom), work_backup(newsroom)] == ["waking", "made"]
+
+    assert inside == [(step, False) for step in ("stage", "wake", "stage", "call", "events", "picture")]
 
 
 def test_a_database_error_of_the_backup_is_not_caught(newsroom, standin):
