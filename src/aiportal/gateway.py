@@ -245,7 +245,74 @@ def _read_picture(response: httpx.Response) -> tuple[dict, tuple[bytes, str | No
     return {}, (picture, _text_or_none(body.get("model")))
 
 
-class GatewayClient:
+def send_bounded(http: httpx.Client, request: httpx.Request, deadline: float) -> httpx.Response:
+    """The whole answer to `request`, read within the deadline and the bound on a body's size."""
+    # The request's own timeout bounds each operation; the deadline bounds the whole call.
+    response = http.send(request, stream=True)
+    stream = _DeadlineStream(response.stream, deadline)
+    # Asked for or not, a compressed body can expand far past the bound: it is not read.
+    compressed = response.headers.get("Content-Encoding", "").strip().lower() not in ("", "identity")
+    try:
+        if not compressed:
+            response.stream = stream
+            response.read()
+        _check_deadline(deadline)
+    finally:
+        response.close()
+    if compressed or stream.too_long:
+        # The body is dropped whole, so callers treat it as one they cannot parse.
+        headers = response.headers.copy()
+        headers.pop("Content-Encoding", None)
+        return httpx.Response(response.status_code, headers=headers)
+    return response
+
+
+class LoggedCalls:
+    """A client that writes each of its calls to a model as one line of the call log."""
+
+    _call_log: Path | None
+
+    def _open_log(self):
+        if self._call_log is None:
+            return nullcontext()
+        self._call_log.parent.mkdir(parents=True, exist_ok=True)
+        return self._call_log.open("a", encoding="utf-8")
+
+    def _log(self, file: TextIO, attempt: Attempt) -> None:
+        line = {
+            "started_at": attempt.started_at.isoformat(),
+            "purpose": attempt.purpose,
+            "model_id": attempt.model_id,
+            "outcome": attempt.outcome,
+            "status_code": attempt.status_code,
+            "routed_via": attempt.routed_via_raw,
+            "fallback_trail": attempt.fallback_trail,
+            "retry_at": attempt.retry_at.isoformat() if attempt.retry_at else None,
+            "duration_s": attempt.duration_s,
+            "prompt_tokens": attempt.prompt_tokens,
+            "completion_tokens": attempt.completion_tokens,
+            "reasoning_chars": attempt.reasoning_chars,
+        }
+        file.write(json.dumps(line) + "\n")
+
+    def _logged[T](self, call: Callable[[], tuple[Attempt, T]]) -> tuple[Attempt, T]:
+        """What `call` gives, with its attempt written to the call log as one line."""
+        result = None
+        try:
+            # Opened before the request: an unwritable log must cost no call.
+            with self._open_log() as log:
+                result = call()
+                if log is not None:
+                    self._log(log, result[0])
+        except OSError as error:
+            if result is None:
+                raise
+            # The call is made and paid for: a log that fails now must not lose its answer.
+            _LOGGER.warning("the call log could not be written: %s", error.strerror)
+        return result
+
+
+class GatewayClient(LoggedCalls):
     def __init__(
         self,
         base_url: str,
@@ -290,24 +357,7 @@ class GatewayClient:
             json=body,
             timeout=timeout_s if read_timeout_s is None else httpx.Timeout(timeout_s, read=read_timeout_s),
         )
-        # `timeout_s` bounds each operation; the deadline bounds the whole call.
-        response = self._http.send(request, stream=True)
-        stream = _DeadlineStream(response.stream, deadline)
-        # Asked for or not, a compressed body can expand far past the bound: it is not read.
-        compressed = response.headers.get("Content-Encoding", "").strip().lower() not in ("", "identity")
-        try:
-            if not compressed:
-                response.stream = stream
-                response.read()
-            _check_deadline(deadline)
-        finally:
-            response.close()
-        if compressed or stream.too_long:
-            # The body is dropped whole, so callers treat it as one they cannot parse.
-            headers = response.headers.copy()
-            headers.pop("Content-Encoding", None)
-            return httpx.Response(response.status_code, headers=headers)
-        return response
+        return send_bounded(self._http, request, deadline)
 
     def list_models(self, *, timeout_s: float = 20.0) -> list[ModelEntry]:
         # Raised after the `try`: inside `except` the new error would keep the transport's
@@ -375,64 +425,51 @@ class GatewayClient:
         read_timeout_s: float | None = None,
     ) -> tuple[Attempt, T | None]:
         """One logged request to a model. `read` takes a 200's body apart; None from it makes the call an error."""
-        attempt = from_body = None
-        try:
-            # Opened before the request: an unwritable log must cost no call.
-            with self._open_log() as log:
-                status_code = routed_via_raw = fallback_trail = retry_at = None
-                answer: dict = {"text": None, "finish_reason": None}
-                started_at = self._clock()
-                start = _monotonic()
-                try:
-                    response = self._send(
-                        "POST", path, timeout_s=timeout_s, body=body, read_timeout_s=read_timeout_s
-                    )
-                # A connect timeout never reached the gateway, so it goes before the other timeouts.
-                except (httpx.ConnectError, httpx.ConnectTimeout):
-                    outcome = "unreachable"
-                except httpx.TimeoutException:
-                    outcome = "timeout"
-                except _TRANSPORT_ERRORS:
-                    outcome = "error"
-                else:
-                    status_code = response.status_code
-                    routed_via_raw = response.headers.get("X-Routed-Via")
-                    fallback_trail = response.headers.get("X-Fallback-Trail")
-                    outcome = "error"
-                    if status_code == 429:
-                        outcome = "refused"
-                        retry_at = self._retry_at(response)
-                    elif status_code == 200 and (read_body := read(response)) is not None:
-                        outcome = "answered"
-                        answer_fields, from_body = read_body
-                        answer.update(answer_fields)
-                attempt = Attempt(
-                    model_id=body["model"],
-                    purpose=purpose,
-                    outcome=outcome,
-                    status_code=status_code,
-                    routed_via=parse_routed_via(routed_via_raw),
-                    routed_via_raw=routed_via_raw,
-                    fallback_trail=fallback_trail,
-                    retry_at=retry_at,
-                    started_at=started_at,
-                    duration_s=_monotonic() - start,
-                    **answer,
-                )
-                if log is not None:
-                    self._log(log, attempt)
-        except OSError as error:
-            if attempt is None:
-                raise
-            # The call is made and paid for: a log that fails now must not lose its answer.
-            _LOGGER.warning("the call log could not be written: %s", error.strerror)
-        return attempt, from_body
 
-    def _open_log(self):
-        if self._call_log is None:
-            return nullcontext()
-        self._call_log.parent.mkdir(parents=True, exist_ok=True)
-        return self._call_log.open("a", encoding="utf-8")
+        def call() -> tuple[Attempt, T | None]:
+            status_code = routed_via_raw = fallback_trail = retry_at = None
+            from_body = None
+            answer: dict = {"text": None, "finish_reason": None}
+            started_at = self._clock()
+            start = _monotonic()
+            try:
+                response = self._send(
+                    "POST", path, timeout_s=timeout_s, body=body, read_timeout_s=read_timeout_s
+                )
+            # A connect timeout never reached the gateway, so it goes before the other timeouts.
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                outcome = "unreachable"
+            except httpx.TimeoutException:
+                outcome = "timeout"
+            except _TRANSPORT_ERRORS:
+                outcome = "error"
+            else:
+                status_code = response.status_code
+                routed_via_raw = response.headers.get("X-Routed-Via")
+                fallback_trail = response.headers.get("X-Fallback-Trail")
+                outcome = "error"
+                if status_code == 429:
+                    outcome = "refused"
+                    retry_at = self._retry_at(response)
+                elif status_code == 200 and (read_body := read(response)) is not None:
+                    outcome = "answered"
+                    answer_fields, from_body = read_body
+                    answer.update(answer_fields)
+            return Attempt(
+                model_id=body["model"],
+                purpose=purpose,
+                outcome=outcome,
+                status_code=status_code,
+                routed_via=parse_routed_via(routed_via_raw),
+                routed_via_raw=routed_via_raw,
+                fallback_trail=fallback_trail,
+                retry_at=retry_at,
+                started_at=started_at,
+                duration_s=_monotonic() - start,
+                **answer,
+            ), from_body
+
+        return self._logged(call)
 
     def _retry_at(self, response: httpx.Response) -> datetime | None:
         try:
@@ -452,20 +489,3 @@ class GatewayClient:
             except (OverflowError, ValueError):
                 pass
         return None
-
-    def _log(self, file: TextIO, attempt: Attempt) -> None:
-        line = {
-            "started_at": attempt.started_at.isoformat(),
-            "purpose": attempt.purpose,
-            "model_id": attempt.model_id,
-            "outcome": attempt.outcome,
-            "status_code": attempt.status_code,
-            "routed_via": attempt.routed_via_raw,
-            "fallback_trail": attempt.fallback_trail,
-            "retry_at": attempt.retry_at.isoformat() if attempt.retry_at else None,
-            "duration_s": attempt.duration_s,
-            "prompt_tokens": attempt.prompt_tokens,
-            "completion_tokens": attempt.completion_tokens,
-            "reasoning_chars": attempt.reasoning_chars,
-        }
-        file.write(json.dumps(line) + "\n")
