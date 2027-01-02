@@ -21,6 +21,21 @@ def _change(old, new):
     return GOOD.replace(old, new)
 
 
+def _table(table):
+    return "\n[[painters]]\n" + table
+
+
+def _with(table):
+    """The frozen file with one more painter at its end."""
+    return GOOD + _table(table)
+
+
+def load(tmp_path, content):
+    path = tmp_path / "portraits.toml"
+    path.write_text(content, encoding="utf-8")
+    return load_portrait_config(path)
+
+
 def _refusal(tmp_path, content):
     path = tmp_path / "portraits.toml"
     path.write_text(content, encoding="utf-8")
@@ -64,6 +79,11 @@ def test_a_painter_is_found_by_its_name():
 def test_the_shipped_file_loads():
     config = load_portrait_config(load_settings({}).portrait_file)
     assert config.painters[0].name == "flux-2-klein-9b"
+    klein = Painter("space-flux-2-klein-4b", "flux-2-klein-4b", "ckir/portrait-painter", "flux-2-klein-4b")
+    turbo = Painter("space-z-image-turbo", "z-image-turbo", "ckir/portrait-painter", "z-image-turbo")
+    assert config.backup == klein
+    assert config.painter("space-z-image-turbo") == turbo
+    assert config.painters[-2:] == (klein, turbo)
 
 
 def test_the_switched_off_file_differs_only_in_the_switch():
@@ -132,3 +152,45 @@ def test_a_file_with_bad_toml_is_refused(tmp_path):
     with pytest.raises(ConfigError) as error:
         load_portrait_config(path)
     assert str(error.value).startswith(f"cannot load {path}: ")
+
+
+SPACE = 'name = "space-x"\nid = "x-4b"\nspace = "ckir/portrait-painter"\n'
+
+
+def test_a_painter_on_a_space_is_the_backup(tmp_path):
+    config = load(tmp_path, _with(SPACE + 'credit = "x-4b"\n') + _table(SPACE.replace("space-x", "space-y")))
+    assert config.backup == Painter("space-x", "x-4b", "ckir/portrait-painter", "x-4b")
+    assert config.backup.credited == "x-4b"
+    assert config.painter("space-y").credited == "space-y"
+    assert config.painter(None).space is None and config.painter(None).credited == "flux-2-klein-9b"
+
+
+def test_without_a_space_there_is_no_backup():
+    assert load_portrait_config(Path(FROZEN_ENV["AIPORTAL_PORTRAIT_FILE"])).backup is None
+
+
+@pytest.mark.parametrize(
+    "space",
+    ["", "ckir", "ckir/", "/x", "a/b/c", "Ckir/x", "-a/x", "a-/x", "a/-x", "a/x-", "a.b/x", "a/x\\n", "a/x y"],
+)
+def test_a_space_that_is_no_space_name_is_refused(tmp_path, space):
+    table = SPACE.replace('"ckir/portrait-painter"', f'"{space}"')
+    assert "the space of space-x is not a valid space name" in _refusal(tmp_path, _with(table))
+
+
+@pytest.mark.parametrize("value", ["1", "true", '["a/b"]'])
+@pytest.mark.parametrize("key,why", [("space", "is not a valid space name"), ("credit", "is not a valid name")])
+def test_a_space_or_credit_that_is_no_string_is_refused(tmp_path, key, why, value):
+    table = f'name = "space-x"\nid = "x-4b"\n{key} = {value}\n'
+    assert f"the {key} of space-x {why}" in _refusal(tmp_path, _with(table))
+
+
+@pytest.mark.parametrize("credit", ["", "a b", "A", "a/b"])
+def test_a_credit_of_other_characters_is_refused(tmp_path, credit):
+    table = SPACE + f'credit = "{credit}"\n'
+    assert "the credit of space-x is not a valid name" in _refusal(tmp_path, _with(table))
+
+
+def test_the_first_painter_may_not_be_on_a_space(tmp_path):
+    content = _change(FIRST, FIRST + 'space = "ckir/portrait-painter"\n')
+    assert "the first painter may not have a space" in _refusal(tmp_path, content)

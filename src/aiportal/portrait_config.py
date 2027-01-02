@@ -4,13 +4,16 @@ A file of their own: a slip in the painters' list stops the portraits only, not 
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from aiportal.newsroom_config import ConfigError, read_settings
 
 _PAINTER_NAME = re.compile(r"[a-z0-9.-]+")
+# Both parts go into the Space's host name, so neither may hold what a host name cannot.
+_SPACE_PART = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+_SPACE_NAME = re.compile(f"{_SPACE_PART}/{_SPACE_PART}")
 _UPPER_BOUNDS = {
     "portrait_min_words": 10_000,
     "portrait_max_words": 10_000,
@@ -26,6 +29,18 @@ _Refuse = Callable[[str, str], ConfigError]
 class Painter:
     name: str
     id: str
+    space: str | None = None  # "owner/name": on that Space, not behind the gateway
+    credit: str | None = None  # as written in the file; None when the file has none
+
+    @property
+    def credited(self) -> str:
+        """What is stored as the portrait's painter, and so what the site shows."""
+        return self.name if self.credit is None else self.credit
+
+
+def backup_of(painters: Sequence[Painter]) -> Painter | None:
+    """The painter that steps in when the default fails: the first one on a Space."""
+    return next((painter for painter in painters if painter.space is not None), None)
 
 
 @dataclass(frozen=True)
@@ -43,6 +58,10 @@ class PortraitConfig:
         if name is None:
             return self.painters[0]
         return next((painter for painter in self.painters if painter.name == name), None)
+
+    @property
+    def backup(self) -> Painter | None:
+        return backup_of(self.painters)
 
 
 @dataclass(frozen=True)
@@ -77,7 +96,7 @@ def _painters(tables: object, refuse: _Refuse) -> tuple[Painter, ...]:
     painters: list[Painter] = []
     for table in tables:
         for key in table:
-            if key not in ("name", "id"):
+            if key not in ("name", "id", "space", "credit"):
                 raise refuse(key, "is not a known key of a painter")
         for field in ("name", "id"):
             value = table.get(field)
@@ -91,5 +110,14 @@ def _painters(tables: object, refuse: _Refuse) -> tuple[Painter, ...]:
         # The gateway would choose a painter itself, and the site names the one that painted.
         if table["id"].strip().lower() == "auto":
             raise refuse(f"the id of {name}", "may not be auto")
-        painters.append(Painter(name, table["id"]))
+        space = table.get("space")
+        if "space" in table and (not isinstance(space, str) or not _SPACE_NAME.fullmatch(space)):
+            raise refuse(f"the space of {name}", "is not a valid space name")
+        credit = table.get("credit")
+        if "credit" in table and (not isinstance(credit, str) or not _PAINTER_NAME.fullmatch(credit)):
+            raise refuse(f"the credit of {name}", "is not a valid name")
+        # The default works behind the gateway; a Space is only ever the way round it.
+        if space is not None and not painters:
+            raise refuse("the first painter", "may not have a space")
+        painters.append(Painter(name, table["id"], space, credit))
     return tuple(painters)

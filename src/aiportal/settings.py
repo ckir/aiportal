@@ -19,6 +19,7 @@ SYSTEM_SETTINGS_FILE = Path("/etc/aiportal/settings.toml")
 SETTING_NAMES = frozenset({
     "AIPORTAL_GATEWAY_URL",
     "AIPORTAL_GATEWAY_KEY_FILE",
+    "AIPORTAL_SPACE_TOKEN_FILE",
     "AIPORTAL_DATA_DIR",
     "AIPORTAL_ROSTER_FILE",
     "AIPORTAL_DB_FILE",
@@ -41,6 +42,7 @@ class SettingsError(Exception):
 class Settings:
     gateway_url: str
     gateway_key_file: Path
+    space_token_file: Path
     data_dir: Path
     roster_file: Path
     db_file: Path
@@ -125,6 +127,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     return Settings(
         gateway_url=env.get("AIPORTAL_GATEWAY_URL", "http://127.0.0.1:31415"),
         gateway_key_file=path("AIPORTAL_GATEWAY_KEY_FILE", "~/.config/aiportal/gateway.key"),
+        space_token_file=path("AIPORTAL_SPACE_TOKEN_FILE", "~/.config/aiportal/hf.token"),
         data_dir=data_dir,
         roster_file=path("AIPORTAL_ROSTER_FILE", _REPOSITORY_ROOT / "config" / "roster.toml"),
         db_file=path("AIPORTAL_DB_FILE", data_dir / "aiportal.db"),

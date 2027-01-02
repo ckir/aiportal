@@ -38,3 +38,19 @@ id = "@cf/leonardo/lucid-origin"
 [[painters]]
 name = "phoenix-1.0"
 id = "@cf/leonardo/phoenix-1.0"
+
+# A painter on the owner's private Hugging Face Space has a `space`; the first such is the
+# backup, which steps in from the second day the default fails. `credit` is the name the
+# site shows.
+
+[[painters]]
+name = "space-flux-2-klein-4b"
+id = "flux-2-klein-4b"
+space = "ckir/portrait-painter"
+credit = "flux-2-klein-4b"
+
+[[painters]]
+name = "space-z-image-turbo"
+id = "z-image-turbo"
+space = "ckir/portrait-painter"
+credit = "z-image-turbo"

@@ -85,6 +85,7 @@ def test_an_unreadable_key_path_leaves_no_context(tmp_path):
         "AIPORTAL_PROMPTS_FILE",
         "AIPORTAL_FRONTDESK_FILE",
         "AIPORTAL_COOKIE_SECRET_FILE",
+        "AIPORTAL_SPACE_TOKEN_FILE",
     ],
 )
 def test_an_empty_variable_is_unset(name, value):
@@ -130,6 +131,12 @@ def test_cookie_secret_file_has_a_default_and_can_be_set():
     assert load_settings({}).cookie_secret_file == Path.home() / ".config/aiportal/cookie.secret"
     s = load_settings({"AIPORTAL_COOKIE_SECRET_FILE": "~/s"})
     assert s.cookie_secret_file == Path.home() / "s"
+
+
+def test_space_token_file_has_a_default_and_can_be_set():
+    assert load_settings({}).space_token_file == Path.home() / ".config/aiportal/hf.token"
+    s = load_settings({"AIPORTAL_SPACE_TOKEN_FILE": "~/t"})
+    assert s.space_token_file == Path.home() / "t"
 
 
 def write(path, text):
@@ -266,7 +273,7 @@ def test_the_setting_names():
         "AIPORTAL_GATEWAY_URL", "AIPORTAL_GATEWAY_KEY_FILE", "AIPORTAL_DATA_DIR", "AIPORTAL_ROSTER_FILE",
         "AIPORTAL_DB_FILE", "AIPORTAL_NEWSROOM_FILE", "AIPORTAL_PROMPTS_FILE", "AIPORTAL_FRONTDESK_FILE",
         "AIPORTAL_INTERVIEW_FILE", "AIPORTAL_PORTRAIT_FILE", "AIPORTAL_COOKIE_SECRET_FILE", "AIPORTAL_BACKUP_DIR",
-        "AIPORTAL_PORTAL_FILE",
+        "AIPORTAL_PORTAL_FILE", "AIPORTAL_SPACE_TOKEN_FILE",
     }
 
 def test_the_fixed_places():

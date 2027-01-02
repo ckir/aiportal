@@ -117,6 +117,7 @@ Settings, each an environment variable with a default:
 |---|---|
 | `AIPORTAL_GATEWAY_URL` | `http://127.0.0.1:31415` |
 | `AIPORTAL_GATEWAY_KEY_FILE` | `~/.config/aiportal/gateway.key` |
+| `AIPORTAL_SPACE_TOKEN_FILE` | `~/.config/aiportal/hf.token` |
 | `AIPORTAL_DATA_DIR` | `~/.local/share/aiportal` |
 | `AIPORTAL_DB_FILE` | `<data dir>/aiportal.db` |
 | `AIPORTAL_BACKUP_DIR` | `<data dir>/backups` |
