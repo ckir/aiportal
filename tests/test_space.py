@@ -469,6 +469,25 @@ def test_a_painting_that_outlasts_the_deadline_is_a_timeout(space, clock, second
     assert standin.asked() == asked
 
 
+def test_heartbeats_without_an_end_stop_at_the_deadline(space, clock):
+    standin, client = space
+    standin.paint(b"png")
+
+    class Heartbeats(httpx.SyncByteStream):
+        """As from a Space that paints on and on: a sign of life every 15 seconds."""
+
+        def __iter__(self):
+            for _ in range(100):
+                clock.now += 15
+                yield b"event: heartbeat\ndata: null\n\n"
+
+    standin.on("events", _status(200, headers={"Content-Type": "text/event-stream"}, stream=Heartbeats()))
+    painting = _paint(client, timeout_s=120)
+    assert _is_failure(painting, "timeout", None)
+    assert 120 <= painting.attempt.duration_s <= 135
+    assert standin.asked() == ["call", "events"]
+
+
 @pytest.mark.parametrize("step", STEPS)
 @pytest.mark.parametrize("fault", ["long", "compressed"])
 def test_a_body_too_long_or_compressed(space, monkeypatch, step, fault):

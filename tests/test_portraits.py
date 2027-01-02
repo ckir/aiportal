@@ -1247,6 +1247,25 @@ def test_what_makes_no_model_due_for_the_backup(newsroom, standin, case):
     assert newsroom.open_space.calls == []
 
 
+@pytest.mark.parametrize("case", ["the_first_day", "the_backup_failed_today"])
+def test_each_model_is_judged_by_its_own_failures(newsroom, standin, case):
+    newsroom = backed(newsroom, standin)
+    order = [editor.id for editor in newsroom.roster.editors]
+    assert order.index(A) < order.index(B)
+    if case == "the_first_day":
+        add_portrait(newsroom, A, "words")
+        add_failure(newsroom, A)
+    else:
+        due_for_the_backup(newsroom, A)
+        add_failure(newsroom, A, "backup: stage PAUSED")
+    due_for_the_backup(newsroom, B)
+
+    assert work_backup(newsroom) == "made"
+
+    assert rows(newsroom, "SELECT id FROM portrait WHERE editor_id = ? AND state = 'public'", A) == []
+    assert len(rows(newsroom, "SELECT id FROM portrait WHERE editor_id = ? AND state = 'public'", B)) == 1
+
+
 def test_a_failed_command_does_not_stop_the_backup(newsroom, standin):
     newsroom = backed(newsroom, standin)
     due_for_the_backup(newsroom)
@@ -1446,6 +1465,23 @@ def test_a_firing_with_other_work_is_as_without_the_backup(newsroom, g, standin,
     assert seen == ["translations", "paintings"] * 2
     assert with_backup.open_space.calls == []
     assert rows(newsroom, "SELECT id FROM note WHERE kind = 'backup_token'") == []
+
+
+@pytest.mark.parametrize("stage,result,quiet", [("RUNNING", "made", False), ("SLEEPING", "waking", True)])
+def test_a_translation_waits_after_a_painting_but_not_after_a_waking(
+    newsroom, standin, monkeypatch, stage, result, quiet
+):
+    told = []
+    other_parts(monkeypatch, [])
+    monkeypatch.setattr(translations, "work_translations", lambda newsroom, quiet: told.append(quiet))
+    newsroom = replace(backed(newsroom, standin), portal=object())
+    no_edition_today(newsroom)
+    due_for_the_backup(newsroom)
+    standin.stages = [stage]
+
+    assert run_once(newsroom)["portrait"] == result
+
+    assert told == [quiet]
 
 
 def test_without_a_backup_or_an_opener_nothing_changes(newsroom, standin):
