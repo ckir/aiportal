@@ -21,6 +21,7 @@ from conftest import FROZEN_ENV, KEY
 from frontdesk_app import OPERATOR, OPERATOR_TOML
 from frontdesk_data import add_matchup, add_votes
 from newsroom_data import START, Clock, translated
+from space_standin import TOKEN, StandInSpace
 from test_db import (
     schema_not_utf_8,
     stored_text_not_utf_8,
@@ -43,7 +44,8 @@ from aiportal.frontdesk.config import load_frontdesk_config
 from aiportal.frontdesk.server import SilentRequestHandler
 from aiportal.gateway import GatewayClient
 from aiportal.newsroom import ANSWER_INSTRUCTIONS
-from aiportal.settings import load_settings
+from aiportal.settings import SettingsError, load_settings
+from aiportal.space import SpaceClient
 from aiportal.testing.standin import StandInGateway
 
 FRONTDESK_TOML = """\
@@ -1338,6 +1340,99 @@ def test_newsroom_status_when_no_model_may_be_interviewed(
     open_db(tmp_path / "data" / "aiportal.db").close()
 
     assert interview_lines(status(capsys))[1] == "next interview: none (no roster model may be interviewed)"
+
+
+SPACE_PAINTER = """
+[[painters]]
+name = "space-flux-2-klein-4b"
+id = "flux-2-klein-4b"
+space = "ckir/portrait-painter"
+credit = "flux-2-klein-4b"
+"""
+# On the roster and not among the writers of `full_edition`.
+BACKUP_MODEL = "mistral-small-3.2-24b"
+NOTHING_ELSE_DUE = "edition=none matchup=none calls={} note={} interview=none portrait={} translation=none painting=none\n"
+
+
+@pytest.fixture
+def token_file(monkeypatch, newsroom_cli, tmp_path):
+    """A painter on a Space in the portraits' file, and a model whose kept words the usual painter failed
+    yesterday and today; where the token is looked for."""
+    portraits = tmp_path / "portraits.toml"
+    portraits.write_text(Path(PORTRAITS_ON).read_text(encoding="utf-8") + SPACE_PAINTER, encoding="utf-8")
+    monkeypatch.setenv("AIPORTAL_PORTRAIT_FILE", str(portraits))
+    path = tmp_path / "hf.token"
+    monkeypatch.setenv("AIPORTAL_SPACE_TOKEN_FILE", str(path))
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        add_portrait(db, BACKUP_MODEL, "words", at=NOW - timedelta(days=2))
+        add_failure(db, BACKUP_MODEL, NOW - timedelta(days=1))
+        add_failure(db, BACKUP_MODEL, NOW)
+    return path
+
+
+@pytest.mark.parametrize("case", ["missing", "open", "empty"])
+def test_without_a_usable_token_file_the_firings_go_on(newsroom_cli, token_file, roster, tmp_path, capsys, case):
+    if case != "missing":
+        token_file.write_text("hf_open-secret-1" if case == "open" else "", encoding="utf-8")
+        token_file.chmod(0o644 if case == "open" else 0o600)
+    full_edition(newsroom_cli, roster)
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    # It called models, so it did not come to the portraits.
+    captured = capsys.readouterr()
+    assert captured.out == "edition=1 matchup=published calls=5 note=none interview=none portrait=none translation=none painting=none\n"
+    assert captured.err == ""
+    assert stored(tmp_path, "SELECT count(*) FROM note WHERE kind = 'backup_token'") == [(0,)]
+
+    ready(newsroom_cli)
+    assert cli.main(["newsroom-run"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == NOTHING_ELSE_DUE.format(0, "backup_token", "none")
+    assert captured.err == ""
+    [(detail,)] = stored(tmp_path, "SELECT detail FROM note WHERE kind = 'backup_token'")
+    assert "Hugging Face token file" in detail and str(token_file) in detail
+    assert "hf_open-secret-1" not in detail
+    assert stored(tmp_path, "SELECT count(*) FROM portrait_failure") == [(2,)]
+    assert stored(tmp_path, "SELECT state FROM portrait") == [("words",)]
+
+
+def test_newsroom_run_opens_the_space_with_the_token_file(newsroom_cli, token_file, monkeypatch, tmp_path, capsys):
+    standin = StandInSpace()
+    standin.paint(PICTURE)
+    opened = []
+
+    def make_space_client(settings, space):
+        opened.append(settings.space_token_file)
+        return SpaceClient(space, TOKEN, transport=standin.transport)
+
+    monkeypatch.setattr(cli, "make_space_client", make_space_client)
+    with closing(open_db(tmp_path / "data" / "aiportal.db")) as db:
+        # Today's edition is over, so that the firing has nothing to do before the portraits.
+        db.execute(
+            "INSERT INTO edition (day, started_at, deadline_at, planned_by, closed_at)"
+            " VALUES ('2026-12-25', ?, ?, 'fallback', ?)",
+            (to_db(NOW), to_db(NOW), to_db(NOW)),
+        )
+
+    assert cli.main(["newsroom-run"]) == 0
+
+    assert capsys.readouterr().out == NOTHING_ELSE_DUE.format(1, "none", "made")
+    assert opened == [token_file]
+    assert stored(tmp_path, "SELECT state, painter, made_by FROM portrait") == [("public", "flux-2-klein-4b", "timer")]
+
+
+def test_the_spaces_client_is_made_from_the_token_file(token_file, tmp_path):
+    settings = load_settings()
+    with pytest.raises(SettingsError, match="^cannot read Hugging Face token file .*hf.token"):
+        cli.make_space_client(settings, "ckir/portrait-painter")
+    token_file.write_text("hf_a-secret-2\r\n", encoding="utf-8")
+    token_file.chmod(0o600)
+
+    with cli.make_space_client(settings, "ckir/portrait-painter") as client:
+        assert (client._space, client._token) == ("ckir/portrait-painter", "hf_a-secret-2")
+        assert client._call_log == tmp_path / "data" / "calls.jsonl"
 
 
 @pytest.fixture(params=["bad", "missing"])

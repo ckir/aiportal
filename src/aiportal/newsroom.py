@@ -23,6 +23,7 @@ from aiportal.newsroom_config import NewsroomConfig, Prompt
 from aiportal.portal_config import PortalConfig
 from aiportal.portrait_config import PortraitConfig
 from aiportal.roster import Editor, Roster, authorship_ok
+from aiportal.space import SpaceClient
 
 # The word range asked for is inside the accepted one, so a slight miss is not dropped.
 ANSWER_INSTRUCTIONS = (
@@ -54,6 +55,9 @@ class Newsroom:
     portraits: PortraitConfig | None = None
     portal: PortalConfig | None = None
     pause: Callable[[float], None] = time.sleep
+    # The client of a Space, which the caller closes. It raises SettingsError without a usable token
+    # file; None where no painter on a Space is to step in.
+    open_space: Callable[[str], SpaceClient] | None = None
 
 
 def _clean(text: str) -> str:
@@ -566,12 +570,21 @@ def _log_translation_error(error: Exception) -> None:
     _LOGGER.error("the translations failed", exc_info=error)
 
 
-def _log_painting_error(error: Exception) -> None:
-    """The class and the places only: a message, or a line of the source, could tell who wrote an open duel's answer."""
+def _log_class_and_places(what: str, error: Exception) -> None:
     places = "; ".join(
         f"{frame.filename}:{frame.lineno} {frame.name}" for frame in traceback.extract_tb(error.__traceback__)
     )
-    _LOGGER.error("the paintings failed: %s at %s", type(error).__name__, places)
+    _LOGGER.error("%s failed: %s at %s", what, type(error).__name__, places)
+
+
+def _log_painting_error(error: Exception) -> None:
+    """The class and the places only: a message, or a line of the source, could tell who wrote an open duel's answer."""
+    _log_class_and_places("the paintings", error)
+
+
+def _log_backup_error(error: Exception) -> None:
+    """The class and the places only: a message could quote what was sent to the Space, and the token goes there."""
+    _log_class_and_places("the backup painter", error)
 
 
 def _guarded(
@@ -593,7 +606,7 @@ def run_once(newsroom: Newsroom) -> dict:
     # Here, not at the top: those modules import this one.
     from aiportal.interview import work_interview
     from aiportal.paintings import delete_closed_answers, work_paintings
-    from aiportal.portraits import work_portrait
+    from aiportal.portraits import work_backup, work_portrait
     from aiportal.translations import work_translations
 
     notes: list[str] = []
@@ -616,6 +629,9 @@ def run_once(newsroom: Newsroom) -> dict:
         # A portrait is made only in a firing that has called no model so far.
         called = newsroom.db.execute("SELECT 1 FROM attempt WHERE id > ?", (before,)).fetchone() is not None
         portrait = None if called else work_portrait(newsroom)
+        if not called and portrait is None:
+            # Only now, so that a firing uses one painter and the backup never goes before a first try.
+            portrait = _guarded(newsroom, "backup_error", lambda: work_backup(newsroom), _log_backup_error)
         translation = painting = None
         if newsroom.portal is not None:
             # Asked again: the portrait may have called a model.

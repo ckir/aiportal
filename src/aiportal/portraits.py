@@ -10,7 +10,14 @@ from datetime import datetime
 from aiportal import pictures
 from aiportal.db import to_db, transaction
 from aiportal.gateway import Attempt, GatewayUnreachable
-from aiportal.newsroom import Newsroom, _clean, _close_attempt, _on_duty, _open_attempt
+from aiportal.newsroom import (
+    Newsroom,
+    _clean,
+    _close_attempt,
+    _on_duty,
+    _open_attempt,
+    _write_note,
+)
 from aiportal.portrait_config import Painter
 from aiportal.portrait_words import (
     SHORT_QUESTION,
@@ -19,11 +26,26 @@ from aiportal.portrait_words import (
     question,
 )
 from aiportal.roster import Editor, authorship_ok
+from aiportal.settings import SettingsError
+from aiportal.space import (
+    ASLEEP,
+    PAINTS,
+    STARTING,
+    SpaceClient,
+    SpaceRefused,
+    SpaceUnreached,
+)
 
 # Kept words that a painter has failed this often are given up, so that they cannot hold a model for good.
 _PICTURE_TRIES = 3
 # After this many refused descriptions in a row a model is asked the short question.
 _REFUSED_WORDS = 2
+# A failed picture that counts against the usual painter, in a query that names the row `failure`. A painter
+# on a Space has failures of its own, and a day without Pillow says nothing of any painter.
+_USUAL_FAILED = (
+    "failure.step = 'picture' AND failure.made_by = 'timer'"
+    " AND failure.reason NOT LIKE 'backup: %' AND failure.reason != 'pillow_missing'"
+)
 
 
 @dataclass(frozen=True)
@@ -40,50 +62,86 @@ class Failed:
 
 @dataclass(frozen=True)
 class Unreached:
-    """The gateway was not reached: nothing is noted, so the next try need not wait."""
+    """The gateway, or a painter on a Space, was not reached: nothing is noted, so the next try need not wait."""
+
+    who: str = "gateway"  # or "painter", for one on a Space
 
 
-def remake(newsroom: Newsroom, editor: Editor, painter: Painter, made_by: str) -> Made | Failed | Unreached:
-    """New words and a new picture."""
+def remake(
+    newsroom: Newsroom, editor: Editor, painter: Painter, made_by: str, space: SpaceClient | None = None
+) -> Made | Failed | Unreached:
+    """New words and a new picture. `space` is the open client of the painter's Space, if it is on one."""
     began = newsroom.clock()
-    if not _pictures_work():
-        return _pillow_missing(newsroom, editor.id, made_by, began)
+    if not pictures_work():
+        return _pillow_missing(newsroom, editor.id, painter, made_by, began)
     seen = _states(newsroom, editor.id)
     words_id = _ask_for_words(newsroom, editor, made_by, began)
     if not isinstance(words_id, int):
         return words_id
-    return _paint(newsroom, words_id, painter, made_by, seen, began)
+    return _paint(newsroom, words_id, painter, made_by, seen, began, space)
 
 
-def repaint(newsroom: Newsroom, editor_id: str, painter: Painter, made_by: str) -> Made | Failed | Unreached:
-    """A new picture of words that have passed: kept ones, else the public portrait's, else the last changed."""
-    began = newsroom.clock()
+def repaint(
+    newsroom: Newsroom,
+    editor_id: str,
+    painter: Painter,
+    made_by: str,
+    space: SpaceClient | None = None,
+    began: datetime | None = None,
+) -> Made | Failed | Unreached:
+    """A new picture of words that have passed: kept ones, else the public portrait's, else the last changed.
+
+    `space` is the open client of the painter's Space, if it is on one. `began` is when the try began,
+    for a caller that had work before this; its day is the one a failure is noted for.
+    """
+    if began is None:
+        began = newsroom.clock()
     seen = _states(newsroom, editor_id)  # before the words are chosen: a change in between must show
-    source = newsroom.db.execute(
+    source_id = words_to_paint(newsroom.db, editor_id)
+    if source_id is None:
+        raise ValueError(f"{editor_id} has no words to paint; use portrait-remake")
+    if not pictures_work():
+        return _pillow_missing(newsroom, editor_id, painter, made_by, began)
+    return _paint(newsroom, source_id, painter, made_by, seen, began, space)
+
+
+def words_to_paint(db: sqlite3.Connection, editor_id: str) -> int | None:
+    """The portrait whose words a repaint would paint; None when the model has none."""
+    source = db.execute(
         "SELECT id FROM portrait WHERE editor_id = ?"
         " ORDER BY state = 'words' DESC, state = 'public' DESC, changed_at DESC, id DESC LIMIT 1",
         (editor_id,),
     ).fetchone()
-    if source is None:
-        raise ValueError(f"{editor_id} has no words to paint; use portrait-remake")
-    if not _pictures_work():
-        return _pillow_missing(newsroom, editor_id, made_by, began)
-    return _paint(newsroom, source["id"], painter, made_by, seen, began)
+    return None if source is None else source["id"]
 
 
-def work_portrait(newsroom: Newsroom) -> str | None:
-    """The timer's part: at most one missing portrait. "made", "failed", "unreached", or None if none is due."""
+def _day_to_work(newsroom: Newsroom, now: datetime) -> str | None:
+    """The local day, if the timer may make a portrait at `now`: switched on, the hour come, no edition open."""
     config = newsroom.portraits
     if config is None or not config.portraits_enabled:
         return None
-    local = newsroom.clock().astimezone(newsroom.config.timezone)
+    local = now.astimezone(newsroom.config.timezone)
     if local.time() < newsroom.config.not_before:
         return None
     if newsroom.db.execute("SELECT 1 FROM edition WHERE closed_at IS NULL").fetchone() is not None:
         return None
-    painter = config.painter(None)
+    return local.date().isoformat()
+
+
+def _in_a_word(outcome: Made | Failed | Unreached) -> str:
+    if isinstance(outcome, Made):
+        return "made"
+    return "failed" if isinstance(outcome, Failed) else "unreached"
+
+
+def work_portrait(newsroom: Newsroom) -> str | None:
+    """The timer's part: at most one missing portrait. "made", "failed", "unreached", or None if none is due."""
+    day = _day_to_work(newsroom, newsroom.clock())
+    if day is None:
+        return None
+    painter = newsroom.portraits.painter(None)
     on_duty = None  # the model list is asked for only when new words are needed
-    for editor in _due(newsroom, local.date().isoformat()):
+    for editor in _due(newsroom, day):
         if _has_words_to_paint(newsroom, editor.id):
             outcome = repaint(newsroom, editor.id, painter, "timer")
             break
@@ -99,9 +157,59 @@ def work_portrait(newsroom: Newsroom) -> str | None:
             break
     else:
         return None
-    if isinstance(outcome, Made):
-        return "made"
-    return "failed" if isinstance(outcome, Failed) else "unreached"
+    return _in_a_word(outcome)
+
+
+def work_backup(newsroom: Newsroom) -> str | None:
+    """The timer's second part, for a firing in which the first found nothing due: the painter on the Space
+    paints one model's kept words. "made", "failed", "waking", "unreached", or None if none is due.
+    """
+    # Read once: a try that crosses midnight is of the day on which it began, in the query and in a failure.
+    began = newsroom.clock()
+    day = _day_to_work(newsroom, began)
+    if day is None or newsroom.open_space is None:
+        return None
+    painter = newsroom.portraits.backup
+    if painter is None:
+        return None
+    editor_id = _due_for_the_backup(newsroom, day)
+    if editor_id is None:
+        return None
+    # Before anything of the Space: a picture that could not be kept must not cost its GPU.
+    if not pictures_work():
+        _pillow_missing(newsroom, editor_id, painter, "timer", began)
+        return "failed"
+    try:
+        space = newsroom.open_space(painter.space)
+    except SettingsError as error:
+        # The firing goes on as if nothing were due. The text names the file and never what is in it.
+        _write_note(newsroom, "backup_token", str(error))
+        return None
+    with space:
+        fault = None
+        try:
+            stage = space.stage()
+        except SpaceUnreached:
+            return "unreached"
+        except SpaceRefused as refused:
+            fault = "stage unreadable" if refused.status_code is None else f"stage error {refused.status_code}"
+        else:
+            if stage in STARTING:
+                return "waking"
+            if stage in ASLEEP:
+                # Not waited for: a later firing finds it awake and paints.
+                try:
+                    space.wake()
+                except SpaceUnreached:
+                    return "unreached"
+                return "waking"
+            if stage not in PAINTS:
+                fault = f"stage {stage}"
+        # Noted, so that a Space that is paused for days is asked once a day and not at every firing.
+        if fault is not None:
+            _note_failure(newsroom, editor_id, "picture", fault, "timer", began, painter)
+            return "failed"
+        return _in_a_word(repaint(newsroom, editor_id, painter, "timer", space, began))
 
 
 def _due(newsroom: Newsroom, day: str) -> list[Editor]:
@@ -118,20 +226,44 @@ def _due(newsroom: Newsroom, day: str) -> list[Editor]:
 
 
 def _has_words_to_paint(newsroom: Newsroom, editor_id: str) -> bool:
-    """Kept words that the timer has not yet given up; a day without Pillow says nothing against them."""
+    """Kept words that the timer has not yet given up: only the usual painter's failures count against them."""
     return (
         newsroom.db.execute(
             "SELECT 1 FROM portrait AS kept WHERE kept.editor_id = ? AND kept.state = 'words'"
             " AND (SELECT count(*) FROM portrait_failure AS failure WHERE failure.editor_id = kept.editor_id"
-            " AND failure.step = 'picture' AND failure.made_by = 'timer' AND failure.reason != 'pillow_missing'"
-            " AND failure.at >= kept.words_at) < ?",
+            f" AND {_USUAL_FAILED} AND failure.at >= kept.words_at) < ?",
             (editor_id, _PICTURE_TRIES),
         ).fetchone()
         is not None
     )
 
 
-def _pictures_work() -> bool:
+def _due_for_the_backup(newsroom: Newsroom, day: str) -> str | None:
+    """The first model of the roster that has never had a portrait and whose kept words the usual painter failed
+    today, after failing a picture of the model on an earlier day too; not one the backup failed today.
+
+    Kept words that have had their three tries are still the backup's to paint.
+    """
+    failed = "SELECT 1 FROM portrait_failure AS failure WHERE failure.editor_id = kept.editor_id"
+    due = {
+        row[0]
+        for row in newsroom.db.execute(
+            "SELECT kept.editor_id FROM portrait AS kept WHERE kept.state = 'words'"
+            " AND NOT EXISTS (SELECT 1 FROM portrait AS other"
+            " WHERE other.editor_id = kept.editor_id AND other.state != 'words')"
+            f" AND EXISTS ({failed} AND {_USUAL_FAILED} AND failure.day = :day AND failure.at >= kept.words_at)"
+            # With these words or with older ones.
+            f" AND EXISTS ({failed} AND {_USUAL_FAILED} AND failure.day < :day)"
+            # A command's failure is the owner's own try and does not stop the timer.
+            f" AND NOT EXISTS ({failed} AND failure.made_by = 'timer' AND failure.reason LIKE 'backup: %'"
+            " AND failure.day = :day)",
+            {"day": day},
+        )
+    }
+    return next((editor.id for editor in newsroom.roster.editors if editor.id in due), None)
+
+
+def pictures_work() -> bool:
     """Asked before any call: a picture that could not be kept must not be paid for."""
     try:
         pictures.load()
@@ -151,13 +283,27 @@ def _states(newsroom: Newsroom, editor_id: str) -> list[tuple]:
     ]
 
 
+def _on_a_space(painter: Painter | None) -> bool:
+    return painter is not None and painter.space is not None
+
+
 def _note_failure(
-    newsroom: Newsroom, editor_id: str, step: str, reason: str, made_by: str, began: datetime
+    newsroom: Newsroom,
+    editor_id: str,
+    step: str,
+    reason: str,
+    made_by: str,
+    began: datetime,
+    painter: Painter | None = None,
 ) -> Failed:
     """One statement, so it may be used inside a transaction or on its own.
 
     The day is the one on which the try began, so that a try across midnight does not use up the next day too.
+    `painter` is the one of a failed picture, and None for failed words.
     """
+    # Here and nowhere else: by this beginning the failures of a painter on a Space are told from the usual one's.
+    if _on_a_space(painter):
+        reason = f"backup: {reason}"
     now = newsroom.clock()
     day = began.astimezone(newsroom.config.timezone).date().isoformat()
     newsroom.db.execute(
@@ -167,22 +313,29 @@ def _note_failure(
     return Failed(step, reason)
 
 
-def _pillow_missing(newsroom: Newsroom, editor_id: str, made_by: str, began: datetime) -> Failed:
-    return _note_failure(newsroom, editor_id, "picture", "pillow_missing", made_by, began)
+def _pillow_missing(newsroom: Newsroom, editor_id: str, painter: Painter, made_by: str, began: datetime) -> Failed:
+    return _note_failure(newsroom, editor_id, "picture", "pillow_missing", made_by, began, painter)
 
 
 def _take_no_reply(
-    newsroom: Newsroom, attempt_id: int, editor_id: str, step: str, reply: Attempt, made_by: str, began: datetime
+    newsroom: Newsroom,
+    attempt_id: int,
+    editor_id: str,
+    step: str,
+    reply: Attempt,
+    made_by: str,
+    began: datetime,
+    painter: Painter | None = None,
 ) -> Failed | Unreached:
-    """A closed gateway, a refusal, a timeout or an error."""
+    """A closed gateway, a Space that is away, a refusal, a timeout or an error."""
     reason = reply.outcome
     if reason == "error" and reply.status_code is not None:
         reason = f"error {reply.status_code}"
     with transaction(newsroom.db):
         _close_attempt(newsroom, attempt_id, reply, accepted=False)
         if reply.outcome == "unreachable":
-            return Unreached()
-        return _note_failure(newsroom, editor_id, step, reason, made_by, began)
+            return Unreached("painter" if _on_a_space(painter) else "gateway")
+        return _note_failure(newsroom, editor_id, step, reason, made_by, began, painter)
 
 
 def _refused_lately(newsroom: Newsroom, editor_id: str) -> bool:
@@ -242,13 +395,21 @@ def _ask_for_words(newsroom: Newsroom, editor: Editor, made_by: str, began: date
 
 
 def _paint(
-    newsroom: Newsroom, source_id: int, painter: Painter, made_by: str, seen: list[tuple], began: datetime
+    newsroom: Newsroom,
+    source_id: int,
+    painter: Painter,
+    made_by: str,
+    seen: list[tuple],
+    began: datetime,
+    space: SpaceClient | None,
 ) -> Made | Failed | Unreached:
     """Paint the words of one row and publish the portrait; `seen` is the model's portraits at the start."""
     source = newsroom.db.execute("SELECT * FROM portrait WHERE id = ?", (source_id,)).fetchone()
     editor_id = source["editor_id"]
+    # A painter on a Space is not behind the gateway. Both give the same painting, so the rest is one road.
+    client = space if _on_a_space(painter) else newsroom.client
     attempt_id = _open_attempt(newsroom, editor_id, "painting")
-    painting = newsroom.client.paint(
+    painting = client.paint(
         painter.id,
         painter_prompt(source["words"]),
         purpose="painting",
@@ -256,7 +417,7 @@ def _paint(
     )
     reply = painting.attempt
     if reply.outcome != "answered":
-        return _take_no_reply(newsroom, attempt_id, editor_id, "picture", reply, made_by, began)
+        return _take_no_reply(newsroom, attempt_id, editor_id, "picture", reply, made_by, began, painter)
     made, codes = None, []
     if painting.painted_by != painter.id:
         codes = ["wrong_painter"]
@@ -270,7 +431,7 @@ def _paint(
     with transaction(newsroom.db):
         _close_attempt(newsroom, attempt_id, reply, codes, not codes)
         if codes:
-            return _note_failure(newsroom, editor_id, "picture", ",".join(codes), made_by, began)
+            return _note_failure(newsroom, editor_id, "picture", ",".join(codes), made_by, began, painter)
         return _publish(newsroom, source, painter, made, made_by, seen)
 
 
@@ -291,7 +452,8 @@ def _publish(
             "UPDATE portrait SET state = 'replaced', changed_at = ? WHERE editor_id = ? AND state = 'public'",
             (at, editor_id),
         )
-    painted = ("public" if public else "replaced", painter.name, made.full, made.small, at, made_by, at)
+    # The credit and not the name: the site names the model that painted, whichever road led to it.
+    painted = ("public" if public else "replaced", painter.credited, made.full, made.small, at, made_by, at)
     if source["state"] == "words":
         newsroom.db.execute(
             "UPDATE portrait SET state = ?, painter = ?, picture = ?, small = ?, painted_at = ?, made_by = ?,"

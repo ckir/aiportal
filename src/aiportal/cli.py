@@ -61,6 +61,7 @@ from aiportal.portraits import Failed, Made, Unreached, remake, repaint
 from aiportal.readers import agreed, by_day, by_language, votes_by_language
 from aiportal.roster import Roster, RosterError, load_roster
 from aiportal.settings import Settings, SettingsError, load_settings, read_gateway_key
+from aiportal.space import SpaceClient
 from aiportal.translation_admin import (
     list_translations,
     show_translation,
@@ -101,6 +102,12 @@ def make_client(settings: Settings) -> GatewayClient:
         read_gateway_key(settings.gateway_key_file),
         call_log=settings.data_dir / "calls.jsonl",
     )
+
+
+def make_space_client(settings: Settings, space: str) -> SpaceClient:
+    """The client of a painter's Space; SettingsError when the token file cannot be used."""
+    token = read_gateway_key(settings.space_token_file, kind="Hugging Face token file")
+    return SpaceClient(space, token, call_log=settings.data_dir / "calls.jsonl")
 
 
 def _now() -> datetime:
@@ -308,6 +315,7 @@ def _newsroom_run() -> int:
                     interview=interview,
                     portraits=portraits,
                     portal=portal,
+                    open_space=lambda space: make_space_client(settings, space),
                 )
                 result = run_once(newsroom)
     except OSError as error:

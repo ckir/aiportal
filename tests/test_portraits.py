@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import logging
 import random
 import sqlite3
 from contextlib import closing
@@ -21,18 +22,30 @@ from newsroom_data import (
     rows,
 )
 from PIL import Image, ImageDraw
+from space_standin import SPACE, TOKEN, StandInSpace
 
-from aiportal import pictures
+from aiportal import paintings, pictures, translations
 from aiportal.db import open_db, to_db
 from aiportal.interview import start_interview
 from aiportal.interview_config import load_interview_config
 from aiportal.newsroom import Newsroom, run_once
 from aiportal.newsroom_config import load_newsroom_config, load_prompts
-from aiportal.portrait_config import load_portrait_config
+from aiportal.portrait_config import Painter, load_portrait_config
 from aiportal.portrait_words import SHORT_QUESTION
-from aiportal.portraits import Failed, Made, Unreached, remake, repaint, work_portrait
+from aiportal.portraits import (
+    Failed,
+    Made,
+    Unreached,
+    pictures_work,
+    remake,
+    repaint,
+    words_to_paint,
+    work_backup,
+    work_portrait,
+)
 from aiportal.roster import Roster
-from aiportal.settings import load_settings
+from aiportal.settings import SettingsError, load_settings
+from aiportal.space import SpaceClient
 
 # Three writers, in roster order.
 A, B, C = WRITERS[:3]
@@ -980,3 +993,647 @@ def test_a_run_without_pillow_finishes_as_one_without_portraits(newsroom, g, mon
 
     assert result == {**without, "portrait": "failed"}
     assert one(newsroom, "SELECT at FROM note WHERE kind = 'last_run'")["at"] == to_db(newsroom.clock.now)
+
+
+# The backup: a painter on the owner's Space, from the second day the usual one fails.
+SPACE_PAINTERS = (
+    Painter("space-flux-2-klein-4b", "flux-2-klein-4b", SPACE, "flux-2-klein-4b"),
+    Painter("space-z-image-turbo", "z-image-turbo", SPACE, "z-image-turbo"),
+)
+ROUTE = "huggingface/ckir/portrait-painter/flux-2-klein-4b"
+
+
+class _Opener:
+    """What the timer opens the Space's client with: it counts, and keeps the clients to see them closed."""
+
+    def __init__(self, standin, fails=None):
+        self._standin, self._fails = standin, fails
+        self.calls, self.clients = [], []
+
+    def __call__(self, space):
+        self.calls.append(space)
+        if self._fails is not None:
+            raise self._fails
+        self.clients.append(SpaceClient(space, TOKEN, transport=self._standin.transport))
+        return self.clients[-1]
+
+
+@pytest.fixture
+def standin():
+    space = StandInSpace()
+    space.paint(PICTURE)
+    return space
+
+
+def backed(newsroom, standin, fails=None):
+    """The newsroom with the Space's two painters after the others, and a way to the stand-in."""
+    config = replace(newsroom.portraits, painters=newsroom.portraits.painters + SPACE_PAINTERS)
+    return replace(newsroom, portraits=config, open_space=_Opener(standin, fails))
+
+
+def next_day(newsroom):
+    newsroom.clock.now += timedelta(days=1)
+    no_edition_today(newsroom)
+
+
+def fire(newsroom):
+    newsroom.clock.now += timedelta(minutes=15)
+    return run_once(newsroom)["portrait"]
+
+
+def add_failure(newsroom, editor_id, reason="error 502", *, days_ago=0, minutes=0, step="picture", made_by="timer"):
+    at = newsroom.clock.now - timedelta(days=days_ago) + timedelta(minutes=minutes)
+    newsroom.db.execute(
+        "INSERT INTO portrait_failure (editor_id, day, at, step, reason, made_by) VALUES (?, ?, ?, ?, ?, ?)",
+        (editor_id, at.astimezone(newsroom.config.timezone).date().isoformat(), to_db(at), step, reason, made_by),
+    )
+
+
+def due_for_the_backup(newsroom, editor_id=A):
+    """Kept words that the usual painter failed yesterday and today; the id of their row."""
+    kept = add_portrait(newsroom, editor_id, "words", words(MARKS.get(editor_id, "plain")))
+    add_failure(newsroom, editor_id, days_ago=1)
+    add_failure(newsroom, editor_id)
+    return kept
+
+
+def backup_failures(newsroom):
+    return [failure for failure in failures(newsroom) if failure[3].startswith("backup: ")]
+
+
+def painted_on_the_space(standin):
+    """What the Space was asked to paint: the words and the painter of each call."""
+    calls = [request for request, step in zip(standin.requests, standin.asked(), strict=True) if step == "call"]
+    return [tuple(json.loads(request.content)["data"][:2]) for request in calls]
+
+
+def lost(kind=httpx.ConnectError):
+    def behave(request):
+        raise kind("on the way", request=request)
+
+    return behave
+
+
+def status(code, **fields):
+    return lambda request: httpx.Response(code, **fields)
+
+
+def test_the_backup_steps_in_on_the_second_day(newsroom, g, standin):
+    newsroom = backed(newsroom, standin)
+    no_edition_today(newsroom)
+    ready_to_paint(newsroom, g, A)
+    painter_fails(g, newsroom)
+
+    assert [fire(newsroom), fire(newsroom)] == ["failed", None]
+    assert standin.requests == []
+    assert newsroom.open_space.calls == []
+
+    next_day(newsroom)
+    assert [fire(newsroom), fire(newsroom)] == ["failed", "made"]
+
+    row = one(newsroom, "SELECT * FROM portrait")
+    assert (row["state"], row["painter"], row["made_by"]) == ("public", "flux-2-klein-4b", "timer")
+    assert row["words"] == words(MARKS[A])
+    assert asked(g).count(A) == 1
+    assert standin.asked() == ["stage", "call", "events", "picture"]
+    [(prompt, painter_id)] = painted_on_the_space(standin)
+    assert prompt.endswith(words(MARKS[A])) and painter_id == "flux-2-klein-4b"
+    last = rows(newsroom, "SELECT * FROM attempt ORDER BY id")[-1]
+    assert (last["purpose"], last["outcome"], last["accepted"], last["routed_via"]) == ("painting", "answered", 1, ROUTE)
+    assert failures(newsroom) == [
+        (A, "2026-12-25", "picture", "error 502", "timer"),
+        (A, "2026-12-26", "picture", "error 502", "timer"),
+    ]
+    assert newsroom.open_space.calls == [SPACE]
+    assert all(client._http.is_closed for client in newsroom.open_space.clients)
+
+
+def test_the_usual_painter_goes_first_each_day(newsroom, g, standin):
+    standin.stages = ["PAUSED"]
+    newsroom = backed(newsroom, standin)
+    no_edition_today(newsroom)
+    ready_to_paint(newsroom, g, A)
+    painter_fails(g, newsroom)
+    assert fire(newsroom) == "failed"
+
+    for day in (2, 3):
+        next_day(newsroom)
+        usual, backup = len(asked(g)), len(standin.requests)
+        assert fire(newsroom) == "failed"
+        assert asked(g)[usual:] == [painter(newsroom).id]
+        assert len(standin.requests) == backup
+        assert [fire(newsroom), fire(newsroom)] == ["failed", None]
+        assert len(standin.requests) == backup + 1
+        assert len(backup_failures(newsroom)) == day - 1
+
+
+def three_days_of_both_failing(newsroom, g, standin):
+    """The usual painter fails on three days, and the backup on the second and the third."""
+    standin.on("call", status(500))
+    no_edition_today(newsroom)
+    ready_to_paint(newsroom, g, A)
+    painter_fails(g, newsroom)
+    assert fire(newsroom) == "failed"
+    next_day(newsroom)
+    assert [fire(newsroom), fire(newsroom)] == ["failed", "failed"]
+    next_day(newsroom)
+    assert fire(newsroom) == "failed"
+
+
+def test_the_third_day_still_has_its_backup(newsroom, g, standin):
+    newsroom = backed(newsroom, standin)
+    three_days_of_both_failing(newsroom, g, standin)
+    standin.paint(PICTURE)
+
+    assert fire(newsroom) == "made"
+
+    assert [failure[3] for failure in failures(newsroom)] == ["error 502", "error 502", "backup: error 500", "error 502"]
+    assert [(row["state"], row["words"]) for row in portraits(newsroom)] == [("public", words(MARKS[A]))]
+    assert asked(g).count(A) == 1
+
+
+def test_new_words_on_the_fourth_day(newsroom, g, standin):
+    newsroom = backed(newsroom, standin)
+    three_days_of_both_failing(newsroom, g, standin)
+    assert fire(newsroom) == "failed"
+    next_day(newsroom)
+    answers(g, A, words("fresh"))
+
+    assert fire(newsroom) == "failed"
+    assert asked(g).count(A) == 2
+    standin.paint(PICTURE)
+    assert fire(newsroom) == "made"
+
+    assert painted_on_the_space(standin)[-1][0].endswith(words("fresh"))
+    assert [(row["state"], row["words"]) for row in portraits(newsroom)] == [("public", words("fresh"))]
+    assert one(newsroom, "SELECT painter FROM portrait")["painter"] == "flux-2-klein-4b"
+
+
+def test_the_backups_failures_are_not_the_usual_painters(newsroom, g, standin):
+    newsroom = backed(newsroom, standin)
+    add_portrait(newsroom, A, "words", words("kept"))
+    add_failure(newsroom, A, "backup: error 500", days_ago=2, minutes=1)
+    add_failure(newsroom, A, days_ago=1)
+    add_failure(newsroom, A, "backup: error 500", days_ago=1, minutes=1)
+    newsroom.db.execute("UPDATE portrait SET words_at = ?", (to_db(newsroom.clock.now - timedelta(days=3)),))
+    paints(g, newsroom)
+
+    # Three failed pictures of these words by the timer, and one of them the usual painter's.
+    assert work_portrait(newsroom) == "made"
+
+    assert asked(g) == [painter(newsroom).id]
+    assert [(row["state"], row["words"]) for row in portraits(newsroom)] == [("public", words("kept"))]
+
+
+@pytest.mark.parametrize("backups_day", ["earlier", "today"])
+def test_a_failure_of_the_backup_is_none_of_the_usual_painter(newsroom, standin, backups_day):
+    newsroom = backed(newsroom, standin)
+    add_portrait(newsroom, A, "words")
+    add_failure(newsroom, A, "backup: error 500", days_ago=1 if backups_day == "earlier" else 0)
+    add_failure(newsroom, A, days_ago=0 if backups_day == "earlier" else 1)
+
+    assert work_backup(newsroom) is None
+
+    assert standin.requests == []
+
+
+NOT_DUE = [
+    "no_failure_today",
+    "no_earlier_failure",
+    "todays_by_a_command",
+    "the_earlier_by_a_command",
+    "todays_of_the_words",
+    "todays_for_want_of_pillow",
+    "the_earlier_for_want_of_pillow",
+    "todays_before_the_words_were_kept",
+    "no_words_kept",
+    "withdrawn",
+    "replaced",
+    "public",
+    "the_backup_failed_today",
+]
+
+
+@pytest.mark.parametrize("case", NOT_DUE)
+def test_what_makes_no_model_due_for_the_backup(newsroom, standin, case):
+    newsroom = backed(newsroom, standin)
+    if case != "no_words_kept":
+        add_portrait(newsroom, A, "words")
+    earlier, today = {}, {}
+    if case == "todays_by_a_command":
+        today = {"made_by": "command"}
+    elif case == "the_earlier_by_a_command":
+        earlier = {"made_by": "command"}
+    elif case == "todays_of_the_words":
+        today = {"step": "words", "reason": "refused"}
+    elif case == "todays_for_want_of_pillow":
+        today = {"reason": "pillow_missing"}
+    elif case == "the_earlier_for_want_of_pillow":
+        earlier = {"reason": "pillow_missing"}
+    elif case == "todays_before_the_words_were_kept":
+        today = {"minutes": -1}
+    if case != "no_earlier_failure":
+        add_failure(newsroom, A, days_ago=1, **earlier)
+    if case != "no_failure_today":
+        add_failure(newsroom, A, **today)
+    if case in ("withdrawn", "replaced", "public"):
+        add_portrait(newsroom, A, case)
+    if case == "the_backup_failed_today":
+        add_failure(newsroom, A, "backup: stage PAUSED")
+
+    assert work_backup(newsroom) is None
+
+    assert standin.requests == []
+    assert newsroom.open_space.calls == []
+
+
+def test_a_failed_command_does_not_stop_the_backup(newsroom, standin):
+    newsroom = backed(newsroom, standin)
+    due_for_the_backup(newsroom)
+    add_failure(newsroom, A, "backup: timeout", made_by="command")
+
+    assert work_backup(newsroom) == "made"
+
+
+def _no_stage(standin):
+    standin.stages = [status(200, json={"state": "RUNNING"})]
+
+
+STAGES = [
+    # What the Space does, the firing's result, the steps asked, and the reason of the failure noted.
+    ({"stage": "RUNNING"}, "made", 4, None),
+    ({"stage": "RUNNING_BUILDING"}, "made", 4, None),
+    ({"stage": "RUNNING_APP_STARTING"}, "made", 4, None),
+    ({"call": status(500)}, "failed", 2, "backup: error 500"),
+    ({"call": status(429)}, "failed", 2, "backup: refused"),
+    ({"events": lost(httpx.ReadTimeout)}, "failed", 3, "backup: timeout"),
+    ({"picture": status(200, content=black())}, "failed", 4, "backup: one_colour"),
+    ({"call": lost()}, "unreached", 2, None),
+    ({"stage": "SLEEPING"}, "waking", ["stage", "wake"], None),
+    ({"stage": "SLEEPING", "wake": status(200, json={"event_id": "abc"})}, "waking", ["stage", "wake"], None),
+    ({"stage": "SLEEPING", "wake": lost()}, "unreached", ["stage", "wake"], None),
+    ({"stage": "APP_STARTING"}, "waking", 1, None),
+    ({"stage": "BUILDING"}, "waking", 1, None),
+    ({"stage": "PAUSED"}, "failed", 1, "backup: stage PAUSED"),
+    ({"stage": "RUNTIME_ERROR"}, "failed", 1, "backup: stage RUNTIME_ERROR"),
+    ({"stage": lost()}, "unreached", 1, None),
+    ({"stage": lost(httpx.ReadError)}, "unreached", 1, None),
+    ({"stage": lost(httpx.ReadTimeout)}, "unreached", 1, None),
+    ({"stage": status(429)}, "unreached", 1, None),
+    ({"stage": status(500)}, "unreached", 1, None),
+    ({"stage": status(503)}, "unreached", 1, None),
+    ({"stage": status(404)}, "failed", 1, "backup: stage error 404"),
+    ({"stage": status(200, json={"state": "RUNNING"})}, "failed", 1, "backup: stage unreadable"),
+    ({"stage": status(200, text="not JSON")}, "failed", 1, "backup: stage unreadable"),
+]
+
+
+@pytest.mark.parametrize(("does", "result", "steps", "reason"), STAGES)
+def test_the_stages(newsroom, standin, does, result, steps, reason):
+    newsroom = backed(newsroom, standin)
+    kept = due_for_the_backup(newsroom)
+    for step, behave in does.items():
+        if step == "stage":
+            standin.stages = [behave]
+        else:
+            standin.on(step, behave)
+
+    assert work_backup(newsroom) == result
+
+    if isinstance(steps, int):
+        steps = ["stage", "call", "events", "picture"][:steps]
+    assert standin.asked() == steps
+    noted = [] if reason is None else [(A, "2026-12-25", "picture", reason, "timer")]
+    assert backup_failures(newsroom) == noted
+    assert states(newsroom) == [(kept, "public" if result == "made" else "words")]
+    assert len(rows(newsroom, "SELECT id FROM attempt")) == ("call" in steps)
+    assert all(client._http.is_closed for client in newsroom.open_space.clients)
+
+
+def test_a_sleeping_space_is_painted_on_at_a_later_firing(newsroom, standin):
+    standin.stages = ["SLEEPING", "APP_STARTING", "RUNNING"]
+    newsroom = backed(newsroom, standin)
+    no_edition_today(newsroom)
+    due_for_the_backup(newsroom)
+
+    assert [fire(newsroom), fire(newsroom)] == ["waking", "waking"]
+    assert rows(newsroom, "SELECT id FROM attempt") == []
+    assert fire(newsroom) == "made"
+
+    assert standin.asked() == ["stage", "wake", "stage", "stage", "call", "events", "picture"]
+    assert backup_failures(newsroom) == []
+    assert len(rows(newsroom, "SELECT id FROM attempt")) == 1
+
+
+def test_a_lost_first_call_is_unreached_and_tried_again(newsroom, standin):
+    newsroom = backed(newsroom, standin)
+    due_for_the_backup(newsroom)
+    standin.on("call", lost())
+
+    assert work_backup(newsroom) == "unreached"
+    assert backup_failures(newsroom) == []
+    assert one(newsroom, "SELECT outcome FROM attempt")["outcome"] == "unreachable"
+
+    standin.paint(PICTURE)
+    assert work_backup(newsroom) == "made"
+
+
+def test_one_model_a_firing_in_roster_order(newsroom, standin):
+    newsroom = backed(newsroom, standin)
+    second = due_for_the_backup(newsroom, B)
+    first = due_for_the_backup(newsroom, A)
+
+    assert work_backup(newsroom) == "made"
+    assert states(newsroom) == [(second, "words"), (first, "public")]
+    assert work_backup(newsroom) == "made"
+    assert states(newsroom) == [(second, "public"), (first, "public")]
+    assert work_backup(newsroom) is None
+
+
+def test_a_model_that_left_the_roster_is_not_painted(newsroom, standin):
+    newsroom = backed(newsroom, standin)
+    due_for_the_backup(newsroom, "gone-1")
+
+    assert work_backup(newsroom) is None
+
+    assert newsroom.open_space.calls == []
+
+
+def test_another_models_first_try_goes_before_the_backup(newsroom, g, standin):
+    newsroom = backed(newsroom, standin)
+    no_edition_today(newsroom)
+    kept = due_for_the_backup(newsroom, A)
+    ready_to_paint(newsroom, g, B)
+
+    assert fire(newsroom) == "made"
+    assert standin.requests == []
+    assert [(row["editor_id"], row["state"]) for row in portraits(newsroom)] == [(A, "words"), (B, "public")]
+
+    assert fire(newsroom) == "made"
+    assert one(newsroom, "SELECT painter FROM portrait WHERE id = ?", kept)["painter"] == "flux-2-klein-4b"
+
+
+@pytest.mark.parametrize("case", ["before_the_hour", "edition_open", "switched_off"])
+def test_the_gates_hold_for_the_backup(newsroom, standin, case):
+    newsroom = backed(newsroom, standin)
+    if case == "before_the_hour":
+        newsroom.clock.now = datetime(2026, 12, 25, 3, 59, tzinfo=UTC)
+    due_for_the_backup(newsroom)
+    if case == "edition_open":
+        at = to_db(newsroom.clock.now)
+        newsroom.db.execute(
+            "INSERT INTO edition (day, started_at, deadline_at, planned_by) VALUES ('2026-12-24', ?, ?, 'fallback')",
+            (at, at),
+        )
+    elif case == "switched_off":
+        newsroom = replace(newsroom, portraits=replace(newsroom.portraits, portraits_enabled=False))
+
+    assert work_backup(newsroom) is None
+
+    assert standin.requests == []
+    assert newsroom.open_space.calls == []
+
+
+def test_without_a_token_the_firing_goes_on(newsroom, standin):
+    newsroom = backed(newsroom, standin, fails=SettingsError("m"))
+    no_edition_today(newsroom)
+    assert fire(newsroom) is None
+    assert newsroom.open_space.calls == []  # nothing is due: the file is not read
+
+    due_for_the_backup(newsroom)
+    newsroom.clock.now += timedelta(minutes=15)
+    result = run_once(newsroom)
+    assert (result["portrait"], result["note"]) == (None, "backup_token")
+    assert fire(newsroom) is None
+
+    assert len(newsroom.open_space.calls) == 2
+    note = one(newsroom, "SELECT detail FROM note WHERE kind = 'backup_token'")
+    assert json.loads(note["detail"])["text"] == "m"
+    assert one(newsroom, "SELECT at FROM note WHERE kind = 'last_run'")["at"] == to_db(newsroom.clock.now)
+    assert backup_failures(newsroom) == []
+    assert standin.requests == []
+
+
+def other_parts(monkeypatch, seen):
+    """The translations and the paintings of a firing, each in the place of its part."""
+
+    def work(name):
+        def ran(newsroom, **keywords):
+            seen.append(name)
+            return "made"
+
+        return ran
+
+    monkeypatch.setattr(translations, "work_translations", work("translations"))
+    monkeypatch.setattr(paintings, "work_paintings", work("paintings"))
+
+
+def test_a_firing_with_other_work_is_as_without_the_backup(newsroom, g, standin, monkeypatch):
+    seen = []
+    other_parts(monkeypatch, seen)
+    monkeypatch.setattr("aiportal.interview.work_interview", lambda newsroom: "published")
+    newsroom = replace(newsroom, interview=object(), portal=object())
+    with_backup = backed(newsroom, standin, fails=SettingsError("m"))
+    due_for_the_backup(newsroom, C)
+    on_duty(g, A, B)
+    answers(g, A)
+    answers(g, B)
+
+    without = run_once(newsroom)
+    # The next day's edition, with the same model due for the backup again.
+    newsroom.clock.now += timedelta(days=1)
+    add_failure(newsroom, C)
+    result = run_once(with_backup)
+
+    assert (without["matchup"], without["interview"], without["calls"]) == ("published", "published", 2)
+    assert result == {**without, "edition": without["edition"] + 1}
+    assert seen == ["translations", "paintings"] * 2
+    assert with_backup.open_space.calls == []
+    assert rows(newsroom, "SELECT id FROM note WHERE kind = 'backup_token'") == []
+
+
+def test_without_a_backup_or_an_opener_nothing_changes(newsroom, standin):
+    due_for_the_backup(newsroom)
+    no_edition_today(newsroom)
+    opener = _Opener(standin)
+
+    assert work_backup(replace(newsroom, open_space=opener)) is None
+    assert work_backup(replace(backed(newsroom, standin), open_space=None)) is None
+    assert fire(replace(backed(newsroom, standin), open_space=None)) is None
+    assert work_backup(replace(newsroom, portraits=None, open_space=opener)) is None
+
+    assert opener.calls == [] and standin.requests == []
+    assert rows(newsroom, "SELECT id FROM note WHERE kind != 'last_run'") == []
+
+
+def test_an_unforeseen_fault_ends_the_backup_only(newsroom, standin, monkeypatch, caplog):
+    seen = []
+    other_parts(monkeypatch, seen)
+    newsroom = replace(backed(newsroom, standin, fails=RuntimeError("secret words")), portal=object())
+    no_edition_today(newsroom)
+    due_for_the_backup(newsroom)
+
+    with caplog.at_level(logging.DEBUG):
+        result = run_once(newsroom)
+
+    assert (result["portrait"], result["translation"], result["painting"]) == (None, "made", "made")
+    assert (result["note"], seen) == ("backup_error", ["translations", "paintings"])
+    note = one(newsroom, "SELECT detail FROM note WHERE kind = 'backup_error'")
+    assert json.loads(note["detail"])["text"] == "RuntimeError"
+    [record] = [record for record in caplog.records if record.name == "aiportal.newsroom"]
+    assert (record.levelno, record.exc_info) == (logging.ERROR, None)
+    assert "the backup painter failed: RuntimeError at " in record.getMessage()
+    assert "test_portraits.py" in record.getMessage()
+    for text in (caplog.text, *(str(record.__dict__) for record in caplog.records)):
+        assert "secret words" not in text
+    assert all("secret words" not in row["detail"] for row in rows(newsroom, "SELECT detail FROM note"))
+    assert one(newsroom, "SELECT at FROM note WHERE kind = 'last_run'")["at"] == to_db(newsroom.clock.now)
+
+
+def test_a_database_error_of_the_backup_is_not_caught(newsroom, standin):
+    newsroom = backed(newsroom, standin, fails=sqlite3.OperationalError("database is locked"))
+    no_edition_today(newsroom)
+    due_for_the_backup(newsroom)
+    with pytest.raises(sqlite3.OperationalError):
+        run_once(newsroom)
+    assert rows(newsroom, "SELECT id FROM note") == []
+
+
+def test_the_owners_later_word_stands(newsroom, standin):
+    newsroom = backed(newsroom, standin)
+    kept = due_for_the_backup(newsroom)
+    answer = standin._steps["call"]
+
+    def owner(request):
+        # As a restore and a withdrawal of an older portrait would leave it.
+        add_portrait(newsroom, A, "withdrawn", changed=1)
+        return answer(request)
+
+    standin.on("call", owner)
+
+    assert work_backup(newsroom) == "made"
+
+    assert [state for _, state in states(newsroom)] == ["replaced", "withdrawn"]
+    assert one(newsroom, "SELECT painter FROM portrait WHERE id = ?", kept)["painter"] == "flux-2-klein-4b"
+
+
+def test_a_paused_space_costs_one_question_a_day(newsroom, standin):
+    standin.stages = ["PAUSED"]
+    newsroom = backed(newsroom, standin)
+    no_edition_today(newsroom)
+    due_for_the_backup(newsroom)
+
+    assert [fire(newsroom) for _ in range(4)] == ["failed", None, None, None]
+
+    assert standin.asked() == ["stage"]
+    assert backup_failures(newsroom) == [(A, "2026-12-25", "picture", "backup: stage PAUSED", "timer")]
+    assert rows(newsroom, "SELECT id FROM note WHERE kind != 'last_run'") == []
+
+
+@pytest.mark.parametrize("case", ["paused", "painting_fails"])
+def test_a_try_across_midnight_counts_for_the_day_it_began(newsroom, g, standin, case):
+    newsroom = backed(replace(newsroom, config=replace(newsroom.config, not_before=time(0, 0))), standin)
+    newsroom.clock.now = datetime(2026, 12, 25, 21, 59, tzinfo=UTC)  # 23:59 in Athens
+    later = datetime(2026, 12, 25, 22, 1, tzinfo=UTC)
+    due_for_the_backup(newsroom)
+
+    def midnight_passes(request):
+        newsroom.clock.now = later
+        return httpx.Response(200, json={"stage": "PAUSED" if case == "paused" else "RUNNING"})
+
+    standin.stages = [midnight_passes]
+    standin.on("call", status(500))
+
+    assert work_backup(newsroom) == "failed"
+
+    reason = "backup: stage PAUSED" if case == "paused" else "backup: error 500"
+    assert backup_failures(newsroom) == [(A, "2026-12-25", "picture", reason, "timer")]
+    assert rows(newsroom, "SELECT at FROM portrait_failure ORDER BY id")[-1]["at"] == to_db(later)
+    paints(g, newsroom)
+    assert work_portrait(newsroom) == "made"
+    assert asked(g) == [painter(newsroom).id]
+
+
+def test_without_pillow_the_backup_fails_before_the_space_is_asked(newsroom, standin, monkeypatch):
+    monkeypatch.setattr("aiportal.pictures.load", without_pillow)
+    newsroom = backed(newsroom, standin)
+    due_for_the_backup(newsroom)
+    assert not pictures_work()
+
+    assert work_backup(newsroom) == "failed"
+    assert work_backup(newsroom) is None
+
+    assert backup_failures(newsroom) == [(A, "2026-12-25", "picture", "backup: pillow_missing", "timer")]
+    assert standin.requests == []
+    assert newsroom.open_space.calls == []
+
+
+@pytest.fixture
+def space(standin):
+    with SpaceClient(SPACE, TOKEN, transport=standin.transport) as client:
+        yield client
+
+
+def test_a_space_painter_by_command(newsroom, g, standin, space):
+    newsroom = backed(newsroom, standin)
+    flux, turbo = SPACE_PAINTERS
+    editor = newsroom.roster.get(A)
+    on_duty(g, A)
+    g.disconnect(A)
+    assert remake(newsroom, editor, flux, "command", space) == Unreached("gateway") == Unreached()
+    assert standin.requests == []
+
+    answers(g, A, words(MARKS[A]))
+    standin.on("call", lost())
+    assert remake(newsroom, editor, flux, "command", space) == Unreached("painter")
+    assert failures(newsroom) == []
+
+    standin.paint(PICTURE)
+    made = repaint(newsroom, A, turbo, "command", space)
+    assert made == Made(made.portrait_id, public=True)
+    row = one(newsroom, "SELECT * FROM portrait")
+    assert (row["painter"], row["made_by"], row["words"]) == ("z-image-turbo", "command", words(MARKS[A]))
+    assert painted_on_the_space(standin)[-1][1] == "z-image-turbo"
+
+    again = remake(newsroom, editor, flux, "command", space)
+    assert one(newsroom, "SELECT painter FROM portrait WHERE id = ?", again.portrait_id)["painter"] == "flux-2-klein-4b"
+    assert prompts_painted(g) == []  # no painter behind the gateway was asked
+
+
+def test_a_space_painters_failures_by_command_say_backup(newsroom, g, standin, space, monkeypatch):
+    newsroom = backed(newsroom, standin)
+    flux = SPACE_PAINTERS[0]
+    editor = newsroom.roster.get(A)
+    on_duty(g, A)
+    g.refuse(A)
+    assert remake(newsroom, editor, flux, "command", space) == Failed("words", "refused")
+
+    answers(g, A, words(MARKS[A]))
+    standin.on("picture", status(200, content=black()))
+    assert remake(newsroom, editor, flux, "command", space) == Failed("picture", "backup: one_colour")
+    standin.on("call", status(500))
+    assert repaint(newsroom, A, flux, "command", space) == Failed("picture", "backup: error 500")
+
+    monkeypatch.setattr("aiportal.pictures.load", without_pillow)
+    asked_before = len(standin.requests)
+    assert repaint(newsroom, A, flux, "command", space) == Failed("picture", "backup: pillow_missing")
+    assert remake(newsroom, editor, flux, "command", space) == Failed("picture", "backup: pillow_missing")
+    assert remake(newsroom, editor, painter(newsroom), "command") == Failed("picture", "pillow_missing")
+    assert len(standin.requests) == asked_before
+    assert [failure[2:] for failure in failures(newsroom)] == [
+        ("words", "refused", "command"),
+        ("picture", "backup: one_colour", "command"),
+        ("picture", "backup: error 500", "command"),
+        ("picture", "backup: pillow_missing", "command"),
+        ("picture", "backup: pillow_missing", "command"),
+        ("picture", "pillow_missing", "command"),
+    ]
+
+
+def test_the_words_a_repaint_would_paint(newsroom):
+    assert words_to_paint(newsroom.db, A) is None
+    shown = add_portrait(newsroom, A, "public")
+    assert words_to_paint(newsroom.db, A) == shown
+    kept = add_portrait(newsroom, A, "words")
+    assert words_to_paint(newsroom.db, A) == kept
+    assert words_to_paint(newsroom.db, B) is None
