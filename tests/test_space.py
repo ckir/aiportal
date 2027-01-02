@@ -433,11 +433,12 @@ def _taking(standin, clock, *seconds):
         standin.on(step, slow)
 
 
-def test_the_three_steps_share_one_deadline(space, clock):
+@pytest.mark.parametrize("last,outcome", [(20, "answered"), (50, "timeout")])
+def test_the_three_steps_share_one_deadline(space, clock, last, outcome):
     standin, client = space
-    _taking(standin, clock, 50, 50, 20)
+    _taking(standin, clock, 50, 50, last)
     painting = _paint(client, timeout_s=120)
-    assert painting.picture == b"png" and painting.attempt.duration_s == 120
+    assert (painting.attempt.outcome, painting.attempt.duration_s) == (outcome, 100 + last)
     timeouts = [request.extensions["timeout"] for request in standin.requests]
     assert [timeout["read"] for timeout in timeouts] == [60, 60, 20]
     for name in ("connect", "write", "pool"):
