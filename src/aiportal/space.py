@@ -105,14 +105,15 @@ def _picture_address(data: str | None, host: str) -> httpx.URL | None:
     written = unquote(address)
     if "?" in written or "#" in written or _has_dot_part(written):
         return None
+    # Then as the library reads it, and that reading is what is fetched.
     try:
         url = httpx.URL(address)
-    except httpx.InvalidURL:
+        is_on_the_space = (url.scheme, url.host, url.port, url.userinfo) == ("https", host, None, b"")
+        path = url.path
+    # ValueError: a lone surrogate cannot be encoded, and a host that is no name fails only when it is read.
+    except (httpx.InvalidURL, ValueError):
         return None
-    # Then as the library reads it, and that reading is what is fetched.
-    if (url.scheme, url.host, url.port, url.userinfo) != ("https", host, None, b""):
-        return None
-    if not url.path.startswith("/gradio_api/file=") or _has_dot_part(url.path):
+    if not is_on_the_space or not path.startswith("/gradio_api/file=") or _has_dot_part(path):
         return None
     return url
 

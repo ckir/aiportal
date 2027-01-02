@@ -1,6 +1,7 @@
 import gzip
 import json
 import logging
+import ssl
 from datetime import UTC, datetime
 
 import httpx
@@ -357,6 +358,10 @@ def test_data_in_another_form_is_an_error(space, data):
         HOST + "/gradio_api/file=/a#x",
         HOST + "/gradio_api/file=/a\n",
         HOST + ":99999" + _FILE,
+        # What the library cannot read at all: a lone surrogate, a host that is no name.
+        HOST + "/gradio_api/file=/a\ud800.png",
+        "https://\ud800@h/",
+        "https://xn--a/a",
         _FILE,
         "",
     ],
@@ -533,6 +538,12 @@ def test_no_proxy_of_the_environment_is_used(monkeypatch):
     with SpaceClient(SPACE, TOKEN) as client:
         assert not client._http.trust_env and not client._http._mounts
         assert not client._http.follow_redirects
+
+
+def test_certificates_are_checked():
+    with SpaceClient(SPACE, TOKEN) as client:
+        context = client._http._transport._pool._ssl_context
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
 
 
 def test_the_line_end_of_a_token_file_does_no_harm(tmp_path):
